@@ -1,10 +1,12 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Search } from 'lucide-react'
+import { Clapperboard, Moon, Search, Sun } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
+import { useThemeStore } from '@/stores/theme'
 import Sidebar from './Sidebar'
 import PageLoader from './PageLoader'
 import { PageContainer } from './design-system'
+import { NowenAtmosphere, NowenEnergyDock } from './nowen'
 import { durations, easeSmooth } from '@/lib/motion'
 import { AppShell } from '@/ui'
 
@@ -49,17 +51,46 @@ function readInitialSidebarCollapsed() {
   }
 }
 
+function formatNowTime() {
+  const now = new Date()
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+}
+
 function MinimalToolbar() {
   const location = useLocation()
   const navigate = useNavigate()
+  const { theme, toggleTheme } = useThemeStore()
+  const inputRef = useRef<HTMLInputElement>(null)
   const title = useMemo(() => resolveTitle(location.pathname), [location.pathname])
   const isDetailRoute = DETAIL_PAGE_PREFIXES.some((prefix) => location.pathname.startsWith(prefix))
   const searchFromUrl = location.pathname === '/search' ? new URLSearchParams(location.search).get('q') || '' : ''
   const [query, setQuery] = useState(searchFromUrl)
+  const [clock, setClock] = useState(formatNowTime)
 
   useEffect(() => {
     if (location.pathname === '/search') setQuery(searchFromUrl)
   }, [location.pathname, searchFromUrl])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(formatNowTime()), 15_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        if (inputRef.current) {
+          inputRef.current.focus()
+          inputRef.current.select()
+        } else {
+          navigate('/search')
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [navigate])
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -69,23 +100,52 @@ function MinimalToolbar() {
 
   if (location.pathname === '/browse' || location.pathname === '/search' || location.pathname === '/admin') return null
 
+  const isDark = theme === 'dark'
+
   return (
     <header className="nv-minimal-toolbar" style={SAFE_INLINE_STYLE}>
       <div className="nv-minimal-toolbar-side">
-        {!isDetailRoute && <span className="nv-toolbar-route-title">{title}</span>}
+        <button
+          type="button"
+          className="nv-mobile-brand-orb"
+          onClick={() => navigate('/')}
+          aria-label="返回首页"
+          title="NOWEN 首页"
+        >
+          <Clapperboard size={16} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+        {!isDetailRoute && (
+          <span className="nv-toolbar-route-pill">
+            <span className="nowen-energy-dot" aria-hidden="true" />
+            <span className="nv-toolbar-route-title">{title}</span>
+          </span>
+        )}
       </div>
 
       <form className="nv-toolbar-search" role="search" onSubmit={handleSearch}>
-        <Search size={14} aria-hidden="true" />
+        <Search size={15} aria-hidden="true" />
         <input
+          ref={inputRef}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索片名"
+          placeholder="搜部好片、演员或剧集..."
           aria-label="搜索片名"
         />
+        <kbd className="nv-toolbar-kbd" aria-hidden="true">⌘K</kbd>
       </form>
 
-      <div className="nv-minimal-toolbar-side nv-minimal-toolbar-side--end" aria-hidden="true" />
+      <div className="nv-minimal-toolbar-side nv-minimal-toolbar-side--end">
+        <span className="nv-toolbar-clock" aria-label="当前时间">{clock}</span>
+        <button
+          type="button"
+          className="nv-toolbar-theme-btn"
+          onClick={(event) => toggleTheme({ x: event.clientX, y: event.clientY })}
+          aria-label={isDark ? '切换到晴空白昼主题' : '切换到深空星云主题'}
+          title={isDark ? '切换晴空白昼' : '切换深空星云'}
+        >
+          {isDark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+        </button>
+      </div>
     </header>
   )
 }
@@ -186,10 +246,11 @@ export default function Layout() {
         />
       )}
     >
+      <NowenAtmosphere />
       <main
         ref={mainRef}
         id="main-scroll-container"
-        className="nv-main-scroll relative min-w-0 flex-1 overflow-y-auto overscroll-contain"
+        className="nv-main-scroll relative z-10 min-w-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <MinimalToolbar />
         <PageContainer
@@ -202,6 +263,7 @@ export default function Layout() {
           </Suspense>
         </PageContainer>
       </main>
+      <NowenEnergyDock />
     </AppShell>
   )
 }

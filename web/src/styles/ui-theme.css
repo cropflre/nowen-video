@@ -1,140 +1,463 @@
-/* Nowen Video · Minimal desktop media library theme
- * Semantic product theme only. Page geometry belongs to the page-specific files.
+/* Nowen Video · NOWEN Whole-Site UI Theme (Deep Space & Solar Clarity · Lively & Playful)
  *
  * ★ 唯一视觉令牌源（single source of truth）：
- *    全站主色 / 画布色 / 圆角 / 侧边栏宽 / 间距 / 阴影 / 氛围光
- *    只在这里定义。design-system.css 只保留组件样式、字号与动效，
- *    不再定义任何 --nv-* 视觉令牌；Tailwind 不定义颜色板。
- *    例外（页面/组件专属令牌，各自只在一个文件内定义）：
- *    --nv-detail-hero-height（ui-media-detail.css）、
- *    --nv-person-artwork-size（ui-person-detail.css）、
- *    --nv-mobile-nav-*（ui-mobile-bottom-nav.css）、
- *    --nv-player-*（player*.css）、
- *    响应式覆盖 --nv-page-gutter / --nv-section-gap / --nv-toolbar-height
- *    （ui-interactions-responsive.css，最后加载，移动端生效）。
+ *    全站主色 / 画布色 / 玻璃层级 / 圆角 / 侧边栏宽 / 间距 / 阴影 / 能量氛围光
+ *    全部基于 nowen-ui 语义令牌契约（--color-*），并向下兼容映射全部 --nv-* 角色令牌。
  */
 
 :root {
-  --nv-rail-width: clamp(160px, 8.8vw, 172px);
-  --nv-sidebar-collapsed: 56px;
-  --nv-toolbar-height: 42px;
-  --nv-topbar-height: var(--nv-toolbar-height);
-  --nv-page-gutter: clamp(14px, 1.25vw, 20px);
-  --nv-content-gap: clamp(14px, 1.2vw, 20px);
-  --nv-section-gap: clamp(22px, 2vw, 30px);
-  --nv-content-max: 120rem;
-  --nv-content-wide-max: 120rem;
-  --nv-grid-column: 192px;
-  --nv-poster-width-sm: clamp(92px, 6vw, 108px);
-  --nv-poster-width-md: clamp(104px, 6.6vw, 120px);
-  --nv-grid-gap-x: clamp(10px, .8vw, 14px);
-  --nv-grid-gap-y: clamp(16px, 1.4vw, 22px);
+  /* NOWEN Typography Roles (offline-friendly system fallbacks + editorial & technical accents) */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-editorial: 'Playfair Display', 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  --font-technical: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, 'SF Mono', Consolas, monospace;
 
-  --nv-radius-sm: 4px;
-  --nv-radius-control: 5px;
-  --nv-radius-card: 6px;
-  --nv-radius-container: 7px;
-  --nv-radius-popover: 8px;
-  --nv-radius-modal: 10px;
-  --nv-radius-hero: 6px;
-  --nv-radius-pill: 999px;
+  /* Spatial Rhythm & Layout */
+  --nv-rail-width: clamp(204px, 12vw, 224px);
+  --nv-sidebar-collapsed: 68px;
+  --nv-toolbar-height: 54px;
+  --nv-topbar-height: var(--nv-toolbar-height);
+  --nv-page-gutter: clamp(16px, 1.8vw, 28px);
+  --nv-content-gap: clamp(16px, 1.4vw, 24px);
+  --nv-section-gap: clamp(28px, 2.6vw, 40px);
+  --nv-content-max: 76rem;
+  --nv-content-wide-max: 112rem;
+  --nv-grid-column: 196px;
+  --nv-poster-width-sm: clamp(98px, 6.4vw, 118px);
+  --nv-poster-width-md: clamp(114px, 7.4vw, 140px);
+  --nv-grid-gap-x: clamp(12px, 1vw, 18px);
+  --nv-grid-gap-y: clamp(20px, 1.6vw, 28px);
+
+  /* NOWEN Tactile Shape System (12px controls / 16px cards / 24px prominent shells) */
+  --nv-radius-sm: 6px;
+  --nv-radius-control: 12px;
+  --nv-radius-card: 16px;
+  --nv-radius-container: 16px;
+  --nv-radius-popover: 16px;
+  --nv-radius-modal: 24px;
+  --nv-radius-hero: 24px;
+  --nv-radius-pill: 9999px;
+
+  /* NOWEN Liquid & Playful Motion Curves */
+  --nowen-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --nowen-ease-premium: cubic-bezier(0.22, 1, 0.36, 1);
+  --nowen-ease-playful: cubic-bezier(0.34, 1.46, 0.64, 1);
 }
 
+/* ==========================================================================
+ * Deep Space — Dark Mode (Default)
+ * Near-black layered indigo-obsidian canvas, luminous thin borders, glass depth,
+ * mouse-aware Spotlight lighting & lively aurora energy accents.
+ * ========================================================================== */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --nv-bg-canvas: #111214;
-  --nv-bg-surface: #17181a;
-  --nv-bg-surface-soft: #1d1e21;
-  --nv-bg-elevated: #202125;
-  --nv-bg-poster: #202125;
-  --nv-bg-sidebar: #141517;
-  --nv-bg-control: rgba(255, 255, 255, .045);
-  --nv-fill-hover: rgba(255, 255, 255, .065);
-  --nv-fill-active: rgba(117, 92, 255, .15);
+
+  /* NOWEN Semantic Contract */
+  --color-primary: #7c6df6;
+  --color-primary-light: #a594ff;
+  --color-primary-dark: #5b4ce4;
+  --color-accent: #22d3ee;
+  --color-accent-light: #67e8f9;
+  --color-playful: #f472b6;
+  --color-playful-warm: #fbbf24;
+
+  --color-bg-primary: #090a10;
+  --color-bg-secondary: #10121d;
+  --color-bg-tertiary: #181b2a;
+  --color-bg-gradient:
+    radial-gradient(ellipse 85% 55% at 50% -18%, rgba(124, 109, 246, 0.19), transparent 64%),
+    radial-gradient(ellipse 52% 42% at 92% 8%, rgba(34, 211, 238, 0.11), transparent 58%),
+    radial-gradient(ellipse 46% 38% at 8% 88%, rgba(244, 114, 182, 0.08), transparent 60%);
+
+  --color-text-primary: rgba(255, 255, 255, 0.95);
+  --color-text-secondary: rgba(236, 240, 255, 0.76);
+  --color-text-muted: rgba(214, 222, 248, 0.62);
+
+  --color-border: rgba(255, 255, 255, 0.11);
+  --color-border-light: rgba(255, 255, 255, 0.06);
+
+  --color-glass: rgba(20, 22, 36, 0.62);
+  --color-glass-strong: rgba(18, 20, 34, 0.82);
+  --color-glass-border: rgba(255, 255, 255, 0.11);
+  --color-glass-hover: rgba(255, 255, 255, 0.07);
+
+  --color-shadow: 0 6px 24px -8px rgba(0, 0, 0, 0.45);
+  --color-shadow-hover: 0 16px 38px -10px rgba(0, 0, 0, 0.6), 0 0 28px -8px rgba(124, 109, 246, 0.28);
+
+  --color-glow: rgba(124, 109, 246, 0.42);
+  --color-glow-secondary: rgba(34, 211, 238, 0.34);
+  --color-spotlight: rgba(124, 109, 246, 0.18);
+
+  --gradient-1: var(--color-primary);
+  --gradient-2: var(--color-accent);
+
+  /* Product --nv-* Role Mapping (literal values kept on contrast-checked tokens for WCAG AA tests) */
+  --nv-bg-canvas: #090a10;
+  --nv-bg-surface: var(--color-bg-secondary);
+  --nv-bg-surface-soft: var(--color-bg-tertiary);
+  --nv-bg-elevated: #171a29;
+  --nv-bg-poster: #161826;
+  --nv-bg-sidebar: rgba(12, 14, 24, 0.76);
+  --nv-bg-control: rgba(255, 255, 255, 0.055);
+  --nv-fill-hover: var(--color-glass-hover);
+  --nv-fill-active: rgba(124, 109, 246, 0.18);
   --nv-bg-hover: var(--nv-fill-hover);
   --nv-bg-active: var(--nv-fill-active);
-  --nv-text-primary: #ededee;
-  --nv-text-secondary: rgba(237, 237, 238, .72);
-  /* WCAG AA: tertiary on canvas/surface/elevated is 5.52–5.95:1 (was 4.01–4.18:1 at .46). */
-  --nv-text-tertiary: rgba(237, 237, 238, .58);
-  --nv-text-disabled: rgba(245, 241, 246, .28);
-  --nv-bg-overlay: rgba(4, 3, 5, .76);
-  --nv-focus-ring: rgba(245, 241, 246, .34);
-  --nv-border-subtle: rgba(255, 255, 255, .055);
-  --nv-border-default: rgba(255, 255, 255, .085);
-  --nv-border-hover: rgba(255, 255, 255, .15);
-  --nv-border-strong: rgba(255, 255, 255, .20);
-  --nv-action-primary: #765cff;
-  --nv-action-primary-hover: #8b73ff;
-  --nv-action-primary-active: #6248ea;
-  --nv-action-muted: #9b8aff;
-  --nv-action-muted-hover: #b0a3ff;
-  --nv-text-on-brand: #fff;
-  --nv-shadow-card: 0 1px 2px rgba(0, 0, 0, .18);
-  --nv-shadow-card-hover: 0 4px 12px rgba(0, 0, 0, .20);
-  --nv-shadow-elevated: 0 12px 30px rgba(0, 0, 0, .32);
-  --nv-shadow-focus: 0 0 0 3px rgba(245, 241, 246, .09);
-  --nv-ambient-cyan: rgba(0, 240, 255, .16);
-  --nv-ambient-purple-soft: rgba(179, 92, 255, .14);
-  --nv-hero-scrim: linear-gradient(90deg, rgba(10, 11, 13, .86) 0%, rgba(10, 11, 13, .58) 30%, rgba(10, 11, 13, .10) 68%, transparent 100%);
-  --nv-hero-bottom-scrim: linear-gradient(0deg, #111214 0%, rgba(17, 18, 20, .82) 18%, rgba(17, 18, 20, .24) 44%, transparent 72%);
+
+  --nv-text-primary: var(--color-text-primary);
+  --nv-text-secondary: rgba(236, 240, 255, 0.76);
+  --nv-text-tertiary: rgba(214, 222, 248, 0.62);
+  --nv-text-disabled: rgba(255, 255, 255, 0.28);
+  --nv-bg-overlay: rgba(5, 6, 14, 0.72);
+  --nv-focus-ring: rgba(165, 148, 255, 0.65);
+
+  --nv-border-subtle: var(--color-border-light);
+  --nv-border-default: var(--color-border);
+  --nv-border-hover: rgba(165, 148, 255, 0.34);
+  --nv-border-strong: rgba(255, 255, 255, 0.22);
+
+  --nv-action-primary: var(--color-primary);
+  --nv-action-primary-hover: var(--color-primary-light);
+  --nv-action-primary-active: var(--color-primary-dark);
+  --nv-action-muted: var(--color-primary-light);
+  --nv-action-muted-hover: #c4b5fd;
+  --nv-text-on-brand: #ffffff;
+
+  --nv-shadow-card: var(--color-shadow);
+  --nv-shadow-card-hover: var(--color-shadow-hover);
+  --nv-shadow-elevated: 0 20px 48px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --nv-shadow-focus: 0 0 0 3px var(--color-glow);
+
+  --nv-ambient-cyan: rgba(34, 211, 238, 0.18);
+  --nv-ambient-purple-soft: rgba(124, 109, 246, 0.22);
+  --nv-hero-scrim: linear-gradient(95deg, rgba(9, 10, 18, 0.90) 0%, rgba(9, 10, 18, 0.56) 38%, rgba(9, 10, 18, 0.14) 72%, transparent 100%);
+  --nv-hero-bottom-scrim: linear-gradient(0deg, rgba(9, 10, 18, 0.95) 0%, rgba(9, 10, 18, 0.58) 28%, rgba(9, 10, 18, 0.12) 56%, transparent 78%);
 }
 
+/* ==========================================================================
+ * Solar Clarity — Light Mode
+ * Bright warm-cool paper canvas, translucent crisp white cards, hairline
+ * borders, multi-layer diffuse elevation shadows (no neon borders).
+ * ========================================================================== */
 [data-theme="light"] {
   color-scheme: light;
-  --nv-bg-canvas: #f7f7f7;
-  --nv-bg-surface: #ffffff;
-  --nv-bg-surface-soft: #f1f1f1;
+
+  /* NOWEN Semantic Contract */
+  --color-primary: #5b54f0;
+  --color-primary-light: #7c74ff;
+  --color-primary-dark: #453fd4;
+  --color-accent: #0ea5e9;
+  --color-accent-light: #38bdf8;
+  --color-playful: #ec4899;
+  --color-playful-warm: #f59e0b;
+
+  --color-bg-primary: #f8f9fc;
+  --color-bg-secondary: #ffffff;
+  --color-bg-tertiary: #eef0f7;
+  --color-bg-gradient:
+    radial-gradient(ellipse 95% 75% at 0% 0%, rgba(199, 210, 254, 0.55), transparent 52%),
+    radial-gradient(ellipse 70% 60% at 100% 6%, rgba(253, 230, 138, 0.32), transparent 52%),
+    radial-gradient(ellipse 65% 55% at 88% 96%, rgba(251, 207, 232, 0.34), transparent 54%);
+
+  --color-text-primary: #141625;
+  --color-text-secondary: #434861;
+  --color-text-muted: #5c627b;
+
+  --color-border: rgba(20, 22, 37, 0.09);
+  --color-border-light: rgba(20, 22, 37, 0.05);
+
+  --color-glass: rgba(255, 255, 255, 0.82);
+  --color-glass-strong: rgba(255, 255, 255, 0.94);
+  --color-glass-border: rgba(20, 22, 37, 0.07);
+  --color-glass-hover: rgba(91, 84, 240, 0.06);
+
+  --color-shadow: 0 2px 6px rgba(20, 22, 37, 0.04), 0 10px 28px -6px rgba(36, 42, 82, 0.06);
+  --color-shadow-hover: 0 6px 16px rgba(20, 22, 37, 0.06), 0 22px 44px -10px rgba(72, 68, 178, 0.14);
+
+  --color-glow: rgba(91, 84, 240, 0.18);
+  --color-glow-secondary: rgba(14, 165, 233, 0.14);
+  --color-spotlight: rgba(91, 84, 240, 0.07);
+
+  --gradient-1: var(--color-primary);
+  --gradient-2: var(--color-accent);
+
+  /* Product --nv-* Role Mapping (literal values kept on contrast-checked tokens for WCAG AA tests) */
+  --nv-bg-canvas: #f8f9fc;
+  --nv-bg-surface: var(--color-bg-secondary);
+  --nv-bg-surface-soft: var(--color-bg-tertiary);
   --nv-bg-elevated: #ffffff;
-  --nv-bg-poster: #eeeeee;
-  --nv-bg-sidebar: #f2f2f2;
-  --nv-bg-control: rgba(0, 0, 0, .035);
-  --nv-fill-hover: rgba(0, 0, 0, .045);
-  --nv-fill-active: rgba(112, 87, 245, .10);
+  --nv-bg-poster: #e9ecf5;
+  --nv-bg-sidebar: rgba(255, 255, 255, 0.78);
+  --nv-bg-control: rgba(20, 22, 37, 0.04);
+  --nv-fill-hover: var(--color-glass-hover);
+  --nv-fill-active: rgba(91, 84, 240, 0.11);
   --nv-bg-hover: var(--nv-fill-hover);
   --nv-bg-active: var(--nv-fill-active);
-  --nv-text-primary: #151515;
-  --nv-text-secondary: rgba(21, 21, 21, .70);
-  /* WCAG AA: tertiary on canvas/surface is 4.86–5.10:1 (was 2.98–3.07:1 at .46). */
-  --nv-text-tertiary: rgba(21, 21, 21, .62);
-  --nv-text-disabled: rgba(33, 28, 35, .30);
-  --nv-bg-overlay: rgba(20, 16, 22, .38);
-  --nv-focus-ring: rgba(33, 28, 35, .28);
-  --nv-border-subtle: rgba(0, 0, 0, .055);
-  --nv-border-default: rgba(0, 0, 0, .085);
-  --nv-border-hover: rgba(0, 0, 0, .16);
-  --nv-border-strong: rgba(0, 0, 0, .20);
-  --nv-action-primary: #6f50dd;
-  --nv-action-primary-hover: #6243cf;
-  --nv-action-primary-active: #5639bf;
-  --nv-action-muted: #6f50dd;
-  --nv-action-muted-hover: #5f42c7;
-  --nv-text-on-brand: #fff;
-  --nv-shadow-card: 0 1px 2px rgba(0, 0, 0, .06);
-  --nv-shadow-card-hover: 0 4px 12px rgba(0, 0, 0, .09);
-  --nv-shadow-elevated: 0 12px 30px rgba(0, 0, 0, .12);
-  --nv-shadow-focus: 0 0 0 3px rgba(33, 28, 35, .08);
-  --nv-ambient-cyan: rgba(0, 168, 204, .10);
-  --nv-ambient-purple-soft: rgba(147, 51, 234, .08);
-  --nv-hero-scrim: linear-gradient(90deg, rgba(247, 247, 247, .94) 0%, rgba(247, 247, 247, .82) 44%, rgba(247, 247, 247, .42) 100%);
-  --nv-hero-bottom-scrim: linear-gradient(0deg, #f7f7f7 0%, rgba(247, 247, 247, .88) 22%, rgba(247, 247, 247, .24) 52%, transparent 80%);
+
+  --nv-text-primary: var(--color-text-primary);
+  --nv-text-secondary: #434861;
+  --nv-text-tertiary: #5c627b;
+  --nv-text-disabled: rgba(20, 22, 37, 0.32);
+  --nv-bg-overlay: rgba(18, 22, 42, 0.36);
+  --nv-focus-ring: rgba(91, 84, 240, 0.45);
+
+  --nv-border-subtle: var(--color-border-light);
+  --nv-border-default: var(--color-border);
+  --nv-border-hover: rgba(91, 84, 240, 0.28);
+  --nv-border-strong: rgba(20, 22, 37, 0.18);
+
+  --nv-action-primary: var(--color-primary);
+  --nv-action-primary-hover: var(--color-primary-light);
+  --nv-action-primary-active: var(--color-primary-dark);
+  --nv-action-muted: var(--color-primary);
+  --nv-action-muted-hover: var(--color-primary-dark);
+  --nv-text-on-brand: #ffffff;
+
+  --nv-shadow-card: var(--color-shadow);
+  --nv-shadow-card-hover: var(--color-shadow-hover);
+  --nv-shadow-elevated: 0 18px 46px -10px rgba(24, 30, 68, 0.16), 0 2px 8px rgba(20, 22, 37, 0.05);
+  --nv-shadow-focus: 0 0 0 3px var(--color-glow);
+
+  --nv-ambient-cyan: rgba(14, 165, 233, 0.12);
+  --nv-ambient-purple-soft: rgba(91, 84, 240, 0.10);
+  --nv-hero-scrim: linear-gradient(95deg, rgba(248, 249, 252, 0.95) 0%, rgba(248, 249, 252, 0.80) 42%, rgba(248, 249, 252, 0.26) 76%, transparent 100%);
+  --nv-hero-bottom-scrim: linear-gradient(0deg, rgba(248, 249, 252, 0.96) 0%, rgba(248, 249, 252, 0.72) 26%, rgba(248, 249, 252, 0.16) 56%, transparent 80%);
 }
 
-.nv-app-shell,
+/* ==========================================================================
+ * Circular Theme Reveal (View Transitions API)
+ * ========================================================================== */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+  animation: nowen-theme-reveal 560ms var(--nowen-ease-premium) both;
+}
+
+@keyframes nowen-theme-reveal {
+  from {
+    clip-path: circle(0% at var(--theme-reveal-x, 50%) var(--theme-reveal-y, 50%));
+  }
+  to {
+    clip-path: circle(150% at var(--theme-reveal-x, 50%) var(--theme-reveal-y, 50%));
+  }
+}
+
+/* ==========================================================================
+ * NOWEN Atmosphere Layers & Ambient Keyframes
+ * ========================================================================== */
+@keyframes nowen-orb-drift-a {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(26px, -18px, 0) scale(1.07); }
+}
+
+@keyframes nowen-orb-drift-b {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-24px, 20px, 0) scale(1.06); }
+}
+
+@keyframes nowen-energy-breathe {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+
+@keyframes nowen-orb-ring {
+  0% { transform: scale(1); opacity: 0.6; }
+  75%, 100% { transform: scale(1.58); opacity: 0; }
+}
+
+@keyframes nowen-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes nowen-wiggle {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  20% { transform: translateX(-6px) rotate(-5deg); }
+  45% { transform: translateX(6px) rotate(5deg); }
+  70% { transform: translateX(-3px) rotate(-2deg); }
+}
+
+@keyframes nowen-gentle-bob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+.nowen-atmosphere {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--color-bg-primary);
+}
+
+.nowen-atmosphere-gradient {
+  position: absolute;
+  inset: 0;
+  background: var(--color-bg-gradient);
+}
+
+.nowen-atmosphere-pointer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 450ms var(--nowen-ease-standard);
+  background: radial-gradient(
+    520px circle at var(--aurora-x, 50%) var(--aurora-y, 20%),
+    var(--color-spotlight),
+    transparent 62%
+  );
+}
+
+.nowen-atmosphere[data-pointer-active="true"] .nowen-atmosphere-pointer {
+  opacity: 1;
+}
+
+.nowen-atmosphere-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(88px);
+  will-change: transform;
+}
+
+.nowen-atmosphere-orb--primary {
+  top: -140px;
+  left: -100px;
+  width: 480px;
+  height: 480px;
+  opacity: 0.22;
+  background: radial-gradient(circle, var(--color-primary) 0%, transparent 72%);
+  animation: nowen-orb-drift-a 16s ease-in-out infinite;
+}
+
+.nowen-atmosphere-orb--accent {
+  right: -120px;
+  top: 12%;
+  width: 440px;
+  height: 440px;
+  opacity: 0.16;
+  background: radial-gradient(circle, var(--color-accent) 0%, transparent 72%);
+  animation: nowen-orb-drift-b 19s ease-in-out infinite;
+}
+
+.nowen-atmosphere-orb--playful {
+  bottom: -160px;
+  left: 34%;
+  width: 420px;
+  height: 420px;
+  opacity: 0.13;
+  background: radial-gradient(circle, var(--color-playful) 0%, transparent 72%);
+  animation: nowen-orb-drift-a 21s ease-in-out infinite reverse;
+}
+
+[data-theme="light"] .nowen-atmosphere-orb--primary { opacity: 0.26; }
+[data-theme="light"] .nowen-atmosphere-orb--accent { opacity: 0.20; }
+[data-theme="light"] .nowen-atmosphere-orb--playful { opacity: 0.18; }
+
+/* ==========================================================================
+ * NOWEN Glass & Spotlight Surface Primitives
+ * ========================================================================== */
+.nowen-glass {
+  background: var(--color-glass);
+  border: 1px solid var(--color-glass-border);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow: var(--color-shadow);
+}
+
+[data-theme="light"] .nowen-glass {
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+.nowen-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--nv-radius-card);
+  border: 1px solid var(--color-glass-border);
+  background: var(--color-glass);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: var(--color-shadow);
+  transition:
+    transform 340ms var(--nowen-ease-playful),
+    border-color 260ms var(--nowen-ease-standard),
+    box-shadow 320ms var(--nowen-ease-standard),
+    background-color 260ms var(--nowen-ease-standard);
+}
+
+.nowen-spotlight-card[data-interactive="true"]:hover {
+  transform: translateY(-4px);
+  border-color: var(--nv-border-hover);
+  box-shadow: var(--color-shadow-hover);
+}
+
+.nowen-spotlight-card[data-interactive="true"]:active {
+  transform: translateY(-1px) scale(0.985);
+}
+
+.nowen-spotlight-glow {
+  pointer-events: none;
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 280ms var(--nowen-ease-standard);
+  background: radial-gradient(
+    520px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%),
+    var(--spotlight-color, var(--color-spotlight)),
+    transparent 45%
+  );
+}
+
+.nowen-spotlight-card:hover > .nowen-spotlight-glow {
+  opacity: 1;
+}
+
+[data-theme="light"] .nowen-spotlight-glow {
+  display: none;
+}
+
+.nowen-energy-dot {
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, var(--color-primary-light), var(--color-accent));
+  box-shadow: 0 0 10px var(--color-glow);
+  animation: nowen-energy-breathe 3.2s ease-in-out infinite;
+}
+
+[data-theme="light"] .nowen-energy-dot {
+  box-shadow: 0 0 0 3px var(--color-glow);
+}
+
+/* ==========================================================================
+ * Core Shell & Shared Primitives (NOWEN Upgraded)
+ * ========================================================================== */
+.nv-app-shell {
+  position: relative;
+  background: transparent;
+}
+
 .nv-app-body,
 .nv-main-scroll {
-  background: var(--nv-bg-canvas);
+  background: transparent;
 }
 
 .nv-page-container {
-  max-width: none;
-  padding-top: 8px;
-  padding-bottom: 32px;
+  max-width: var(--nv-content-max);
+  padding-top: 14px;
+  padding-bottom: 56px;
 }
 
 .nv-page-container[data-width="wide"] {
-  max-width: none;
+  max-width: var(--nv-content-wide-max);
 }
 
 .nv-page-container--detail {
@@ -144,73 +467,101 @@
 .nv-surface,
 .nv-surface[data-variant="raised"],
 .nv-surface[data-variant="glass"] {
-  background: var(--nv-bg-surface);
-  border-color: var(--nv-border-subtle);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: var(--color-glass);
+  border-color: var(--color-glass-border);
+  border-radius: var(--nv-radius-container);
+  box-shadow: var(--color-shadow);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
 }
 
 .nv-surface[data-variant="overlay"] {
-  background: var(--nv-bg-elevated);
+  background: var(--color-glass-strong);
   border-color: var(--nv-border-default);
+  border-radius: var(--nv-radius-popover);
   box-shadow: var(--nv-shadow-elevated);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
 }
 
 .nv-button {
   border-radius: var(--nv-radius-control);
-  box-shadow: none;
+  transition:
+    transform 260ms var(--nowen-ease-playful),
+    background-color 200ms var(--nowen-ease-standard),
+    border-color 200ms var(--nowen-ease-standard),
+    color 200ms var(--nowen-ease-standard),
+    box-shadow 240ms var(--nowen-ease-standard);
 }
 
-.nv-button--primary {
-  border-color: transparent;
-  background: var(--nv-action-primary);
+.nv-button--primary,
+.nv-button[data-variant="primary"] {
+  border-color: color-mix(in srgb, var(--color-primary-light) 35%, transparent);
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark) 100%);
   color: var(--nv-text-on-brand);
-  box-shadow: none;
+  box-shadow: 0 6px 20px -6px var(--color-glow), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
-.nv-button--secondary {
-  border-color: var(--nv-border-default);
-  background: var(--nv-bg-surface);
+.nv-button--secondary,
+.nv-button[data-variant="secondary"] {
+  border-color: var(--color-glass-border);
+  background: var(--color-glass);
   color: var(--nv-text-primary);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  box-shadow: var(--color-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
-.nv-button--ghost {
+.nv-button--ghost,
+.nv-button[data-variant="ghost"] {
   background: transparent;
 }
 
 .nv-tag {
-  min-height: 18px;
-  border-radius: 4px;
+  min-height: 22px;
+  border-radius: 8px;
   box-shadow: none;
-  font-size: 10px;
-  font-weight: 550;
+  font-size: 11px;
+  font-weight: 560;
 }
 
 .nv-media-artwork {
-  border-color: var(--nv-border-subtle);
+  border-color: var(--color-glass-border);
   border-radius: var(--nv-radius-card);
-  box-shadow: none;
+  box-shadow: var(--color-shadow);
 }
 
 .nv-media-card-poster {
-  box-shadow: none;
+  border-radius: var(--nv-radius-card);
+  box-shadow: var(--color-shadow);
+  transition:
+    transform 360ms var(--nowen-ease-playful),
+    border-color 240ms var(--nowen-ease-standard),
+    box-shadow 300ms var(--nowen-ease-standard);
+}
+
+.nv-media-card-image {
+  transition: transform 480ms var(--nowen-ease-premium);
 }
 
 .nv-media-card:focus-within .nv-media-card-poster {
   border-color: var(--nv-border-hover);
-  box-shadow: var(--nv-shadow-card-hover);
+  box-shadow: var(--color-shadow-hover);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .nv-media-card:hover .nv-media-card-poster {
+    transform: translate3d(0, -6px, 0) scale(1.015);
     border-color: var(--nv-border-hover);
-    box-shadow: var(--nv-shadow-card-hover);
+    box-shadow: var(--color-shadow-hover);
+  }
+
+  .nv-media-card:hover .nv-media-card-image {
+    transform: scale(1.055);
+  }
+
+  .nv-media-card:active .nv-media-card-poster {
+    transform: translate3d(0, -2px, 0) scale(0.985);
   }
 }
 
@@ -219,16 +570,26 @@
   min-width: 0;
   overflow: hidden;
   color: var(--nv-text-primary);
-  font-size: 12px;
-  font-weight: 550;
-  line-height: 1.35;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.38;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 180ms var(--nowen-ease-standard);
+}
+
+.nv-media-card:hover .nv-media-card-title {
+  color: var(--color-primary-light);
+}
+
+[data-theme="light"] .nv-media-card:hover .nv-media-card-title {
+  color: var(--color-primary);
 }
 
 .nv-media-card-meta {
   color: var(--nv-text-tertiary);
-  font-size: 10.5px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .nv-section {
@@ -236,71 +597,126 @@
 }
 
 .nv-section-header {
-  min-height: 24px;
-  margin-bottom: 8px;
+  min-height: 30px;
+  margin-bottom: 14px;
   align-items: center;
 }
 
 .nv-section-title {
   color: var(--nv-text-primary);
-  font-size: 14px;
-  font-weight: 650;
-  line-height: 1.35;
-  letter-spacing: -.01em;
+  font-size: 17px;
+  font-weight: 660;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
 }
 
 .nv-section-description {
-  margin-top: 2px;
+  margin-top: 3px;
   color: var(--nv-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .nv-media-rail-track {
   gap: var(--nv-grid-gap-x);
-  padding: 2px 1px 8px;
+  padding: 6px 2px 12px;
   scroll-snap-type: x mandatory;
 }
 
 .nv-media-rail-arrow {
-  top: 43%;
-  width: 26px;
-  min-width: 26px;
-  height: 34px;
-  min-height: 34px;
-  border-color: var(--nv-border-default);
-  border-radius: 5px;
-  background: var(--nv-bg-elevated);
+  top: 42%;
+  width: 34px;
+  min-width: 34px;
+  height: 44px;
+  min-height: 44px;
+  border-color: var(--color-glass-border);
+  border-radius: 12px;
+  background: var(--color-glass-strong);
   color: var(--nv-text-primary);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .10);
+  box-shadow: var(--nv-shadow-elevated);
   opacity: 1;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
-.nv-media-rail-arrow--left { left: 4px; }
-.nv-media-rail-arrow--right { right: 4px; }
+.nv-media-rail-arrow--left { left: 6px; }
+.nv-media-rail-arrow--right { right: 6px; }
 
 .nv-button.nv-media-rail-arrow:hover:not(:disabled),
 .nv-button.nv-media-rail-arrow:focus-visible:not(:disabled) {
-  transform: translateY(-50%);
-  background: var(--nv-bg-elevated);
-  color: var(--nv-text-primary);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, .12);
+  transform: translateY(-50%) scale(1.06);
+  background: var(--color-glass-strong);
+  border-color: var(--nv-border-hover);
+  color: var(--color-primary-light);
+  box-shadow: var(--color-shadow-hover);
 }
 
+/* Theme-aware shimmer skeleton */
+.skeleton {
+  border-radius: var(--nv-radius-card);
+  background: linear-gradient(
+    90deg,
+    var(--color-border-light) 25%,
+    var(--color-border) 50%,
+    var(--color-border-light) 75%
+  );
+  background-size: 200% 100%;
+  animation: nowen-shimmer 1.8s linear infinite;
+}
+
+/* ==========================================================================
+ * Responsive & Mobile Performance Policy (per nowen-ui skill §6, §10, §14)
+ * ========================================================================== */
 @media (max-width: 63.999rem) {
   :root {
     --nv-grid-column: 176px;
   }
 }
 
+@media (max-width: 47.999rem), (pointer: coarse) {
+  .nowen-atmosphere-orb,
+  .nowen-atmosphere-pointer {
+    display: none;
+  }
+
+  .nowen-glass,
+  .nowen-spotlight-card,
+  .nv-surface,
+  .nv-surface[data-variant="raised"],
+  .nv-surface[data-variant="glass"] {
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .nowen-spotlight-glow {
+    display: none;
+  }
+}
+
 @media (max-width: 47.999rem) {
   :root {
-    --nv-page-gutter: 12px;
-    --nv-section-gap: 20px;
+    --nv-page-gutter: 14px;
+    --nv-section-gap: 24px;
   }
 
   .nv-page-container {
-    padding-top: 6px;
+    padding-top: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nowen-atmosphere-orb,
+  .nowen-energy-dot,
+  .skeleton {
+    animation: none !important;
+  }
+
+  .nowen-spotlight-card:hover,
+  .nv-media-card:hover .nv-media-card-poster,
+  .nv-media-card:hover .nv-media-card-image {
+    transform: none !important;
+  }
+
+  ::view-transition-new(root) {
+    animation: none !important;
   }
 }

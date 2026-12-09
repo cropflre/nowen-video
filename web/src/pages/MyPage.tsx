@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
-import { BarChart3, ChevronRight, Clock, Heart, ListVideo, Moon, Server, Settings, Sun, UserRound } from 'lucide-react'
+import { BarChart3, ChevronRight, Clock, Heart, ListVideo, Moon, Server, Settings, Sparkles, Sun, UserRound } from 'lucide-react'
 import { Button, Section } from '@/components/design-system'
+import { NowenSpotlightCard } from '@/components/nowen'
 import ViewingPreferences from '@/components/ViewingPreferences'
 import ChildViewingSummary from '@/components/ChildViewingSummary'
 import LoginDevices from '@/components/LoginDevices'
@@ -9,54 +10,94 @@ import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 
 const entries = [
-  { to: '/favorites', title: '想看', description: '留到下次看的电影和剧集', icon: Heart },
-  { to: '/history', title: '观看记录', description: '继续观看与历史进度', icon: Clock },
-  { to: '/playlists', title: '播放列表', description: '整理个人片单', icon: ListVideo },
-  { to: '/stats', title: '观影统计', description: '观看时间与内容偏好', icon: BarChart3 },
-  { to: '/profile', title: '个人设置', description: '账号资料、密码和偏好', icon: Settings },
+  { to: '/favorites', title: '想看', description: '留到下次看的电影和剧集', icon: Heart, bg: 'rgba(244, 114, 182, 0.16)', color: '#f472b6' },
+  { to: '/history', title: '观看记录', description: '继续观看与历史进度', icon: Clock, bg: 'rgba(34, 211, 238, 0.16)', color: 'var(--color-accent)' },
+  { to: '/playlists', title: '播放列表', description: '整理个人片单', icon: ListVideo, bg: 'rgba(124, 109, 246, 0.16)', color: 'var(--color-primary-light)' },
+  { to: '/stats', title: '观影统计', description: '观看时间与内容偏好', icon: BarChart3, bg: 'rgba(251, 191, 36, 0.18)', color: 'var(--color-playful-warm)' },
+  { to: '/profile', title: '个人设置', description: '账号资料、密码和偏好', icon: Settings, bg: 'rgba(148, 163, 184, 0.16)', color: 'var(--color-text-secondary)' },
 ]
 
 export default function MyPage() {
   const user = useAuthStore((state) => state.user)
   const { theme, toggleTheme } = useThemeStore()
+  const displayName = user?.nickname || user?.username || 'Nowen 用户'
+  const initials = displayName.slice(0, 1).toUpperCase()
 
   return (
     <div className="nv-section-stack nv-my-page">
-      <section className="flex items-center gap-3 border-b border-[var(--nv-border-subtle)] pb-5">
-        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-[var(--nv-radius-control)] bg-[var(--nv-fill-active)] text-[var(--nv-text-secondary)]">
-          <UserRound size={20} aria-hidden="true" />
+      <NowenSpotlightCard as="section" className="rounded-2xl p-4 sm:p-5">
+        <div className="flex items-center gap-3.5">
+          <div
+            className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-base font-bold text-white shadow-md"
+            style={{
+              background: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-playful) 100%)',
+              boxShadow: '0 8px 20px -6px var(--color-glow)',
+            }}
+            aria-hidden="true"
+          >
+            {initials || <UserRound size={20} />}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-text-muted)]">
+              <Sparkles size={11} style={{ color: 'var(--color-playful-warm)' }} aria-hidden="true" />
+              <span>{user?.child_mode ? '儿童空间' : '我的影音空间'}</span>
+            </div>
+            <h1 className="mt-0.5 truncate text-lg font-semibold tracking-[-0.015em] text-[var(--nv-text-primary)]">
+              {displayName}
+            </h1>
+          </div>
+          <span
+            className="shrink-0 rounded-full border border-[var(--color-glass-border)] bg-[var(--color-bg-tertiary)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-secondary)]"
+            style={{ fontFamily: 'var(--font-technical)' }}
+          >
+            {user?.child_mode ? 'KIDS' : user?.role === 'admin' ? 'ADMIN' : 'MEMBER'}
+          </span>
         </div>
-        <div className="min-w-0">
-          <p className="text-[11px] text-[var(--nv-text-tertiary)]">{user?.child_mode ? '儿童空间' : '我的影音空间'}</p>
-          <h1 className="truncate text-lg font-semibold tracking-[-0.015em] text-[var(--nv-text-primary)]">{user?.nickname || user?.username || 'Nowen 用户'}</h1>
-        </div>
-      </section>
+      </NowenSpotlightCard>
 
       {user?.role === 'admin' && !user.child_mode && (
         <Section title="家庭管理">
-          <Link to="/admin#users" className="group flex min-h-14 items-center gap-3 border-y border-[var(--nv-border-subtle)] py-3">
-            <Server size={20} aria-hidden="true" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">管理影片与家人</span>
-              <span className="mt-1 block text-sm text-[var(--nv-text-tertiary)]">管理家人账号、儿童观看权限与邀请</span>
-            </span>
-            <ChevronRight size={18} aria-hidden="true" />
-          </Link>
+          <NowenSpotlightCard interactive className="rounded-2xl">
+            <Link to="/admin#users" className="group flex min-h-16 items-center gap-3.5 px-4 py-3.5">
+              <span
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl"
+                style={{ background: 'color-mix(in srgb, var(--color-primary) 18%, transparent)', color: 'var(--color-primary-light)' }}
+                aria-hidden="true"
+              >
+                <Server size={19} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-[var(--nv-text-primary)]">管理影片与家人</span>
+                <span className="mt-0.5 block text-xs text-[var(--nv-text-tertiary)]">管理家人账号、儿童观看权限与邀请</span>
+              </span>
+              <ChevronRight size={18} className="nv-my-entry-chevron shrink-0 text-[var(--nv-text-tertiary)]" aria-hidden="true" />
+            </Link>
+          </NowenSpotlightCard>
         </Section>
       )}
 
       <Section title="我的内容">
-        <div className="divide-y divide-[var(--nv-border-subtle)] border-y border-[var(--nv-border-subtle)]">
-          {entries.filter((entry) => !user?.child_mode || !['/playlists','/stats'].includes(entry.to)).map(({ to, title, description, icon: Icon }) => (
-            <Link key={to} to={to} className="nv-my-entry flex min-h-14 items-center gap-3 px-1 py-2.5">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[var(--nv-fill-hover)] text-[var(--nv-text-tertiary)]"><Icon size={16} aria-hidden="true" /></span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-[var(--nv-text-primary)]">{title}</span>
-                <span className="mt-0.5 block text-[11px] text-[var(--nv-text-tertiary)]">{description}</span>
-              </span>
-              <ChevronRight size={15} className="nv-my-entry-chevron shrink-0 text-[var(--nv-text-tertiary)]" aria-hidden="true" />
-            </Link>
-          ))}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {entries
+            .filter((entry) => !user?.child_mode || !['/playlists', '/stats'].includes(entry.to))
+            .map(({ to, title, description, icon: Icon, bg, color }) => (
+              <NowenSpotlightCard key={to} interactive className="rounded-2xl">
+                <Link to={to} className="nv-my-entry flex min-h-16 items-center gap-3.5 px-4 py-3">
+                  <span
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-xl"
+                    style={{ background: bg, color }}
+                    aria-hidden="true"
+                  >
+                    <Icon size={18} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold text-[var(--nv-text-primary)]">{title}</span>
+                    <span className="mt-0.5 block text-xs text-[var(--nv-text-tertiary)]">{description}</span>
+                  </span>
+                  <ChevronRight size={16} className="nv-my-entry-chevron shrink-0 text-[var(--nv-text-tertiary)]" aria-hidden="true" />
+                </Link>
+              </NowenSpotlightCard>
+            ))}
         </div>
       </Section>
 
@@ -65,15 +106,16 @@ export default function MyPage() {
       <LoginDevices />
 
       <Section title="界面">
-        <div className="grid gap-2 sm:grid-cols-2">
-          <LanguageSwitcher />
-          <Button type="button" variant="ghost" onClick={toggleTheme} className="!justify-start">
-            {theme === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
-            {theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
-          </Button>
-        </div>
+        <NowenSpotlightCard className="rounded-2xl p-3">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <LanguageSwitcher />
+            <Button type="button" variant="secondary" onClick={toggleTheme} className="!justify-start">
+              {theme === 'dark' ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
+              {theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+            </Button>
+          </div>
+        </NowenSpotlightCard>
       </Section>
-
     </div>
   )
 }

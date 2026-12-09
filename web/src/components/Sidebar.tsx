@@ -5,7 +5,7 @@ import { useTranslation } from '@/i18n'
 import { useToast } from '@/components/Toast'
 import { logoutDevice } from '@/utils/logoutDevice'
 import { BottomNavigation, NavigationRailLink, NavigationRailSection } from '@/ui'
-import { ChevronLeft, ChevronRight, Film, Heart, Home, LogOut, Moon, Search, Settings, Sun, UserRound } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Clapperboard, Film, Heart, Home, LogOut, Moon, Search, Settings, Sun, UserRound } from 'lucide-react'
 
 interface SidebarProps {
   isMobileOpen?: boolean
@@ -63,9 +63,12 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
         <div className="nv-rail-brand-row">
           {!collapsed && (
             <button type="button" className="nv-rail-wordmark" onClick={() => navigate('/')} aria-label="返回首页">
+              <span className="nv-rail-brand-orb" aria-hidden="true">
+                <Clapperboard size={16} strokeWidth={2.2} />
+              </span>
               <span className="nv-rail-brand-copy">
                 <strong>NOWEN</strong>
-                <span>Video</span>
+                <span>Cinema</span>
               </span>
             </button>
           )}
@@ -117,7 +120,7 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
             <button
               type="button"
               className="nv-rail-action"
-              onClick={toggleTheme}
+              onClick={(event) => toggleTheme({ x: event.clientX, y: event.clientY })}
               aria-label={themeActionLabel}
               aria-pressed={!isDarkTheme}
               title={themeActionLabel}

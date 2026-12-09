@@ -38,23 +38,24 @@
 .nv-admin-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 .nv-admin-panel {
-  background: transparent;
-  border: 0;
-  border-top: 1px solid var(--nv-border-subtle);
-  border-bottom: 1px solid var(--nv-border-subtle);
-  border-radius: 0;
-  box-shadow: none;
+  background: var(--color-glass);
+  border: 1px solid var(--color-glass-border);
+  border-radius: var(--nv-radius-card);
+  box-shadow: var(--color-shadow);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  overflow: hidden;
 }
 .nv-admin-panel-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--nv-space-3);
-  min-height: 42px;
-  padding: 10px 2px 9px;
-  border-bottom: 1px solid var(--nv-border-subtle);
+  min-height: 46px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-border-light);
 }
-.nv-admin-panel-body { padding: 12px 2px; }
+.nv-admin-panel-body { padding: 16px 18px; }
 .nv-admin-section-title {
   display: flex;
   align-items: center;
@@ -191,20 +192,47 @@
 
 .nv-admin-main-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  padding-block: 6px 12px;
-  border-bottom: 1px solid var(--nv-border-subtle);
+  padding: 6px;
+  border: 1px solid var(--color-glass-border);
+  border-radius: 14px;
+  background: var(--color-glass);
+  box-shadow: var(--color-shadow);
 }
 
 .nv-admin-main-nav .nv-admin-tab {
   min-height: 38px;
-  padding-inline: 13px;
+  border-radius: 10px;
+  padding-inline: 14px;
   color: var(--nv-text-secondary);
   font-size: 13px;
+  transition:
+    transform 240ms var(--nowen-ease-playful),
+    background-color 180ms var(--nowen-ease-standard),
+    color 180ms var(--nowen-ease-standard),
+    box-shadow 200ms var(--nowen-ease-standard);
 }
 
-.nv-admin-main-nav .nv-admin-tab.is-active { color: var(--nv-text-primary); }
-.nv-library-manager.nv-admin-panel { border: 0; }
+.nv-admin-main-nav .nv-admin-tab.is-active {
+  background: var(--nv-fill-active);
+  color: var(--nv-text-primary);
+  box-shadow: 0 4px 14px -6px var(--color-glow);
+}
+
+[data-theme="light"] .nv-admin-main-nav .nv-admin-tab.is-active {
+  background: #ffffff;
+  color: var(--color-primary);
+  box-shadow: 0 2px 8px rgba(20, 22, 37, 0.08);
+}
+
+.nv-library-manager.nv-admin-panel {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 
 .nv-library-manager .nv-admin-panel-header {
   min-height: 0;
@@ -224,10 +252,22 @@
 .nv-library-card {
   min-width: 0;
   padding: 20px;
-  border: 1px solid var(--nv-border-default);
-  border-radius: 12px;
-  background: var(--nv-bg-surface);
-  box-shadow: var(--nv-shadow-card);
+  border: 1px solid var(--color-glass-border);
+  border-radius: var(--nv-radius-card);
+  background: var(--color-glass);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  box-shadow: var(--color-shadow);
+  transition:
+    transform 300ms var(--nowen-ease-playful),
+    border-color 220ms var(--nowen-ease-standard),
+    box-shadow 260ms var(--nowen-ease-standard);
+}
+
+.nv-library-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--nv-border-hover);
+  box-shadow: var(--color-shadow-hover);
 }
 
 .nv-library-card-main,
@@ -281,11 +321,24 @@
 .nv-library-card > [role="status"] { margin-top: 16px; }
 
 @media (max-width: 47.999rem) {
-  .nv-admin-page { gap: 20px; }
+  .nv-admin-page { gap: 18px; }
   .nv-admin-page .nv-admin-title { font-size: 20px; }
+  .nv-admin-main-nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding: 5px;
+    border-radius: 16px;
+  }
+  .nv-admin-main-nav::-webkit-scrollbar { display: none; }
+  .nv-admin-main-nav .nv-admin-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
   .nv-library-manager .nv-admin-panel-header { gap: 12px; }
-  .nv-library-card { padding: 16px; }
+  .nv-library-card { padding: 16px; border-radius: 16px; }
   .nv-library-card-main { align-items: flex-start; flex-wrap: wrap; }
   .nv-library-card-info { flex-basis: 100%; align-items: flex-start; }
-  .nv-library-card-actions { padding-inline-start: 58px; }
+  .nv-library-card-actions { padding-inline-start: 0; width: 100%; justify-content: flex-end; }
 }

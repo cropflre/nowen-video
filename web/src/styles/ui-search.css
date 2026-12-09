@@ -53,14 +53,21 @@
   .nv-search-page { padding-inline: 2px; }
 }
 @media (max-width: 47.999rem) {
-  .nv-search-workspace-header { position: static; padding-top: 6px; }
+  .nv-search-workspace-header {
+    position: static;
+    padding: 12px;
+    border: 1px solid var(--color-glass-border);
+    border-radius: 18px;
+    background: var(--color-glass);
+    box-shadow: var(--color-shadow);
+  }
   .nv-search-workspace-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .nv-search-workspace-field-wrap { grid-column: 1 / -1; }
   .nv-search-workspace-summary { align-items: flex-start; }
   .nv-collections-actions { flex-basis: 100%; justify-content: flex-start; }
   .nv-search-filter-row { grid-template-columns: minmax(0, 1fr); }
   .nv-search-empty-state { min-height: 32vh; }
-  .nv-search-person-item { flex-basis: 80px; }
+  .nv-search-person-item { flex-basis: 82px; }
 }
 @media (max-width: 47.999rem), (pointer: coarse) {
   .nv-search-workspace-field.nv-search { height: 44px; }

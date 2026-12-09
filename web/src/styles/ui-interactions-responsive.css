@@ -50,11 +50,16 @@
 }
 
 .nv-modal-sheet {
-  animation: nv-sheet-enter var(--nv-motion-normal) var(--nv-ease-standard);
+  animation: nv-sheet-enter 280ms var(--nowen-ease-playful);
 }
 
 @keyframes nv-sheet-enter {
-  from { opacity: .94; transform: translate3d(0, 6px, 0); }
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes nv-mobile-sheet-enter {
+  from { opacity: 0.7; transform: translate3d(0, 36px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
@@ -106,23 +111,23 @@
 
 @media (hover: hover) and (pointer: fine) {
   .nv-button:not(:disabled, [aria-disabled="true"]):active {
-    transform: translateY(1px);
+    transform: translateY(0) scale(0.97);
   }
 
   .nv-home-library-tile:hover,
   .nv-home-library-tile:focus-within {
     border-color: var(--nv-border-hover);
-    background: var(--nv-fill-hover);
   }
 
   .nv-media-card:hover .nv-media-card-poster,
   .nv-media-card:focus-within .nv-media-card-poster {
-    transform: translate3d(0, -2px, 0);
+    transform: translate3d(0, -6px, 0) scale(1.015);
   }
 
   .nv-history-card:hover,
   .nv-history-card:focus-within {
     border-color: var(--nv-border-hover);
+    transform: translate3d(0, -3px, 0);
   }
 }
 
@@ -167,27 +172,56 @@
   }
 
   .nv-main-scroll {
-    --nv-toolbar-height: 54px;
+    --nv-toolbar-height: 58px;
   }
 
   html[data-large-text='true'] .nv-main-scroll {
-    --nv-toolbar-height: 64px;
+    --nv-toolbar-height: 66px;
   }
 
   .nv-minimal-toolbar {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 8px;
     min-height: var(--nv-toolbar-height);
   }
 
   .nv-minimal-toolbar-side {
-    display: none;
+    display: flex;
+    justify-content: center;
   }
 
   .nv-toolbar-search {
     min-width: 0;
     max-width: 100%;
-    height: 44px;
+    height: 40px;
+  }
+
+  /* NOWEN Mobile Bottom Sheet Modals */
+  .nv-modal-backdrop {
+    padding: max(24px, env(safe-area-inset-top, 0px)) 0 0;
+    align-items: flex-end;
+  }
+
+  .nv-modal-sheet {
+    border-radius: 24px 24px 0 0;
+    border-bottom: 0;
+    max-height: min(90dvh, 100%);
+    animation: nv-mobile-sheet-enter 300ms var(--nowen-ease-playful);
+  }
+
+  .nv-modal-sheet::before {
+    content: '';
+    display: block;
+    width: 38px;
+    height: 4px;
+    margin: 10px auto 2px;
+    border-radius: 9999px;
+    background: var(--color-border);
+    flex: 0 0 auto;
+  }
+
+  .nv-modal-footer {
+    padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
   }
 
   .nv-main-scroll:has(> .nv-minimal-toolbar) {

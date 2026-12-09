@@ -1,4 +1,4 @@
-/* Nowen Video · minimal desktop navigation */
+/* Nowen Video · NOWEN Liquid Glass Navigation, Command Toolbar & Energy-Orb Dock */
 
 .nv-rail {
   position: relative;
@@ -12,14 +12,19 @@
   flex-direction: column;
   align-items: stretch;
   box-sizing: border-box;
-  padding: 8px 6px;
+  padding: 14px 10px 12px;
   overflow: visible;
-  border-right: 1px solid var(--nv-border-subtle);
+  border-right: 1px solid var(--color-glass-border);
   background: var(--nv-bg-sidebar);
-  transition: width var(--nv-motion-normal) var(--nv-ease-standard), min-width var(--nv-motion-normal) var(--nv-ease-standard), max-width var(--nv-motion-normal) var(--nv-ease-standard), flex-basis var(--nv-motion-normal) var(--nv-ease-standard);
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  transition:
+    width 300ms var(--nowen-ease-premium),
+    min-width 300ms var(--nowen-ease-premium),
+    max-width 300ms var(--nowen-ease-premium),
+    flex-basis 300ms var(--nowen-ease-premium);
 }
 
-/* 折叠态：侧边栏宽令牌的状态覆盖（基准值在 ui-theme.css 的 :root 定义）。 */
 .nv-rail[data-collapsed="true"] {
   --nv-rail-width: var(--nv-sidebar-collapsed);
 }
@@ -28,9 +33,11 @@
   position: relative;
   width: 100%;
   display: flex;
-  min-height: 38px;
+  min-height: 44px;
   align-items: center;
-  margin-bottom: 6px;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-inline: 2px;
 }
 
 .nv-rail .nv-rail-wordmark {
@@ -38,55 +45,90 @@
   flex: 1 1 auto;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  gap: 10px;
+  padding: 4px 6px;
   border: 0;
+  border-radius: 12px;
   background: transparent;
   color: var(--nv-text-primary);
   text-align: left;
   cursor: pointer;
+  transition: background-color 200ms var(--nowen-ease-standard);
+}
+
+.nv-rail .nv-rail-wordmark:hover {
+  background: var(--nv-fill-hover);
+}
+
+.nv-rail-brand-orb {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-playful) 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 18px -4px var(--color-glow);
+  transition: transform 320ms var(--nowen-ease-playful), box-shadow 260ms var(--nowen-ease-standard);
+}
+
+.nv-rail .nv-rail-wordmark:hover .nv-rail-brand-orb {
+  transform: rotate(-8deg) scale(1.08);
+  box-shadow: 0 10px 24px -4px var(--color-glow);
 }
 
 .nv-rail .nv-rail-brand-copy {
   min-width: 0;
   display: flex;
-  align-items: baseline;
-  gap: 4px;
+  flex-direction: column;
+  line-height: 1.1;
   white-space: nowrap;
 }
 
 .nv-rail .nv-rail-brand-copy strong {
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: .015em;
+  font-size: 13.5px;
+  font-weight: 760;
+  letter-spacing: 0.04em;
 }
 
 .nv-rail .nv-rail-brand-copy span {
+  margin-top: 2px;
   color: var(--nv-text-tertiary);
-  font-size: 9.5px;
+  font-family: var(--font-technical);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .nv-rail .nv-rail-collapse-toggle {
   z-index: 45;
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
   margin-inline-start: auto;
   display: grid;
   place-items: center;
   padding: 0;
-  border: 0;
-  border-radius: 5px;
+  border: 1px solid transparent;
+  border-radius: 10px;
   background: transparent;
   color: var(--nv-text-tertiary);
-  box-shadow: none;
   cursor: pointer;
+  transition:
+    transform 260ms var(--nowen-ease-playful),
+    background-color 180ms var(--nowen-ease-standard),
+    border-color 180ms var(--nowen-ease-standard),
+    color 180ms var(--nowen-ease-standard);
 }
 
 .nv-rail .nv-rail-collapse-toggle:hover,
 .nv-rail .nv-rail-collapse-toggle:focus-visible {
+  border-color: var(--color-glass-border);
   background: var(--nv-fill-hover);
   color: var(--nv-text-primary);
+  transform: scale(1.06);
 }
 
 .nv-rail .nv-rail-scroll {
@@ -96,10 +138,10 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 12px;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 1px 0 8px;
+  padding: 2px 0 10px;
   scrollbar-width: none;
 }
 
@@ -112,11 +154,13 @@
 }
 
 .nv-rail .nv-rail-section-title {
-  margin: 12px 10px 6px;
+  margin: 10px 12px 6px;
   color: var(--nv-text-tertiary);
-  font-size: 11px;
+  font-family: var(--font-technical);
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: .01em;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   text-align: left;
 }
 
@@ -125,34 +169,37 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 4px;
+  gap: 5px;
 }
 
 .nv-rail .nv-rail-item {
   position: relative;
   width: 100%;
   min-width: 0;
-  min-height: 40px;
-  height: 40px;
+  min-height: 44px;
+  height: 44px;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
   align-self: stretch;
   box-sizing: border-box;
-  gap: 10px;
-  padding: 0 10px;
+  gap: 11px;
+  padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 12px;
   background: transparent;
   color: var(--nv-text-secondary);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 540;
   line-height: 1.2;
   text-align: left;
   text-decoration: none;
   cursor: pointer;
-  transition: background-color var(--nv-motion-fast) var(--nv-ease-standard), color var(--nv-motion-fast) var(--nv-ease-standard), border-color var(--nv-motion-fast) var(--nv-ease-standard);
+  transition:
+    color 180ms var(--nowen-ease-standard),
+    background-color 180ms var(--nowen-ease-standard),
+    transform 240ms var(--nowen-ease-playful);
 }
 
 .nv-rail .nv-rail-item:hover {
@@ -160,34 +207,76 @@
   color: var(--nv-text-primary);
 }
 
-.nv-rail .nv-rail-item[aria-current="page"] {
-  border-color: transparent;
-  background: var(--nv-fill-hover);
-  color: var(--nv-text-primary);
+.nv-rail .nv-rail-item:hover .nv-rail-icon {
+  transform: translateX(2px) scale(1.08);
 }
 
-.nv-rail .nv-rail-item[aria-current="page"]::before {
+.nv-rail .nv-rail-item[aria-current="page"],
+.nv-rail .nv-rail-item.active {
+  color: var(--nv-text-primary);
+  font-weight: 620;
+}
+
+.nv-rail-active-capsule {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--color-primary-light) 32%, var(--color-glass-border));
+  background:
+    radial-gradient(circle at 14% 50%, color-mix(in srgb, var(--color-primary) 26%, transparent), transparent 68%),
+    var(--nv-fill-active);
+  box-shadow: 0 6px 20px -8px var(--color-glow), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.nv-rail-active-capsule::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--nv-action-primary);
+  left: 3px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, var(--color-primary-light), var(--color-accent));
+  box-shadow: 0 0 10px var(--color-glow);
+}
+
+[data-theme="light"] .nv-rail-active-capsule {
+  border-color: color-mix(in srgb, var(--color-primary) 22%, rgba(20, 22, 37, 0.08));
+  background: #ffffff;
+  box-shadow: 0 4px 14px -4px rgba(59, 84, 240, 0.16), 0 1px 2px rgba(20, 22, 37, 0.05);
+}
+
+[data-theme="light"] .nv-rail-active-capsule::before {
+  box-shadow: none;
 }
 
 .nv-rail .nv-rail-icon {
-  width: 18px;
-  min-width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
+  position: relative;
+  z-index: 1;
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
   display: grid;
   place-items: center;
   color: currentColor;
+  transition: transform 280ms var(--nowen-ease-playful), color 180ms var(--nowen-ease-standard);
+}
+
+.nv-rail .nv-rail-item.active .nv-rail-icon,
+.nv-rail .nv-rail-item[aria-current="page"] .nv-rail-icon {
+  color: var(--color-primary-light);
+}
+
+[data-theme="light"] .nv-rail .nv-rail-item.active .nv-rail-icon,
+[data-theme="light"] .nv-rail .nv-rail-item[aria-current="page"] .nv-rail-icon {
+  color: var(--color-primary);
 }
 
 .nv-rail .nv-rail-label {
+  position: relative;
+  z-index: 1;
   width: auto;
   min-width: 0;
   max-width: none;
@@ -195,8 +284,7 @@
   display: block;
   overflow: hidden;
   color: currentColor;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 13.5px;
   line-height: 1.2;
   text-align: left;
   text-overflow: ellipsis;
@@ -204,9 +292,12 @@
 }
 
 .nv-rail .nv-rail-meta {
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   margin-left: auto;
   color: var(--nv-text-tertiary);
+  font-family: var(--font-technical);
   font-size: 10px;
 }
 
@@ -216,40 +307,46 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 4px;
-  padding-block-start: 6px;
-  border-top: 1px solid var(--nv-border-subtle);
+  gap: 8px;
+  padding-block-start: 10px;
+  border-top: 1px solid var(--color-border-light);
 }
 
 .nv-rail .nv-rail-profile {
   width: 100%;
   min-width: 0;
-  min-height: 40px;
+  min-height: 46px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 6px;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
   background: transparent;
   color: var(--nv-text-primary);
   text-align: start;
   cursor: pointer;
+  transition: background-color 180ms var(--nowen-ease-standard), border-color 180ms var(--nowen-ease-standard), transform 240ms var(--nowen-ease-playful);
 }
 
-.nv-rail .nv-rail-profile:hover { background: var(--nv-fill-hover); }
+.nv-rail .nv-rail-profile:hover {
+  border-color: var(--color-glass-border);
+  background: var(--nv-fill-hover);
+  transform: translateY(-1px);
+}
 
 .nv-rail .nv-rail-avatar {
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  background: var(--nv-fill-active);
-  color: var(--nv-text-primary);
-  font-size: 11px;
-  font-weight: 650;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px -4px var(--color-glow);
 }
 
 .nv-rail .nv-rail-profile-copy {
@@ -258,116 +355,145 @@
   flex: 1 1 auto;
   flex-direction: column;
   gap: 1px;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
 .nv-rail .nv-rail-profile-copy strong {
   overflow: hidden;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .nv-rail .nv-rail-profile-copy span {
-  color: var(--nv-text-secondary);
-  font-size: 10px;
+  color: var(--nv-text-tertiary);
+  font-size: 10.5px;
 }
 
 .nv-rail .nv-rail-footer-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding-inline: 6px;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border-light);
+  background: var(--color-bg-tertiary);
 }
 
 .nv-rail .nv-rail-action {
-  width: 30px;
-  min-width: 30px;
-  min-height: 30px;
-  flex: 0 0 auto;
+  flex: 1 1 0;
+  min-width: 32px;
+  min-height: 32px;
   display: grid;
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9px;
   background: transparent;
   color: var(--nv-text-secondary);
   cursor: pointer;
+  transition:
+    transform 260ms var(--nowen-ease-playful),
+    background-color 180ms var(--nowen-ease-standard),
+    color 180ms var(--nowen-ease-standard);
 }
 
 .nv-rail .nv-rail-action:hover,
 .nv-rail .nv-rail-action:focus-visible {
-  background: var(--nv-fill-hover);
+  background: var(--color-glass-strong);
   color: var(--nv-text-primary);
+  transform: translateY(-1px) scale(1.06);
 }
 
 .nv-rail .nv-rail-action[aria-current="page"] {
   background: var(--nv-fill-active);
-  color: var(--nv-text-primary);
+  color: var(--color-primary-light);
 }
 
+/* ==========================================================================
+ * Top Floating Command Toolbar
+ * ========================================================================== */
 .nv-minimal-toolbar {
   position: sticky;
   top: 0;
   z-index: var(--nv-z-sticky);
   height: var(--nv-toolbar-height);
   display: grid;
-  grid-template-columns: minmax(90px, 1fr) minmax(240px, 380px) minmax(90px, 1fr);
+  grid-template-columns: minmax(110px, 1fr) minmax(240px, 440px) minmax(110px, 1fr);
   align-items: center;
-  gap: 12px;
-  border-bottom: 1px solid var(--nv-border-subtle);
-  background: color-mix(in srgb, var(--nv-bg-canvas) 97%, transparent);
+  gap: 14px;
+  border-bottom: 1px solid var(--color-border-light);
+  background: color-mix(in srgb, var(--color-bg-primary) 72%, transparent);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
 }
 
 .nv-minimal-toolbar-side {
   min-width: 0;
   display: flex;
   align-items: center;
+  gap: 8px;
 }
 
-.nv-minimal-toolbar-side--end { justify-content: flex-end; }
+.nv-minimal-toolbar-side--end {
+  justify-content: flex-end;
+}
+
+.nv-mobile-brand-orb {
+  display: none;
+}
+
+.nv-toolbar-route-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 12px;
+  border-radius: var(--nv-radius-pill);
+  border: 1px solid var(--color-glass-border);
+  background: var(--color-glass);
+}
 
 .nv-toolbar-route-title {
   overflow: hidden;
-  color: var(--nv-text-secondary);
-  font-size: 11px;
-  font-weight: 550;
+  color: var(--nv-text-primary);
+  font-size: 12px;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.nv-toolbar-back {
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--nv-text-secondary);
-  cursor: pointer;
-}
-
-.nv-toolbar-back:hover { background: var(--nv-fill-hover); color: var(--nv-text-primary); }
-
 .nv-toolbar-search {
   width: 100%;
-  height: 30px;
+  height: 38px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 9px;
-  border: 1px solid var(--nv-border-subtle);
-  border-radius: 5px;
-  background: var(--nv-bg-control);
+  gap: 9px;
+  padding: 0 10px 0 13px;
+  border: 1px solid var(--color-glass-border);
+  border-radius: 12px;
+  background: var(--color-glass);
   color: var(--nv-text-tertiary);
+  box-shadow: var(--color-shadow);
+  transition:
+    transform 240ms var(--nowen-ease-playful),
+    border-color 200ms var(--nowen-ease-standard),
+    background-color 200ms var(--nowen-ease-standard),
+    box-shadow 240ms var(--nowen-ease-standard);
+}
+
+.nv-toolbar-search:hover {
+  border-color: var(--nv-border-hover);
+  transform: translateY(-1px);
 }
 
 .nv-toolbar-search:focus-within {
-  border-color: var(--nv-border-hover);
-  background: var(--nv-bg-surface);
+  border-color: var(--color-primary-light);
+  background: var(--color-glass-strong);
+  box-shadow: 0 0 0 3px var(--color-glow), var(--color-shadow);
+  transform: translateY(-1px);
 }
 
 .nv-toolbar-search input {
@@ -378,14 +504,77 @@
   outline: 0;
   background: transparent;
   color: var(--nv-text-primary);
-  font-size: 11px;
+  font-size: 13px;
 }
 
-.nv-toolbar-search input::placeholder { color: var(--nv-text-tertiary); }
+.nv-toolbar-search input::placeholder {
+  color: var(--nv-text-tertiary);
+}
 
+.nv-toolbar-kbd {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-light);
+  background: var(--color-bg-tertiary);
+  color: var(--nv-text-tertiary);
+  font-family: var(--font-technical);
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
+.nv-toolbar-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--nv-radius-pill);
+  border: 1px solid var(--color-glass-border);
+  background: var(--color-glass);
+  color: var(--nv-text-secondary);
+  font-family: var(--font-technical);
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.nv-toolbar-theme-btn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  border: 1px solid var(--color-glass-border);
+  background: var(--color-glass);
+  color: var(--nv-text-secondary);
+  cursor: pointer;
+  transition:
+    transform 280ms var(--nowen-ease-playful),
+    border-color 180ms var(--nowen-ease-standard),
+    color 180ms var(--nowen-ease-standard),
+    box-shadow 220ms var(--nowen-ease-standard);
+}
+
+.nv-toolbar-theme-btn:hover {
+  border-color: var(--nv-border-hover);
+  color: var(--color-playful-warm);
+  transform: rotate(12deg) scale(1.08);
+  box-shadow: var(--color-shadow-hover);
+}
+
+[data-theme="light"] .nv-toolbar-theme-btn:hover {
+  color: var(--color-primary);
+}
+
+/* ==========================================================================
+ * Collapsed Sidebar
+ * ========================================================================== */
 .nv-rail[data-collapsed="true"] {
   align-items: center;
-  padding-inline: 6px;
+  padding-inline: 8px;
 }
 
 .nv-rail[data-collapsed="true"] .nv-rail-brand-row {
@@ -408,18 +597,18 @@
 }
 
 .nv-rail[data-collapsed="true"] .nv-rail-item {
-  width: 34px;
-  min-width: 34px;
-  min-height: 34px;
-  height: 34px;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
   justify-content: center;
   align-self: center;
   gap: 0;
   padding: 0;
 }
 
-.nv-rail[data-collapsed="true"] .nv-rail-item[aria-current="page"]::before {
-  left: -3px;
+.nv-rail[data-collapsed="true"] .nv-rail-active-capsule::before {
+  display: none;
 }
 
 .nv-rail[data-collapsed="true"] .nv-rail-profile {
@@ -429,19 +618,178 @@
 
 .nv-rail[data-collapsed="true"] .nv-rail-footer-actions {
   flex-direction: column;
-  padding-inline: 0;
+  width: 44px;
+}
+
+/* ==========================================================================
+ * Desktop Floating Energy-Orb Dock
+ * ========================================================================== */
+.nowen-energy-dock-anchor {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+}
+
+.nowen-energy-orb {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background:
+    radial-gradient(circle at 30% 25%, rgba(165, 148, 255, 0.45), transparent 60%),
+    rgba(14, 16, 28, 0.84);
+  color: var(--color-accent-light);
+  box-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.55), 0 0 24px -4px var(--color-glow-secondary);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  cursor: pointer;
+}
+
+.nowen-energy-orb-ring {
+  pointer-events: none;
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--color-accent);
+  animation: nowen-orb-ring 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+[data-theme="light"] .nowen-energy-orb {
+  border-color: rgba(20, 22, 37, 0.10);
+  background:
+    radial-gradient(circle at 30% 25%, rgba(124, 116, 255, 0.18), transparent 60%),
+    rgba(255, 255, 255, 0.94);
+  color: var(--color-primary);
+  box-shadow: 0 10px 28px -6px rgba(59, 84, 240, 0.22), 0 2px 6px rgba(20, 22, 37, 0.06);
+}
+
+[data-theme="light"] .nowen-energy-orb-ring {
+  border-color: var(--color-primary-light);
+}
+
+.nowen-energy-dock-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 16px;
+  box-shadow: var(--nv-shadow-elevated);
+}
+
+.nowen-dock-btn {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--nv-text-secondary);
+  cursor: pointer;
+  transition:
+    transform 260ms var(--nowen-ease-playful),
+    background-color 180ms var(--nowen-ease-standard),
+    border-color 180ms var(--nowen-ease-standard),
+    color 180ms var(--nowen-ease-standard);
+}
+
+.nowen-dock-btn:hover {
+  border-color: var(--color-glass-border);
+  background: var(--nv-fill-hover);
+  color: var(--nv-text-primary);
+  transform: translateY(-3px) scale(1.1);
+}
+
+.nowen-dock-btn:active {
+  transform: scale(0.94);
+}
+
+.nowen-dock-btn[data-active="true"] {
+  background: var(--nv-fill-active);
+  color: var(--color-primary-light);
+}
+
+[data-theme="light"] .nowen-dock-btn[data-active="true"] {
+  color: var(--color-primary);
+}
+
+.nowen-dock-divider {
+  width: 1px;
+  height: 20px;
+  margin-inline: 2px;
+  background: var(--color-border);
+}
+
+.nowen-dock-btn--close:hover {
+  color: var(--color-playful);
 }
 
 @media (max-width: 47.999rem) {
-  .nv-rail { display: none; }
-
-  .nv-minimal-toolbar {
-    height: 40px;
-    grid-template-columns: 32px minmax(0, 1fr) 32px;
-    gap: 8px;
+  .nv-rail,
+  .nowen-energy-dock-anchor,
+  .nv-toolbar-kbd,
+  .nv-toolbar-clock {
+    display: none;
   }
 
-  .nv-toolbar-route-title { display: none; }
-  .nv-toolbar-search { height: 29px; }
+  .nv-minimal-toolbar {
+    height: auto;
+    min-height: 58px;
+    padding-block: 7px;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 8px;
+    backdrop-filter: blur(14px) saturate(150%);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
+  }
+
+  .nv-mobile-brand-orb {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 13px;
+    background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-playful) 100%);
+    color: #ffffff;
+    box-shadow: 0 6px 16px -4px var(--color-glow);
+    cursor: pointer;
+    transition: transform 240ms var(--nowen-ease-playful);
+  }
+
+  .nv-mobile-brand-orb:active {
+    transform: scale(0.92) rotate(-6deg);
+  }
+
+  .nv-toolbar-route-pill { display: none; }
+
+  .nv-toolbar-search {
+    height: 40px;
+    border-radius: 9999px;
+    padding-inline: 14px;
+  }
+
   .nv-toolbar-search input { font-size: 16px; }
+
+  .nv-toolbar-theme-btn {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nowen-energy-orb-ring {
+    animation: none !important;
+  }
 }

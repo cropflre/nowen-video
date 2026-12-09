@@ -13,8 +13,9 @@ import SuggestOne from '@/components/SuggestOne'
 import FamilyRemainingChip from '@/components/FamilyRemainingChip'
 import HeroCarousel from '@/components/HeroCarousel'
 import { Button, EmptyState, Section } from '@/components/design-system'
+import { NowenSpotlightCard } from '@/components/nowen'
 import { MediaArtwork, MediaRail } from '@/ui'
-import { ChevronRight, Film, LayoutGrid, Play, Tv } from 'lucide-react'
+import { ChevronRight, Film, Flame, LayoutGrid, Play, Popcorn, Sparkles, Tv } from 'lucide-react'
 
 interface HomeData {
   recentItems: MixedItem[]
@@ -46,11 +47,24 @@ function getContinueArtwork(item: WatchHistory): string | null {
   return null
 }
 
-function RailTitleLink({ to, label }: { to: string; label: string }) {
+function getHomeGreetingCopy() {
+  const hour = new Date().getHours()
+  if (hour >= 5 && hour < 11) return { tag: '早安片场', line: '清晨光线正好，挑一部轻快好片暖场吧' }
+  if (hour >= 11 && hour < 14) return { tag: '午休加映', line: '午间小憩片刻，爆米花已经准备就绪' }
+  if (hour >= 14 && hour < 18) return { tag: '午后影厅', line: '拉上窗帘，随时进入你的私人放映空间' }
+  if (hour >= 18 && hour < 23) return { tag: '黄金夜场', line: '灯光调暗，今晚想让哪部故事先开场？' }
+  return { tag: '午夜限定', line: '夜深安静，适合独享一场好梦般的电影' }
+}
+
+function RailTitleLink({ to, label, count }: { to: string; label: string; count?: number }) {
   return (
     <Link to={to} className="nv-home-rail-title-link">
+      <span className="nowen-energy-dot" aria-hidden="true" />
       <span>{label}</span>
-      <ChevronRight size={15} strokeWidth={1.7} aria-hidden="true" />
+      {typeof count === 'number' && count > 0 && (
+        <span className="nv-home-rail-count">{count}</span>
+      )}
+      <ChevronRight size={16} strokeWidth={1.9} aria-hidden="true" />
     </Link>
   )
 }
@@ -157,10 +171,34 @@ export default function HomePage() {
   const isAdmin = user?.role === 'admin'
   const emptyHint = user?.child_mode ? t('family.emptyChild') : !isAdmin ? t('family.emptyViewer')
     : libraries.length > 0 ? t('family.emptyLibrary') : t('family.emptyAdmin')
+  const homeGreeting = useMemo(() => getHomeGreetingCopy(), [])
+  const displayName = user?.nickname?.trim() || user?.username || ''
 
   return (
     <div className="nv-home-page">
       <div className="nv-home-content-flow">
+        {/* NOWEN 灵动迎宾条：编辑感问候 + 盲盒挑片 */}
+        {!noContent && (
+          <NowenSpotlightCard as="section" className="nv-home-welcome-banner" aria-label="影院迎宾">
+            <div className="nv-home-welcome-copy">
+              <div className="nv-home-welcome-eyebrow">
+                <Popcorn size={13} style={{ color: 'var(--color-playful-warm)' }} aria-hidden="true" />
+                <span>{homeGreeting.tag}</span>
+                {displayName && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Hi, {displayName}</span>
+                  </>
+                )}
+              </div>
+              <p className="nv-home-welcome-line">{homeGreeting.line}</p>
+            </div>
+            <div className="nv-home-welcome-actions">
+              <SuggestOne key={user?.id} items={recentItems} childMode={Boolean(user?.child_mode)} />
+            </div>
+          </NowenSpotlightCard>
+        )}
+
         {user?.child_mode && (
           <div className="flex flex-wrap items-center gap-2">
             <FamilyRemainingChip />
@@ -178,8 +216,13 @@ export default function HomePage() {
           </div>
         )}
         {(recommendations.length > 0 || recentItems.length > 0) && (
-          <section aria-label={t('family.today')}>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">{t('family.today')}</h2><SuggestOne key={user?.id} items={recentItems} childMode={Boolean(user?.child_mode)} /></div>
+          <section aria-label={t('family.today')} className="nv-home-hero-section">
+            <div className="nv-home-section-heading">
+              <span className="nv-home-section-icon" aria-hidden="true">
+                <Flame size={15} />
+              </span>
+              <h2>{t('family.today')}</h2>
+            </div>
             <HeroCarousel items={recommendations} fallbackItems={recentItems} maxItems={5} watchStateByMediaId={watchStateByMediaId} />
           </section>
         )}
@@ -227,7 +270,7 @@ function ContinueWatchingRow({
 }) {
   return (
     <MediaRail
-      title={<RailTitleLink to="/history" label={title} />}
+      title={<RailTitleLink to="/history" label={title} count={items.length} />}
       ariaLabel={title}
       itemCount={items.length}
       className="nv-home-continue-rail"
@@ -288,21 +331,33 @@ function HomeLibrarySection({ libraries }: { libraries: Library[] }) {
   if (libraries.length === 0) return null
   return (
     <section className="nv-home-library-section" aria-label={t('home.libraries')}>
-      <div className="nv-home-section-heading"><h2>{t('home.libraries')}</h2></div>
+      <div className="nv-home-section-heading">
+        <span className="nv-home-section-icon nv-home-section-icon--accent" aria-hidden="true">
+          <Sparkles size={15} />
+        </span>
+        <h2>{t('home.libraries')}</h2>
+        <span className="nv-home-rail-count">{libraries.length}</span>
+      </div>
       <div className="nv-home-library-grid">
-        {libraries.map((library) => (
-          <Link key={library.id} to={`/library/${library.id}`} className="nv-home-library-tile">
-            <span className="nv-home-library-icon" aria-hidden="true">
-              {library.type === 'movie' ? <Film size={17} /> : library.type === 'tvshow' ? <Tv size={17} /> : <LayoutGrid size={17} />}
-            </span>
-            <span className="nv-home-library-copy">
-              <strong>{library.name}</strong>
-              {typeof library.media_count === 'number' && (
-                <span>{t('home.libraryCount', { count: library.media_count })}</span>
-              )}
-            </span>
-          </Link>
-        ))}
+        {libraries.map((library) => {
+          const tone = library.type === 'movie' ? 'movie' : library.type === 'tvshow' ? 'tvshow' : 'mixed'
+          return (
+            <NowenSpotlightCard key={library.id} interactive className="nv-home-library-card">
+              <Link to={`/library/${library.id}`} className="nv-home-library-tile">
+                <span className="nv-home-library-icon" data-tone={tone} aria-hidden="true">
+                  {library.type === 'movie' ? <Film size={18} /> : library.type === 'tvshow' ? <Tv size={18} /> : <LayoutGrid size={18} />}
+                </span>
+                <span className="nv-home-library-copy">
+                  <strong>{library.name}</strong>
+                  {typeof library.media_count === 'number' && (
+                    <span>{t('home.libraryCount', { count: library.media_count })}</span>
+                  )}
+                </span>
+                <ChevronRight size={15} className="nv-home-library-arrow" aria-hidden="true" />
+              </Link>
+            </NowenSpotlightCard>
+          )
+        })}
       </div>
     </section>
   )
@@ -314,7 +369,7 @@ function HomePosterShelf({ shelf, watchStateByMediaId = {} }: {
 }) {
   return (
     <MediaRail
-      title={<RailTitleLink to={shelf.to} label={shelf.title} />}
+      title={<RailTitleLink to={shelf.to} label={shelf.title} count={shelf.items.length} />}
       ariaLabel={shelf.title}
       itemCount={shelf.items.length}
       className="nv-home-compact-shelf"

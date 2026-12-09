@@ -1,24 +1,91 @@
-/* Nowen Video · home page */
+/* Nowen Video · NOWEN Home Page (Lively Cinema Stage & Bento Shelves) */
 
 .nv-home-page {
-  margin-top: -8px;
+  margin-top: 2px;
 }
 
+.nv-home-content-flow {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(24px, 2.5vw, 38px);
+}
+
+/* ==========================================================================
+ * NOWEN Welcome Ribbon
+ * ========================================================================== */
+.nv-home-welcome-banner {
+  padding: 16px 20px;
+  border-radius: 20px;
+}
+
+.nv-home-welcome-banner > .relative {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.nv-home-welcome-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nv-home-welcome-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-muted);
+  font-family: var(--font-technical);
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.04em;
+}
+
+.nv-home-welcome-line {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-family: var(--font-editorial);
+  font-size: clamp(1rem, 0.92rem + 0.35vw, 1.2rem);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.nv-home-welcome-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.nowen-playful-pick-btn {
+  border-radius: var(--nv-radius-pill) !important;
+  padding-inline: 16px !important;
+  min-height: 38px !important;
+  font-weight: 600 !important;
+}
+
+/* ==========================================================================
+ * Floating Cinema Hero Stage (24px rounded shell)
+ * ========================================================================== */
 .nv-home-page .nv-hero-carousel {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  width: calc(100% + (var(--nv-page-gutter) * 2));
-  min-height: clamp(320px, 42dvh, 440px);
-  margin-inline: calc(var(--nv-page-gutter) * -1);
-  border: 0;
-  border-radius: 0;
-  background: var(--nv-bg-canvas);
-  box-shadow: none;
+  width: 100%;
+  min-height: clamp(320px, 44dvh, 450px);
+  border: 1px solid var(--color-glass-border);
+  border-radius: var(--nv-radius-hero);
+  background: var(--color-bg-secondary);
+  box-shadow: var(--color-shadow-hover);
 }
 
 .nv-home-page .nv-hero-carousel > .absolute.inset-0 img {
-  object-position: center 30%;
+  object-position: center 28%;
 }
 
 .nv-home-page .nv-home-hero-foreground {
@@ -27,12 +94,12 @@
   min-width: 0;
   width: min(100%, max(58vw, 320px));
   max-width: 720px;
-  padding: 28px var(--nv-page-gutter) 8px;
+  padding: 32px clamp(20px, 2.4vw, 36px) 10px;
   pointer-events: none;
 }
 
 .nv-home-page .nv-home-hero-foreground:last-child {
-  padding-bottom: 24px;
+  padding-bottom: 28px;
 }
 
 .nv-home-hero-title-link,
@@ -46,17 +113,17 @@
 }
 
 .nv-home-page .nv-hero-content {
-  color: #fff;
+  color: #ffffff;
 }
 
 .nv-home-page .nv-media-hero-title {
   max-width: 22ch;
-  color: #fff;
-  font-size: clamp(2rem, 2.7vw, 3.25rem) !important;
+  color: #ffffff;
+  font-size: clamp(1.85rem, 2.6vw, 3.1rem) !important;
   font-weight: 760;
-  line-height: 1.02;
-  letter-spacing: -.025em;
-  text-shadow: 0 2px 16px rgba(0, 0, 0, .30);
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.72), 0 0 18px rgba(0, 0, 0, 0.36);
   overflow-wrap: anywhere;
 }
 
@@ -77,60 +144,67 @@
 .nv-home-page .nv-media-hero-meta,
 .nv-home-page .nv-media-hero-overview,
 .nv-home-page .nv-home-hero-watch-progress-label {
-  color: rgba(255, 255, 255, .84);
-  text-shadow: 0 1px 10px rgba(0, 0, 0, .26);
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72), 0 0 12px rgba(0, 0, 0, 0.34);
 }
 
 .nv-home-page .nv-media-hero-subtitle {
-  margin-top: 7px;
-  font-size: 13px;
+  margin-top: 8px;
+  font-size: 13.5px;
 }
 
 .nv-home-page .nv-media-hero-meta {
-  gap: 9px;
-  margin-top: 9px;
+  gap: 8px;
+  margin-top: 10px;
   font-size: 12.5px;
 }
 
 .nv-home-page .nv-media-hero-meta .nv-tag {
-  display: block;
-  min-height: 20px;
-  border-color: rgba(255, 255, 255, .16);
-  background: rgba(0, 0, 0, .20);
-  color: rgba(255, 255, 255, .88);
+  display: inline-flex;
+  min-height: 22px;
+  border-color: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+  background: rgba(10, 12, 22, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.92);
+  padding-inline: 9px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .nv-home-page .nv-media-hero-overview {
-  max-width: 66ch;
+  max-width: 62ch;
   margin-top: 10px;
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1.65;
   -webkit-line-clamp: 3;
 }
 
 .nv-home-page .nv-home-hero-watch-progress {
-  width: min(360px, 72%);
-  margin-top: 12px;
+  width: min(360px, 74%);
+  margin-top: 14px;
 }
 
 .nv-home-page .nv-home-hero-watch-progress-label {
+  font-family: var(--font-technical);
   font-size: 11px;
 }
 
 .nv-home-page .nv-home-hero-watch-progress-track {
-  height: 3px;
-  margin-top: 5px;
+  height: 4px;
+  margin-top: 6px;
   overflow: hidden;
-  background: rgba(255, 255, 255, .22);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.24);
 }
 
 .nv-home-page .nv-home-hero-watch-progress-track > span {
   display: block;
   height: 100%;
-  background: var(--nv-action-primary);
+  border-radius: 9999px;
+  background: linear-gradient(90deg, var(--color-primary-light), var(--color-accent));
 }
 
 .nv-home-hero-controls {
@@ -139,35 +213,49 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  padding: 0 var(--nv-page-gutter) 12px;
+  padding: 0 clamp(18px, 2.2vw, 30px) 16px;
   pointer-events: none;
 }
 
 .nv-home-hero-indicators { grid-column: 2; pointer-events: auto; }
-.nv-home-hero-arrows { display: flex; justify-self: end; gap: 6px; }
+.nv-home-hero-arrows { display: flex; justify-self: end; gap: 8px; }
+
 .nv-home-hero-arrow {
   display: grid;
-  width: 44px;
-  min-height: 44px;
+  width: 40px;
+  min-height: 40px;
   place-items: center;
-  border: 1px solid rgba(0, 0, 0, .10);
-  border-radius: var(--nv-radius-control);
-  background: rgba(255, 255, 255, .9);
-  color: #27272a;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 9999px;
+  background: rgba(14, 16, 28, 0.56);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #ffffff;
   pointer-events: auto;
-  transition: background-color var(--nv-motion-fast) var(--nv-ease-standard);
+  cursor: pointer;
+  transition:
+    transform 260ms var(--nowen-ease-playful),
+    background-color 180ms var(--nowen-ease-standard),
+    border-color 180ms var(--nowen-ease-standard);
 }
 
-.nv-home-hero-arrow:focus-visible,
-.nv-home-hero-arrow:active { background: #fff; }
+.nv-home-hero-arrow:hover {
+  background: rgba(14, 16, 28, 0.82);
+  border-color: rgba(255, 255, 255, 0.42);
+  transform: scale(1.08);
+}
 
-/* 指示圆点是 <button>：24px 触摸目标，视觉上仍是 6px 圆点。 */
+.nv-home-hero-arrow:active {
+  transform: scale(0.94);
+}
+
+/* 灵动胶囊轮播指示器 */
 .nv-home-page .nv-home-hero-indicator {
   display: grid;
-  width: 24px;
+  min-width: 24px;
   height: 24px;
   place-items: center;
-  padding: 0;
+  padding: 0 3px;
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -175,83 +263,97 @@
 
 .nv-home-page .nv-home-hero-indicator::after {
   content: "";
-  width: 6px;
-  height: 6px;
-  border: 1px solid rgba(0, 0, 0, .15);
-  border-radius: 50%;
-  background: #fff;
-  opacity: .44;
-  transition: opacity var(--nv-motion-fast) var(--nv-ease-standard), transform var(--nv-motion-fast) var(--nv-ease-standard);
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.52);
+  transition:
+    width 320ms var(--nowen-ease-playful),
+    background-color 220ms var(--nowen-ease-standard),
+    opacity 220ms var(--nowen-ease-standard);
 }
 
-.nv-home-hero-indicator[data-active="true"]::after { opacity: 1; transform: scale(1.3); }
-
-.nv-home-page .nv-home-hero-indicator:focus-visible {
-  outline: 2px solid var(--nv-focus-ring);
-  outline-offset: 2px;
-  border-radius: 50%;
+.nv-home-hero-indicator[data-active="true"]::after {
+  width: 24px;
+  background: linear-gradient(90deg, var(--color-primary-light), var(--color-accent));
+  opacity: 1;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .nv-home-hero-arrow:hover { background: #fff; }
-}
-
-/* The light hero scrim is intentionally pale, so its copy must follow the
-   light theme instead of inheriting the dark-theme white-on-dark treatment. */
+/* Solar Clarity (Light Mode) Hero Overrides */
 [data-theme="light"] .nv-home-page .nv-hero-content,
 [data-theme="light"] .nv-home-page .nv-media-hero-title {
-  color: #211c23;
+  color: #141625;
 }
 
 [data-theme="light"] .nv-home-page .nv-media-hero-title {
-  text-shadow: 0 1px 14px rgba(255, 255, 255, .82), 0 1px 2px rgba(255, 255, 255, .94);
+  text-shadow: 0 1px 16px rgba(255, 255, 255, 0.90), 0 1px 2px rgba(255, 255, 255, 0.96);
 }
 
 [data-theme="light"] .nv-home-page .nv-media-hero-subtitle,
 [data-theme="light"] .nv-home-page .nv-media-hero-meta,
 [data-theme="light"] .nv-home-page .nv-media-hero-overview,
 [data-theme="light"] .nv-home-page .nv-home-hero-watch-progress-label {
-  color: rgba(33, 28, 35, .82);
-  text-shadow: 0 1px 10px rgba(255, 255, 255, .78);
+  color: rgba(20, 22, 37, 0.84);
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.86);
 }
 
 [data-theme="light"] .nv-home-page .nv-media-hero-meta .nv-tag {
-  border-color: rgba(33, 28, 35, .12);
-  background: rgba(248, 246, 248, .72);
-  color: rgba(33, 28, 35, .86);
-  box-shadow: 0 1px 4px rgba(33, 28, 35, .06);
+  border-color: rgba(20, 22, 37, 0.10);
+  background: rgba(255, 255, 255, 0.82);
+  color: #141625;
+  box-shadow: 0 2px 8px rgba(20, 22, 37, 0.06);
 }
 
-[data-theme="light"] .nv-home-page .nv-home-hero-watch-progress-track {
-  background: rgba(33, 28, 35, .18);
+[data-theme="light"] .nv-home-hero-arrow {
+  border-color: rgba(20, 22, 37, 0.10);
+  background: rgba(255, 255, 255, 0.86);
+  color: #141625;
+}
+
+[data-theme="light"] .nv-home-hero-arrow:hover {
+  background: #ffffff;
 }
 
 [data-theme="light"] .nv-home-page .nv-home-hero-indicator::after {
-  border-color: rgba(255, 255, 255, .62);
-  background: rgba(33, 28, 35, .82);
+  background: rgba(20, 22, 37, 0.28);
 }
 
-.nv-home-content-flow {
-  position: relative;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  gap: clamp(28px, 2.6vw, 40px);
-  margin-top: 0;
-  padding-top: 0;
+[data-theme="light"] .nv-home-page .nv-home-hero-indicator[data-active="true"]::after {
+  background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
 }
 
-/* Hills Lite style section chrome: the title itself is the lightweight navigation target. */
+/* ==========================================================================
+ * Section Headings with Energy Dot & Count Pill
+ * ========================================================================== */
 .nv-home-content-flow .nv-section-header,
 .nv-home-section-heading {
   width: 100%;
   min-width: 0;
-  min-height: 28px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 12px;
-  margin-bottom: 10px;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.nv-home-section-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--color-playful-warm) 18%, transparent);
+  color: var(--color-playful-warm);
+}
+
+.nv-home-section-icon--accent {
+  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  color: var(--color-primary-light);
+}
+
+[data-theme="light"] .nv-home-section-icon--accent {
+  color: var(--color-primary);
 }
 
 .nv-home-content-flow .nv-section-header > .min-w-0 {
@@ -262,55 +364,70 @@
 .nv-home-content-flow .nv-section-title,
 .nv-home-section-heading h2 {
   margin: 0;
-  font-size: 15.5px;
-  font-weight: 680;
-  line-height: 1.35;
+  color: var(--color-text-primary);
+  font-size: 17px;
+  font-weight: 660;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
 }
 
 .nv-home-rail-title-link {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  color: var(--nv-text-primary);
+  gap: 8px;
+  color: var(--color-text-primary);
   font: inherit;
   line-height: inherit;
   text-decoration: none;
   overflow-wrap: anywhere;
-  transition: color var(--nv-motion-fast) var(--nv-ease-standard);
+  transition: color 180ms var(--nowen-ease-standard);
+}
+
+.nv-home-rail-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border-light);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-muted);
+  font-family: var(--font-technical);
+  font-size: 11px;
+  font-weight: 560;
 }
 
 .nv-home-rail-title-link svg {
   flex: 0 0 auto;
-  color: var(--nv-text-secondary);
-  transition: color var(--nv-motion-fast) var(--nv-ease-standard), transform var(--nv-motion-fast) var(--nv-ease-standard);
+  color: var(--color-text-muted);
+  transition: color 180ms var(--nowen-ease-standard), transform 260ms var(--nowen-ease-playful);
 }
 
 .nv-home-rail-title-link:hover,
 .nv-home-rail-title-link:focus-visible {
-  color: var(--nv-text-primary);
+  color: var(--color-primary-light);
+}
+
+[data-theme="light"] .nv-home-rail-title-link:hover,
+[data-theme="light"] .nv-home-rail-title-link:focus-visible {
+  color: var(--color-primary);
 }
 
 .nv-home-rail-title-link:hover svg,
 .nv-home-rail-title-link:focus-visible svg {
-  color: var(--nv-text-primary);
-  transform: translateX(1px);
+  color: currentColor;
+  transform: translateX(4px);
 }
 
-/* Rail paging stays available, but behaves like Hills Lite: quiet until the row is engaged. */
 .nv-home-content-flow .nv-media-rail-arrow {
-  top: 42%;
-  width: 30px;
-  min-width: 30px;
-  height: 42px;
-  min-height: 42px;
-  border-radius: 6px;
-  border-color: var(--nv-border-default);
-  background: var(--nv-bg-elevated);
-  color: var(--nv-text-primary);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .10);
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--nv-motion-fast) var(--nv-ease-standard), background-color var(--nv-motion-fast) var(--nv-ease-standard), color var(--nv-motion-fast) var(--nv-ease-standard);
+  transition:
+    opacity 200ms var(--nowen-ease-standard),
+    transform 260ms var(--nowen-ease-playful),
+    background-color 180ms var(--nowen-ease-standard);
 }
 
 .nv-home-content-flow .nv-media-rail:hover .nv-media-rail-arrow,
@@ -319,99 +436,125 @@
   pointer-events: auto;
 }
 
-.nv-home-content-flow .nv-button.nv-media-rail-arrow:hover:not(:disabled),
-.nv-home-content-flow .nv-button.nv-media-rail-arrow:focus-visible:not(:disabled) {
-  background: var(--nv-bg-elevated);
-  color: var(--nv-text-primary);
-}
-
+/* ==========================================================================
+ * Continue Watching Cards
+ * ========================================================================== */
 .nv-continue-card {
-  width: clamp(216px, 15vw, 260px);
+  width: clamp(224px, 16vw, 276px);
 }
 
 .nv-continue-artwork {
-  border-radius: 6px;
+  border-radius: 16px;
+  transition:
+    transform 340ms var(--nowen-ease-playful),
+    border-color 220ms var(--nowen-ease-standard),
+    box-shadow 280ms var(--nowen-ease-standard);
 }
 
 .nv-continue-artwork-image {
-  transition: transform var(--nv-motion-normal) var(--nv-ease-standard);
+  transition: transform 460ms var(--nowen-ease-premium);
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .nv-continue-card:hover .nv-continue-artwork {
+    transform: translateY(-4px);
+    border-color: var(--nv-border-hover);
+    box-shadow: var(--color-shadow-hover);
+  }
+
   .nv-continue-card:hover .nv-continue-artwork-image {
-    transform: scale(1.02);
+    transform: scale(1.05);
   }
 }
 
 .nv-continue-copy {
-  padding-top: 7px;
+  padding-top: 9px;
 }
 
 .nv-home-page .nv-media-card-title {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .nv-continue-progress-label {
   margin-top: 3px;
-  color: var(--nv-text-tertiary);
-  font-size: 10.5px;
+  color: var(--color-text-muted);
+  font-family: var(--font-technical);
+  font-size: 11px;
 }
 
 .nv-media-card-progress {
   position: absolute;
   inset: auto 0 0;
   height: 3px;
-  background: rgba(0, 0, 0, .20);
+  background: rgba(0, 0, 0, 0.28);
 }
 
 .nv-media-card-progress > span {
   display: block;
   height: 100%;
-  background: var(--nv-action-primary);
+  background: linear-gradient(90deg, var(--color-primary-light), var(--color-accent));
 }
 
+/* ==========================================================================
+ * Libraries Bento Grid (NOWEN Spotlight Tiles + Colored Icon Wells)
+ * ========================================================================== */
 .nv-home-library-section {
   min-width: 0;
 }
 
-.nv-home-section-heading h2 {
-  color: var(--nv-text-primary);
-}
-
 .nv-home-library-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 14px;
+}
+
+.nv-home-library-card {
+  border-radius: 16px;
 }
 
 .nv-home-library-tile {
   min-width: 0;
-  height: 62px;
+  height: 76px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--nv-border-subtle);
-  border-radius: 7px;
-  background: var(--nv-bg-surface);
-  color: var(--nv-text-secondary);
-  transition: background-color var(--nv-motion-fast) var(--nv-ease-standard), border-color var(--nv-motion-fast) var(--nv-ease-standard);
-}
-
-.nv-home-library-tile:hover {
-  border-color: var(--nv-border-hover);
-  background: var(--nv-fill-hover);
+  gap: 12px;
+  padding: 12px 14px;
+  color: var(--color-text-secondary);
+  text-decoration: none;
 }
 
 .nv-home-library-icon {
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
   display: grid;
   place-items: center;
-  border-radius: 7px;
-  background: var(--nv-fill-active);
-  color: var(--nv-action-primary);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  color: var(--color-primary-light);
+  transition: transform 300ms var(--nowen-ease-playful);
+}
+
+.nv-home-library-icon[data-tone="tvshow"] {
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  color: var(--color-accent-light);
+}
+
+.nv-home-library-icon[data-tone="mixed"] {
+  background: color-mix(in srgb, var(--color-playful) 18%, transparent);
+  color: var(--color-playful);
+}
+
+[data-theme="light"] .nv-home-library-icon {
+  color: var(--color-primary);
+}
+
+[data-theme="light"] .nv-home-library-icon[data-tone="tvshow"] {
+  color: var(--color-accent);
+}
+
+.nv-home-library-card:hover .nv-home-library-icon {
+  transform: rotate(-7deg) scale(1.08);
 }
 
 .nv-home-library-copy {
@@ -423,19 +566,34 @@
 
 .nv-home-library-copy strong {
   overflow: hidden;
-  color: var(--nv-text-primary);
-  font-size: 12.5px;
+  color: var(--color-text-primary);
+  font-size: 14px;
   font-weight: 620;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .nv-home-library-copy span {
-  margin-top: 2px;
-  color: var(--nv-text-tertiary);
-  font-size: 10.5px;
+  margin-top: 3px;
+  color: var(--color-text-muted);
+  font-family: var(--font-technical);
+  font-size: 11px;
 }
 
+.nv-home-library-arrow {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  transition: transform 260ms var(--nowen-ease-playful), color 180ms var(--nowen-ease-standard);
+}
+
+.nv-home-library-card:hover .nv-home-library-arrow {
+  color: var(--color-text-primary);
+  transform: translateX(3px);
+}
+
+/* ==========================================================================
+ * Poster Shelves
+ * ========================================================================== */
 .nv-home-shelf-grid {
   display: flex;
   flex-direction: column;
@@ -443,39 +601,31 @@
 }
 
 .nv-home-shelf-poster-slot {
-  width: clamp(118px, 7.2vw, 136px);
-  min-width: clamp(118px, 7.2vw, 136px);
+  width: clamp(128px, 8.2vw, 152px);
+  min-width: clamp(128px, 8.2vw, 152px);
 }
 
 .nv-home-compact-shelf:first-child .nv-home-shelf-poster-slot {
-  width: clamp(124px, 7.6vw, 144px);
-  min-width: clamp(124px, 7.6vw, 144px);
+  width: clamp(136px, 8.6vw, 160px);
+  min-width: clamp(136px, 8.6vw, 160px);
 }
 
 .nv-home-compact-shelf .nv-media-rail-track {
-  gap: clamp(12px, 1vw, 16px);
-  padding-bottom: 10px;
+  gap: clamp(14px, 1.15vw, 18px);
+  padding-bottom: 12px;
+}
+
+.nv-home-page .nv-media-hero-actions .nv-button {
+  min-height: 44px;
+  border-radius: 12px;
+  padding-inline: 20px;
+  font-size: 14px;
+  font-weight: 620;
 }
 
 @media (hover: none), (pointer: coarse) {
   .nv-home-content-flow .nv-media-rail-arrow {
     display: none;
-  }
-}
-
-@media (min-width: 120rem) {
-  .nv-home-shelf-poster-slot {
-    width: 136px;
-    min-width: 136px;
-  }
-
-  .nv-home-compact-shelf:first-child .nv-home-shelf-poster-slot {
-    width: 144px;
-    min-width: 144px;
-  }
-
-  .nv-continue-card {
-    width: 260px;
   }
 }
 
@@ -485,41 +635,47 @@
   }
 
   .nv-home-page .nv-home-hero-foreground {
-    width: min(640px, 68vw);
+    width: min(640px, 70vw);
   }
 
   .nv-home-page .nv-media-hero-title {
-    font-size: clamp(1.8rem, 3.1vw, 2.7rem) !important;
+    font-size: clamp(1.75rem, 3vw, 2.6rem) !important;
   }
 
   .nv-home-shelf-poster-slot,
   .nv-home-compact-shelf:first-child .nv-home-shelf-poster-slot {
-    width: 112px;
-    min-width: 112px;
+    width: 120px;
+    min-width: 120px;
   }
 
   .nv-continue-card {
-    width: 210px;
+    width: 214px;
   }
 }
 
 @media (max-width: 47.999rem) {
-  .nv-home-page {
-    margin-top: -6px;
+  .nv-home-welcome-banner {
+    padding: 14px 16px;
+    border-radius: 18px;
+  }
+
+  .nv-home-welcome-line {
+    font-size: 1rem;
   }
 
   .nv-home-page .nv-hero-carousel {
-    min-height: clamp(264px, 48dvh, 380px);
+    min-height: clamp(290px, 48dvh, 400px);
+    border-radius: 20px;
   }
 
   .nv-home-page .nv-home-hero-foreground {
     width: 100%;
     max-width: none;
-    padding-top: 42px;
+    padding: 36px 16px 10px;
   }
 
   .nv-home-page .nv-media-hero-title {
-    font-size: 1.35rem !important;
+    font-size: 1.45rem !important;
   }
 
   .nv-home-page .nv-media-hero-subtitle,
@@ -533,62 +689,69 @@
 
   .nv-home-content-flow {
     gap: var(--nv-section-gap);
-    margin-top: 0;
-    padding-top: 4px;
   }
 
   .nv-home-content-flow .nv-section-title,
   .nv-home-section-heading h2 {
-    font-size: 14px;
+    font-size: 15.5px;
   }
 
   .nv-home-library-grid {
     display: flex;
     overflow-x: auto;
-    gap: 7px;
-    padding-bottom: 4px;
+    gap: 10px;
+    padding-bottom: 6px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+
+  .nv-home-library-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nv-home-library-card {
+    flex: 0 0 186px;
+    scroll-snap-align: start;
+  }
+
+  .nv-home-library-card:active {
+    transform: scale(0.97);
   }
 
   .nv-home-library-tile {
-    width: 152px;
-    min-width: 152px;
-    height: 54px;
+    height: 68px;
+    padding: 10px 12px;
   }
 
   .nv-continue-card {
-    width: 168px;
+    width: 184px;
   }
 
   .nv-home-shelf-poster-slot,
   .nv-home-compact-shelf:first-child .nv-home-shelf-poster-slot {
-    width: 96px;
-    min-width: 96px;
+    width: 110px;
+    min-width: 110px;
   }
-
-  .nv-home-compact-shelf .nv-media-rail-track {
-    gap: var(--nv-grid-gap-x);
-  }
-}
-
-.nv-home-page .nv-media-hero-actions .nv-button {
-  min-height: 44px;
-  padding-inline: 18px;
-  font-size: 14px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .nv-home-hero-arrow,
-  .nv-home-page .nv-home-hero-indicator,
+  .nv-home-page .nv-home-hero-indicator::after,
   .nv-home-rail-title-link,
   .nv-home-rail-title-link svg,
+  .nv-continue-artwork,
   .nv-continue-artwork-image,
+  .nv-home-library-icon,
+  .nv-home-library-arrow,
   .nv-home-content-flow .nv-media-rail-arrow {
     transition: none;
   }
 
   .nv-home-rail-title-link:hover svg,
-  .nv-home-rail-title-link:focus-visible svg,
-  .nv-continue-card:hover .nv-continue-artwork-image {
+  .nv-continue-card:hover .nv-continue-artwork,
+  .nv-continue-card:hover .nv-continue-artwork-image,
+  .nv-home-library-card:hover .nv-home-library-icon,
+  .nv-home-library-card:hover .nv-home-library-arrow {
     transform: none;
   }
 }

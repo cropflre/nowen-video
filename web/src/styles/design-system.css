@@ -23,9 +23,10 @@
    * Windows 11 为 Segoe UI Variable),离线的 NAS 部署也能正常渲染。
    * 拉丁字形取自系统字体,中文回落到 PingFang SC / Microsoft YaHei。
    * 三个角色:sans 正文、display 标题(配紧字距)、mono 技术数据。 */
-  --nv-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --nv-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --nv-font-mono: ui-monospace, SFMono-Regular, "SF Mono", "Cascadia Code", "Segoe UI Mono", Consolas, "Liberation Mono", monospace;
+  --nv-font-sans: var(--font-ui);
+  --nv-font-display: var(--font-ui);
+  --nv-font-editorial: var(--font-editorial);
+  --nv-font-mono: var(--font-technical);
   --nv-font-brand: var(--nv-font-display);
   --nv-type-display: clamp(2rem, 1.55rem + 1.5vw, 3.125rem);
   --nv-type-h1: clamp(1.65rem, 1.4rem + .9vw, 2.35rem);
@@ -56,11 +57,12 @@
   --nv-space-16: 4rem;
 
   /* Motion: reference uses quick opacity/background/2-4px translation. */
-  --nv-motion-fast: 120ms;
-  --nv-motion-normal: 180ms;
-  --nv-motion-slow: 200ms;
-  --nv-ease-standard: cubic-bezier(.2, .72, .2, 1);
-  --nv-ease-emphasized: cubic-bezier(.2, .8, .2, 1);
+  --nv-motion-fast: 160ms;
+  --nv-motion-normal: 260ms;
+  --nv-motion-slow: 360ms;
+  --nv-ease-standard: cubic-bezier(.4, 0, .2, 1);
+  --nv-ease-emphasized: cubic-bezier(.22, 1, .36, 1);
+  --nv-ease-playful: cubic-bezier(.34, 1.46, .64, 1);
 
   --nv-z-base: 0;
   --nv-z-sticky: 20;
@@ -591,16 +593,24 @@ body {
 .nv-media-card:focus-within .nv-media-card-overlay { opacity: 1; }
 
 .nv-media-card-play {
-  width: 36px !important;
-  min-height: 36px !important;
+  width: 44px !important;
+  min-height: 44px !important;
   border-radius: 999px !important;
-  transform: translateY(3px);
+  transform: translateY(8px) scale(0.84);
   opacity: 0;
-  transition: opacity var(--nv-motion-normal) var(--nv-ease-standard), transform var(--nv-motion-normal) var(--nv-ease-standard) !important;
+  box-shadow: 0 10px 26px -4px var(--color-glow), 0 4px 12px rgba(0, 0, 0, .35) !important;
+  transition:
+    opacity var(--nv-motion-normal) var(--nv-ease-standard),
+    transform 320ms var(--nv-ease-playful),
+    box-shadow var(--nv-motion-normal) var(--nv-ease-standard) !important;
 }
 
 .nv-media-card:hover .nv-media-card-play,
-.nv-media-card:focus-within .nv-media-card-play { transform: translateY(0); opacity: 1; }
+.nv-media-card:focus-within .nv-media-card-play { transform: translateY(0) scale(1); opacity: 1; }
+
+.nv-media-card-play:hover {
+  transform: scale(1.1) !important;
+}
 
 .nv-media-card-badge {
   transition: opacity var(--nv-motion-fast) var(--nv-ease-standard);
@@ -648,7 +658,7 @@ body {
 /* -------------------------------------------------------------------------- */
 
 .nv-modal-backdrop {
-  --nv-modal-edge: clamp(10px, 2vw, 20px);
+  --nv-modal-edge: clamp(12px, 2.2vw, 24px);
   position: fixed;
   inset: var(--nv-modal-viewport-top, 0px) 0 auto;
   height: 100vh;
@@ -666,19 +676,23 @@ body {
     max(var(--nv-modal-edge), env(safe-area-inset-bottom, 0px))
     max(var(--nv-modal-edge), env(safe-area-inset-left, 0px));
   background: var(--nv-bg-overlay);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .nv-modal-sheet {
   position: relative;
   width: 100%;
   min-width: 0;
-  max-height: min(100%, 900px);
+  max-height: min(100%, 88vh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--nv-border-default);
+  border: 1px solid var(--color-glass-border);
   border-radius: var(--nv-radius-modal);
-  background: var(--nv-bg-elevated);
+  background: var(--color-glass-strong);
+  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
   color: var(--nv-text-primary);
   box-shadow: var(--nv-shadow-elevated);
 }

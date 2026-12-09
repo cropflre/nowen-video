@@ -12,29 +12,29 @@
 
 .nv-section-stack:has(> [aria-label="媒体类型"]) .nv-surface,
 .nv-section-stack:has(> [aria-label="媒体库内容类型"]) .nv-surface {
-  border-radius: 6px;
-  box-shadow: none;
+  border-radius: var(--nv-radius-card);
+  box-shadow: var(--color-shadow);
 }
 
 .nv-section-stack:has(> [aria-label="媒体类型"]) .nv-button,
 .nv-section-stack:has(> [aria-label="媒体库内容类型"]) .nv-button {
-  min-height: 28px;
-  border-radius: 5px;
-  font-size: 10.5px;
+  min-height: 32px;
+  border-radius: 10px;
+  font-size: 12px;
 }
 
 .nv-section-stack:has(> [aria-label="媒体类型"]) .nv-search,
 .nv-section-stack:has(> [aria-label="媒体库内容类型"]) .nv-search {
-  height: 30px;
-  border-radius: 5px;
+  height: 36px;
+  border-radius: var(--nv-radius-control);
 }
 
 .nv-section-stack:has(> [aria-label="媒体类型"]) .nv-select,
 .nv-section-stack:has(> [aria-label="媒体库内容类型"]) .nv-select {
-  min-height: 30px;
-  height: 30px;
-  border-radius: 5px;
-  font-size: 10.5px;
+  min-height: 36px;
+  height: 36px;
+  border-radius: var(--nv-radius-control);
+  font-size: 12px;
 }
 
 .nv-media-grid {

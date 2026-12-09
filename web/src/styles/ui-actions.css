@@ -1,35 +1,51 @@
-/* Nowen Video · shared minimal actions */
+/* Nowen Video · NOWEN tactile playful actions */
 
 .nv-button[data-variant="primary"],
 .nv-button--primary {
-  border-color: transparent;
-  background: var(--nv-action-primary);
+  border-color: color-mix(in srgb, var(--color-primary-light) 35%, transparent);
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark) 100%);
   color: var(--nv-text-on-brand);
-  box-shadow: none;
+  box-shadow: 0 6px 20px -6px var(--color-glow), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 .nv-button[data-variant="secondary"],
 .nv-button--secondary {
-  border-color: var(--nv-border-default);
-  background: var(--nv-bg-surface);
+  border-color: var(--color-glass-border);
+  background: var(--color-glass);
   color: var(--nv-text-primary);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  box-shadow: var(--color-shadow);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .nv-button:is([data-variant="primary"], .nv-button--primary):hover:not(:disabled, [aria-disabled="true"]) {
-    background: var(--nv-action-primary-hover);
+    background: linear-gradient(135deg, var(--color-primary-light) 0%, var(--color-primary) 100%);
+    box-shadow: 0 10px 26px -6px var(--color-glow), inset 0 1px 0 rgba(255, 255, 255, 0.30);
+    transform: translateY(-2px);
   }
 
-  .nv-button:is([data-variant="secondary"], .nv-button--secondary, [data-variant="ghost"], .nv-button--ghost):hover:not(:disabled, [aria-disabled="true"]) {
+  .nv-button:is([data-variant="secondary"], .nv-button--secondary):hover:not(:disabled, [aria-disabled="true"]) {
     border-color: var(--nv-border-hover);
+    background: var(--color-glass-strong);
+    color: var(--nv-text-primary);
+    box-shadow: var(--color-shadow-hover);
+    transform: translateY(-2px);
+  }
+
+  .nv-button:is([data-variant="ghost"], .nv-button--ghost):hover:not(:disabled, [aria-disabled="true"]) {
+    border-color: var(--color-border-light);
     background: var(--nv-fill-hover);
     color: var(--nv-text-primary);
+    transform: translateY(-1px);
   }
 
   .nv-button[data-variant="danger"]:hover:not(:disabled, [aria-disabled="true"]) {
-    background: color-mix(in srgb, var(--nv-status-danger) 14%, transparent);
+    background: color-mix(in srgb, var(--nv-status-danger) 16%, transparent);
+    transform: translateY(-1px);
+  }
+
+  .nv-button:not(:disabled, [aria-disabled="true"]):active {
+    transform: translateY(0) scale(0.97);
   }
 }

@@ -38,8 +38,8 @@ export const builtinThemes: ThemeConfig[] = [
 
 const LIGHT_THEME_IDS = new Set(['pure-light', 'light'])
 const THEME_CHROME_COLOR = {
-  dark: '#070b17',
-  light: '#f4f6fb',
+  dark: '#090a10',
+  light: '#f8f9fc',
 } as const
 
 let transitionCleanupFrame: number | null = null
@@ -86,12 +86,25 @@ function runWithoutThemeTransitions(update: () => void) {
   })
 }
 
+type ThemeRevealOrigin = { x: number; y: number } | { clientX: number; clientY: number }
+
+function extractRevealPoint(origin?: ThemeRevealOrigin): { x: number; y: number } | null {
+  if (!origin || typeof origin !== 'object') return null
+  if ('x' in origin && 'y' in origin && Number.isFinite(origin.x) && Number.isFinite(origin.y)) {
+    return { x: origin.x, y: origin.y }
+  }
+  if ('clientX' in origin && 'clientY' in origin && Number.isFinite(origin.clientX) && Number.isFinite(origin.clientY)) {
+    return { x: origin.clientX, y: origin.clientY }
+  }
+  return null
+}
+
 interface ThemeStore {
   currentThemeId: string
   theme: 'dark' | 'light'
   customThemes: ThemeConfig[]
-  setTheme: (id: string) => void
-  toggleTheme: () => void
+  setTheme: (id: string, origin?: ThemeRevealOrigin) => void
+  toggleTheme: (origin?: ThemeRevealOrigin) => void
   addCustomTheme: (theme: ThemeConfig) => void
   removeCustomTheme: (id: string) => void
   getAllThemes: () => ThemeConfig[]
@@ -105,18 +118,18 @@ export const useThemeStore = create<ThemeStore>()(
       theme: 'dark' as const,
       customThemes: [],
 
-      setTheme: (id: string) => {
+      setTheme: (id: string, origin?: ThemeRevealOrigin) => {
         const mode = resolveMode(id)
         const nextId = canonicalThemeId(id)
         set({ currentThemeId: nextId, theme: mode })
-        applyTheme(nextId)
+        applyTheme(nextId, origin)
       },
 
-      toggleTheme: () => {
+      toggleTheme: (origin?: ThemeRevealOrigin) => {
         const nextMode = get().theme === 'dark' ? 'light' : 'dark'
         const nextId = nextMode === 'light' ? 'pure-light' : 'neon-dark'
         set({ currentThemeId: nextId, theme: nextMode })
-        applyTheme(nextId)
+        applyTheme(nextId, origin)
       },
 
       // Compatibility APIs remain so old persisted state/import code cannot
@@ -163,20 +176,45 @@ export const useThemeStore = create<ThemeStore>()(
   ),
 )
 
-/** Apply only the formal light/dark mode. CSS owns all application color tokens. */
-export function applyTheme(themeId: string) {
+function commitThemeDom(mode: 'dark' | 'light') {
+  const root = document.documentElement
+  root.setAttribute('data-theme', mode)
+  root.classList.toggle('dark', mode === 'dark')
+  root.classList.toggle('light', mode === 'light')
+  syncBrowserThemeChrome(mode)
+}
+
+/** Apply Deep Space / Solar Clarity mode with optional circular View Transition reveal. */
+export function applyTheme(themeId: string, origin?: ThemeRevealOrigin) {
   if (typeof document === 'undefined') return
   const mode = resolveMode(themeId)
   const root = document.documentElement
 
   if (root.getAttribute('data-theme') === mode) {
-    syncBrowserThemeChrome(mode)
+    commitThemeDom(mode)
     return
   }
 
+  const reducedMotion = typeof window !== 'undefined'
+    && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  const startViewTransition = (
+    document as Document & { startViewTransition?: (cb: () => void) => unknown }
+  ).startViewTransition
+
+  const point = extractRevealPoint(origin)
+  if (point && !reducedMotion && typeof startViewTransition === 'function') {
+    root.style.setProperty('--theme-reveal-x', `${Math.round(point.x)}px`)
+    root.style.setProperty('--theme-reveal-y', `${Math.round(point.y)}px`)
+    try {
+      startViewTransition.call(document, () => commitThemeDom(mode))
+      return
+    } catch {
+      // Fallback to immediate repaint below.
+    }
+  }
+
   runWithoutThemeTransitions(() => {
-    root.setAttribute('data-theme', mode)
-    syncBrowserThemeChrome(mode)
+    commitThemeDom(mode)
   })
 }
 
@@ -190,10 +228,7 @@ export function initTheme() {
     useThemeStore.setState({ currentThemeId: canonicalId, theme: mode })
   }
 
-  // Startup runs before the app is painted, so there is no need to allocate
-  // two animation frames just to suppress transitions that cannot be visible.
   if (typeof document !== 'undefined') {
-    document.documentElement.setAttribute('data-theme', mode)
-    syncBrowserThemeChrome(mode)
+    commitThemeDom(mode)
   }
 }

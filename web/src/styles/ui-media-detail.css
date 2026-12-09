@@ -550,11 +550,13 @@
   }
   .nv-detail-local-toolbar {
     position: relative;
-    min-height: 48px;
-    gap: 4px;
-    padding-inline: var(--nv-page-gutter);
+    min-height: 50px;
+    gap: 6px;
+    padding: 4px var(--nv-page-gutter);
     flex-wrap: wrap;
-    background: var(--nv-bg-canvas);
+    background: color-mix(in srgb, var(--color-bg-primary) 78%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     pointer-events: auto;
   }
   .nv-detail-back-button {
@@ -611,7 +613,9 @@
     z-index: 16;
     margin-inline: calc(-1 * var(--nv-page-gutter));
     padding-inline: var(--nv-page-gutter);
-    background: var(--nv-bg-canvas);
+    background: color-mix(in srgb, var(--color-bg-primary) 82%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
   }
   .nv-media-detail-page .nv-detail-content-section { margin-top: 16px; }
   .nv-cast-rail .nv-person-card { width: 76px; min-width: 76px; }
