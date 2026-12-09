@@ -70,7 +70,7 @@ fnpack build --directory <path>
 
 推送 `vX.Y.Z` 或 `vX.Y.Z-rc.N` 版本标签后，`release-server` 自动构建 Linux AMD64 和 ARM64 服务端归档及飞牛通用包，发布同版本的多架构 GHCR 镜像。飞牛包使用 `ghcr.io/cropflre/nowen-video:X.Y.Z` 这类固定版本镜像。流水线验证镜像包含 AMD64 和 ARM64，随后才上传安装包和校验文件。
 
-GitHub Release 以「弄文影视-X.Y.Z.fpk」作为下载项的显示标签，下载文件使用稳定的 `nowen-video-X.Y.Z.fpk` 文件名。对应 Actions 产物 `nowen-video-fnos-release` 内含中文文件名的原始 `.fpk`。两处均附带适用于各自文件名的 `SHA256SUMS-fpk.txt`。
+GitHub Release 以「弄文影视-X.Y.Z.fpk」作为下载项的显示标签，下载文件使用稳定的 `nowen-video-X.Y.Z.fpk` 文件名。对应 Actions 产物 `弄文影视-fnOS-X.Y.Z` 内含中文文件名的原始 `.fpk`。两处均附带适用于各自文件名的 `SHA256SUMS-fpk.txt`。
 
 推荐从 `main` 执行：
 

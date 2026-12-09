@@ -1,4 +1,4 @@
-# Nowen Video Android {{VERSION_NAME}}
+# 弄文影视 Android {{VERSION_NAME}}
 
 {{RELEASE_STATUS}}
 

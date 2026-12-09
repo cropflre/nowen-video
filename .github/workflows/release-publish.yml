@@ -166,6 +166,14 @@ jobs:
             exit 1
           fi
 
+          for extension in apk aab; do
+            if ! jq -e --arg name "nowen-video-android-${VERSION}.${extension}" --arg label "弄文影视-${VERSION}.${extension}" \
+              'any(.assets[]; .name == $name and .label == $label)' <<< "$RELEASE" >/dev/null; then
+              echo "Missing Chinese label for the Android ${extension} package." >&2
+              exit 1
+            fi
+          done
+
           if [[ "$VERSION" == *-* ]]; then
             gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease
           else

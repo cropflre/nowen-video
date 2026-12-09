@@ -29,6 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  ANDROID_APP_LABEL: 弄文影视
   ANDROID_PRODUCTION_APPLICATION_ID: com.nowen.video
   ANDROID_PRODUCTION_CERTIFICATE_FILE: android/signing/production-certificate.sha256
   ANDROID_PRODUCTION_CERTIFICATE_PEM: android/signing/production-cert.pem
@@ -162,9 +163,11 @@ jobs:
           application_id="$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)"
           apk_version_code="$(printf '%s\n' "$badging" | sed -n "s/^package:.* versionCode='\([^']*\)'.*/\1/p" | head -1)"
           apk_version_name="$(printf '%s\n' "$badging" | sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p" | head -1)"
+          application_label="$(printf '%s\n' "$badging" | sed -n "s/^application-label:'\([^']*\)'$/\1/p")"
           min_sdk="$(printf '%s\n' "$badging" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p" | head -1)"
           target_sdk="$(printf '%s\n' "$badging" | sed -n "s/^targetSdkVersion:'\([^']*\)'.*/\1/p" | head -1)"
           [[ "$application_id" == "$ANDROID_PRODUCTION_APPLICATION_ID" ]] || { echo "Unexpected applicationId: $application_id"; exit 1; }
+          [[ "$application_label" == "$ANDROID_APP_LABEL" ]] || { echo "Unexpected application label: $application_label"; exit 1; }
           [[ "$apk_version_code" == "$ANDROID_VERSION_CODE" ]] || { echo "Unexpected versionCode: $apk_version_code"; exit 1; }
           [[ "$apk_version_name" == "$ANDROID_VERSION_NAME" ]] || { echo "Unexpected versionName: $apk_version_name"; exit 1; }
           certificate_sha256="$(sed -n 's/.*certificate SHA-256 digest: //Ip' "$RUNNER_TEMP/android-apksigner.txt" | head -1 | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
@@ -207,7 +210,7 @@ jobs:
           from pathlib import Path
           manifest = json.loads(Path("dist/android/release-manifest.json").read_text(encoding="utf-8"))
           artifacts = {item["type"]: item for item in manifest["artifacts"]}
-          status = "这是预发布测试版本。" if manifest["channel"] != "stable" else "这是 Nowen Video Android 正式版本。"
+          status = "这是预发布测试版本。" if manifest["channel"] != "stable" else "这是弄文影视 Android 正式版本。"
           replacements = {
               "{{RELEASE_STATUS}}": status,
               "{{VERSION_NAME}}": manifest["version"]["name"],
@@ -230,7 +233,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: nowen-video-android-release
+          name: 弄文影视-Android-${{ steps.version.outputs.version_name }}
           path: dist/android/*
           if-no-files-found: error
           retention-days: 30
@@ -245,18 +248,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: nowen-video-android-release
+          name: 弄文影视-Android-${{ needs.build.outputs.version_name }}
           path: artifacts
       - name: Ensure Draft Release exists
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="${{ github.ref_name }}"
           VERSION="${{ needs.build.outputs.version_name }}"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --title "Nowen Video ${VERSION}" --notes "Automated release ${TAG}" || true
           fi
-      - name: Upload Android release assets
+      - name: Upload Android release metadata
         uses: softprops/action-gh-release@v2
         with:
           draft: true
@@ -264,4 +268,24 @@ jobs:
           generate_release_notes: true
           body_path: artifacts/RELEASE_NOTES.md
           name: Nowen Video ${{ needs.build.outputs.version_name }}
-          files: artifacts/*
+          files: |
+            artifacts/RELEASE_NOTES.md
+            artifacts/SHA256SUMS.txt
+            artifacts/release-manifest.json
+            artifacts/signing-preflight.json
+          fail_on_unmatched_files: true
+
+      - name: Upload Android packages with Chinese release labels
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          gh release upload "$TAG" \
+            "nowen-video-android-${VERSION}.apk#${ANDROID_APP_LABEL}-${VERSION}.apk" \
+            "nowen-video-android-${VERSION}.aab#${ANDROID_APP_LABEL}-${VERSION}.aab" \
+            --clobber

@@ -123,7 +123,7 @@ jobs:
       - name: Upload fnOS package
         uses: actions/upload-artifact@v4
         with:
-          name: nowen-video-fnos-release
+          name: 弄文影视-fnOS-${{ steps.meta.outputs.version }}
           path: dist/fpk/*
           if-no-files-found: error
           retention-days: 14
@@ -235,7 +235,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: nowen-video-fnos-release
+          name: 弄文影视-fnOS-${{ needs.build-binaries.outputs.version }}
           path: fnos
 
       - name: Ensure Draft Release exists

@@ -137,7 +137,7 @@ jobs:
         if: steps.gradle.outputs.status == '0'
         uses: actions/upload-artifact@v4
         with:
-          name: nowen-video-android-debug
+          name: 弄文影视-Android-debug
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -146,7 +146,7 @@ jobs:
         if: steps.gradle.outputs.status == '0'
         uses: actions/upload-artifact@v4
         with:
-          name: nowen-video-android-release-unsigned
+          name: 弄文影视-Android-release-unsigned
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
