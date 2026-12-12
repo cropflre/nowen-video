@@ -34,7 +34,7 @@ func (h *SeriesHandler) List(c *gin.Context) {
 		size = 20
 	}
 
-	series, total, err := h.seriesService.ListSeries(page, size, libraryID)
+	series, total, err := h.seriesService.ForCatalog(requestCatalog(c)).ListSeries(page, size, libraryID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取剧集列表失败"})
 		return
@@ -51,7 +51,7 @@ func (h *SeriesHandler) List(c *gin.Context) {
 // Detail 获取剧集合集详情（含所有剧集）
 func (h *SeriesHandler) Detail(c *gin.Context) {
 	id := c.Param("id")
-	series, err := h.seriesService.GetSeriesDetail(id)
+	series, err := h.seriesService.ForCatalog(requestCatalog(c)).GetSeriesDetail(id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "剧集不存在"})
 		return
@@ -62,7 +62,7 @@ func (h *SeriesHandler) Detail(c *gin.Context) {
 // Seasons 获取季列表（季视图）
 func (h *SeriesHandler) Seasons(c *gin.Context) {
 	id := c.Param("id")
-	seasons, err := h.seriesService.GetSeasons(id)
+	seasons, err := h.seriesService.ForCatalog(requestCatalog(c)).GetSeasons(id)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取季列表失败"})
 		return
@@ -75,7 +75,7 @@ func (h *SeriesHandler) SeasonEpisodes(c *gin.Context) {
 	id := c.Param("id")
 	seasonNum, _ := strconv.Atoi(c.Param("season"))
 
-	episodes, err := h.seriesService.GetSeasonEpisodes(id, seasonNum)
+	episodes, err := h.seriesService.ForCatalog(requestCatalog(c)).GetSeasonEpisodes(id, seasonNum)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取剧集列表失败"})
 		return
@@ -89,7 +89,7 @@ func (h *SeriesHandler) NextEpisode(c *gin.Context) {
 	season, _ := strconv.Atoi(c.Query("season"))
 	episode, _ := strconv.Atoi(c.Query("episode"))
 
-	next, err := h.seriesService.GetNextEpisode(id, season, episode)
+	next, err := h.seriesService.ForCatalog(requestCatalog(c)).GetNextEpisode(id, season, episode)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取下一集失败"})
 		return
@@ -104,7 +104,7 @@ func (h *SeriesHandler) NextEpisode(c *gin.Context) {
 // Poster 获取剧集合集海报图片
 func (h *SeriesHandler) Poster(c *gin.Context) {
 	id := c.Param("id")
-	posterPath, err := h.seriesService.GetSeriesPosterPath(id)
+	posterPath, err := h.seriesService.ForCatalog(requestCatalog(c)).GetSeriesPosterPath(id)
 	if err != nil || posterPath == "" {
 		// 返回美观的占位图（禁止缓存，确保海报就绪后能立即生效）
 		c.Header("Content-Type", "image/svg+xml")
@@ -152,7 +152,7 @@ func (h *SeriesHandler) Poster(c *gin.Context) {
 // Logo 获取剧集透明标题图。缺失时返回 404，让客户端回退为文字标题。
 func (h *SeriesHandler) Logo(c *gin.Context) {
 	id := c.Param("id")
-	logoPath, err := h.seriesService.GetSeriesLogoPath(id)
+	logoPath, err := h.seriesService.ForCatalog(requestCatalog(c)).GetSeriesLogoPath(id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
@@ -191,7 +191,7 @@ func (h *SeriesHandler) Logo(c *gin.Context) {
 // Backdrop 获取剧集合集背景图片
 func (h *SeriesHandler) Backdrop(c *gin.Context) {
 	id := c.Param("id")
-	series, err := h.seriesService.GetSeriesDetail(id)
+	series, err := h.seriesService.ForCatalog(requestCatalog(c)).GetSeriesDetail(id)
 	if err != nil || series.BackdropPath == "" {
 		// 返回透明占位图（禁止缓存）
 		c.Header("Content-Type", "image/svg+xml")
@@ -236,7 +236,11 @@ func (h *SeriesHandler) Backdrop(c *gin.Context) {
 // GetPersons 获取剧集合集的演职人员列表
 func (h *SeriesHandler) GetPersons(c *gin.Context) {
 	seriesID := c.Param("id")
-	persons, err := h.mediaPersonRepo.ListBySeriesID(seriesID)
+	credits := h.mediaPersonRepo
+	if catalog := requestCatalog(c); catalog != nil {
+		credits = catalog.MediaPerson
+	}
+	persons, err := credits.ListBySeriesID(seriesID)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"data": []interface{}{}})
 		return

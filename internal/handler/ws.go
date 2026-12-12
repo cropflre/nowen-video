@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -58,6 +60,29 @@ func (h *WSHandler) HandleWebSocket(c *gin.Context) {
 		return
 	}
 
-	h.hub.RegisterClient(conn, uid, authorize)
+	var visible func([]byte) bool
+	if catalog := requestCatalog(c); catalog != nil {
+		// Global broadcasts can include filenames and scrape titles. Deliver
+		// only events attributable to a visible library or media item.
+		visible = func(message []byte) bool {
+			var event struct {
+				Data struct {
+					LibraryID string `json:"library_id"`
+					MediaID   string `json:"media_id"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(message, &event) != nil {
+				return false
+			}
+			if event.Data.LibraryID != "" && !slices.Contains(catalog.LibraryIDs, event.Data.LibraryID) {
+				return false
+			}
+			if event.Data.MediaID != "" {
+				return catalog.CanViewMedia(event.Data.MediaID)
+			}
+			return event.Data.LibraryID != ""
+		}
+	}
+	h.hub.RegisterClient(conn, uid, authorize, visible)
 	h.logger.Debugf("新的WebSocket连接: user=%s", uid)
 }

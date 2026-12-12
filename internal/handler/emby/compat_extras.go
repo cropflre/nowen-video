@@ -19,6 +19,7 @@ import (
 // VirtualFoldersHandler 对应 GET /Library/VirtualFolders。
 // Emby 返回 VirtualFolderInfo 数组（含物理路径），用于客户端的"文件夹"视图与设置页。
 func (h *Handler) VirtualFoldersHandler(c *gin.Context) {
+	h = h.browse(c)
 	libs, err := h.libraryRepo.List()
 	if err != nil {
 		c.JSON(http.StatusOK, []gin.H{})
@@ -47,12 +48,14 @@ func (h *Handler) VirtualFoldersHandler(c *gin.Context) {
 //
 // 返回可用筛选项：Genres / OfficialRatings / Tags / Years。
 func (h *Handler) FiltersHandler(c *gin.Context) {
+	h = h.browse(c)
 	c.JSON(http.StatusOK, h.buildQueryFilters())
 }
 
 // Filters2Handler 与 FiltersHandler 同构。
 // Emby 的 Filters2 额外支持 IncludeItemTypes 等参数，但返回结构一致。
 func (h *Handler) Filters2Handler(c *gin.Context) {
+	h = h.browse(c)
 	c.JSON(http.StatusOK, h.buildQueryFilters())
 }
 

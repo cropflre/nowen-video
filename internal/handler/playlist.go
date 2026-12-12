@@ -22,7 +22,7 @@ type CreatePlaylistRequest struct {
 // List 获取用户的播放列表
 func (h *PlaylistHandler) List(c *gin.Context) {
 	userID, _ := c.Get("user_id")
-	playlists, err := h.playlistService.List(userID.(string))
+	playlists, err := h.playlistService.ForCatalog(requestCatalog(c)).List(userID.(string))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取播放列表失败"})
 		return
@@ -52,7 +52,7 @@ func (h *PlaylistHandler) Create(c *gin.Context) {
 func (h *PlaylistHandler) Detail(c *gin.Context) {
 	id := c.Param("id")
 	userID, _ := c.Get("user_id")
-	playlist, err := h.playlistService.Get(id, userID.(string))
+	playlist, err := h.playlistService.ForCatalog(requestCatalog(c)).Get(id, userID.(string))
 	if err != nil {
 		if err == service.ErrForbidden {
 			c.JSON(http.StatusForbidden, gin.H{"error": "无权访问该播放列表"})

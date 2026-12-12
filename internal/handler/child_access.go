@@ -14,8 +14,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// ChildAccessGate is mounted after authentication. Child reads use filtered SQL
-// queries; every other child endpoint must be explicitly admitted below.
+// ChildAccessGate resolves library permissions after authentication. Restricted
+// adults use scoped repositories. Children additionally require approved ratings
+// and an explicit route allowlist.
 func ChildAccessGate(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		catalog := service.NewChildCatalog(db).WithContext(c.Request.Context())
@@ -24,13 +25,17 @@ func ChildAccessGate(db *gorm.DB) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "暂时无法确认账号权限"})
 			return
 		}
-		if !policy.ChildMode {
+		if !policy.ChildMode && policy.Libraries == nil {
 			c.Next()
 			return
 		}
 		c.Writer = childResponseWriter{ResponseWriter: c.Writer}
 		c.Header("Cache-Control", "private, no-store")
 		c.Header("Pragma", "no-cache")
+		if !policy.ChildMode {
+			applyLibraryAccess(c, db, policy.Libraries)
+			return
+		}
 		gate := childRequest{c: c, catalog: catalog, policy: policy, db: db.WithContext(c.Request.Context())}
 		if gate.dispatch() {
 			c.Next()

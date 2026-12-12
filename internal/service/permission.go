@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,35 +111,33 @@ func (s *PermissionService) CheckLibraryAccess(userID, libraryID string) bool {
 	if err != nil {
 		return false // Permission lookup failures cannot grant access
 	}
-	if perm.AllowedLibraries == "" {
-		return !perm.ChildMode // Children must have explicitly selected libraries
-	}
-	allowed := strings.Split(perm.AllowedLibraries, ",")
-	for _, id := range allowed {
-		if strings.TrimSpace(id) == libraryID {
-			return true
-		}
-	}
-	return false
+	ids := libraryIDs(perm.AllowedLibraries)
+	return (ids == nil && !perm.ChildMode) || slices.Contains(ids, libraryID)
 }
 
-// GetAllowedLibraryIDs 返回用户允许访问的库 ID 列表；
-// 第二个返回值 restricted=true 表示"有限制"（即非空），false 表示无限制（空=全部）
+// Only a genuinely empty setting means unrestricted access for adults.
+// A malformed nonempty allowlist must never grant access to every library.
+func libraryIDs(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	ids := []string{}
+	for _, id := range strings.Split(raw, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// GetAllowedLibraryIDs returns the allowed IDs and whether access is limited.
 func (s *PermissionService) GetAllowedLibraryIDs(userID string) (ids []string, restricted bool) {
 	perm, err := s.GetUserPermission(userID)
 	if err != nil {
 		return nil, true
 	}
-	if perm.AllowedLibraries == "" {
-		return nil, perm.ChildMode
-	}
-	for _, id := range strings.Split(perm.AllowedLibraries, ",") {
-		if v := strings.TrimSpace(id); v != "" {
-			ids = append(ids, v)
-		}
-	}
-	restricted = perm.ChildMode || len(ids) > 0
-	return
+	ids = libraryIDs(perm.AllowedLibraries)
+	return ids, perm.ChildMode || ids != nil
 }
 
 // FilterLibraries 过滤用户可访问的媒体库列表

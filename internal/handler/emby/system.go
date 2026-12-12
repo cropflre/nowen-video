@@ -296,6 +296,16 @@ func (h *Handler) ListUsersHandler(c *gin.Context) {
 // buildEmbyUser 把 nowen User 构造成完整的 Emby User（含 Policy + Configuration）。
 func (h *Handler) buildEmbyUser(userID, username string, isAdmin bool) EmbyUser {
 	embyID := h.idMap.ToEmbyID(userID)
+	allFolders := isAdmin
+	folders := []string{}
+	if !isAdmin {
+		if policy, err := service.NewChildCatalog(h.userRepo.DB()).Policy(userID); err == nil {
+			allFolders = !policy.ChildMode && policy.Libraries == nil
+			for _, id := range policy.Libraries {
+				folders = append(folders, h.idMap.ToEmbyID(id))
+			}
+		}
+	}
 	return EmbyUser{
 		Name:                      username,
 		ServerId:                  h.serverID,
@@ -336,7 +346,7 @@ func (h *Handler) buildEmbyUser(userID, username string, isAdmin bool) EmbyUser 
 			EnableSubtitleManagement:       isAdmin,
 			EnableAllDevices:               true,
 			EnableAllChannels:              true,
-			EnableAllFolders:               true,
+			EnableAllFolders:               allFolders,
 			EnablePublicSharing:            false,
 			EnableLiveTvAccess:             false,
 			EnableLiveTvManagement:         false,
@@ -344,7 +354,7 @@ func (h *Handler) buildEmbyUser(userID, username string, isAdmin bool) EmbyUser 
 			AuthenticationProviderId:       "Emby.Server.Implementations.Library.DefaultAuthenticationProvider",
 			BlockedTags:                    []string{},
 			EnabledChannels:                []string{},
-			EnabledFolders:                 []string{},
+			EnabledFolders:                 folders,
 			EnabledDevices:                 []string{},
 		},
 	}

@@ -13,7 +13,36 @@ import (
 
 // MovieCollectionRepo 电影系列合集仓储
 type MovieCollectionRepo struct {
-	db *gorm.DB
+	visibleMedia *gorm.DB
+	db           *gorm.DB
+}
+
+func (r *MovieCollectionRepo) mediaQuery() *gorm.DB {
+	if r.visibleMedia != nil {
+		return r.visibleMedia
+	}
+	return r.db
+}
+
+// Collections can span libraries. Derive counts, years and artwork from
+// visible members only, without saving a user's view as the global summary.
+func (r *MovieCollectionRepo) collectionQuery() *gorm.DB {
+	if r.visibleMedia == nil {
+		return r.db
+	}
+	members := r.visibleMedia.Model(&model.Media{}).Where("collection_id <> ''").
+		Select(`collection_id, COUNT(*) AS file_count,
+			COUNT(DISTINCT COALESCE(NULLIF(version_group, ''), id)) AS media_count,
+			MIN(NULLIF(year, 0)) AS first_year, MAX(NULLIF(year, 0)) AS last_year,
+			MIN(NULLIF(poster_path, '')) AS poster_path`).
+		Group("collection_id")
+	collections := r.db.Model(&model.MovieCollection{}).Omit("media_count", "file_count", "poster_path", "year_range")
+	visible := r.db.Table("(?) AS c", collections).Joins("JOIN (?) v ON c.id = v.collection_id", members).
+		Select(`c.*,
+			v.media_count, v.file_count, v.poster_path,
+			CASE WHEN v.first_year = v.last_year THEN CAST(v.first_year AS TEXT)
+			ELSE v.first_year || '-' || v.last_year END AS year_range`)
+	return r.db.Table("(?) AS movie_collections", visible)
 }
 
 // Create 创建合集
@@ -29,14 +58,17 @@ func (r *MovieCollectionRepo) Update(coll *model.MovieCollection) error {
 // FindByID 根据 ID 查找合集
 func (r *MovieCollectionRepo) FindByID(id string) (*model.MovieCollection, error) {
 	var coll model.MovieCollection
-	err := r.db.First(&coll, "id = ?", id).Error
+	err := r.collectionQuery().First(&coll, "id = ?", id).Error
 	return &coll, err
 }
 
 // FindByIDWithMedia 根据 ID 查找合集并预加载关联的电影（按首映日期排序）
 func (r *MovieCollectionRepo) FindByIDWithMedia(id string) (*model.MovieCollection, error) {
 	var coll model.MovieCollection
-	err := r.db.Preload("Media", func(db *gorm.DB) *gorm.DB {
+	err := r.collectionQuery().Preload("Media", func(db *gorm.DB) *gorm.DB {
+		if r.visibleMedia != nil {
+			db = db.Where("id IN (?)", r.visibleMedia.Model(&model.Media{}).Select("id"))
+		}
 		return db.Order("CASE WHEN premiered != '' THEN 0 ELSE 1 END ASC, premiered ASC, year ASC, title ASC")
 	}).First(&coll, "id = ?", id).Error
 	return &coll, err
@@ -177,7 +209,7 @@ func (r *MovieCollectionRepo) ListWithOptions(page, size int, sort, autoFilter, 
 	var colls []model.MovieCollection
 	var total int64
 
-	query := r.db.Model(&model.MovieCollection{}).Where("media_count > 0")
+	query := r.collectionQuery().Model(&model.MovieCollection{}).Where("media_count > 0")
 	if autoFilter == "true" {
 		query = query.Where("auto_matched = ?", true)
 	} else if autoFilter == "false" {
@@ -238,7 +270,7 @@ func (r *MovieCollectionRepo) Delete(id string) error {
 // GetMediaByCollectionID 获取合集下的所有电影（按首映日期排序）
 func (r *MovieCollectionRepo) GetMediaByCollectionID(collectionID string) ([]model.Media, error) {
 	var media []model.Media
-	err := r.db.Where("collection_id = ?", collectionID).
+	err := r.mediaQuery().Where("collection_id = ?", collectionID).
 		Order("CASE WHEN premiered != '' THEN 0 ELSE 1 END ASC, premiered ASC, year ASC, title ASC").
 		Find(&media).Error
 	return media, err
@@ -247,7 +279,7 @@ func (r *MovieCollectionRepo) GetMediaByCollectionID(collectionID string) ([]mod
 // FindCollectionByMediaID 根据媒体 ID 查找其所属的合集
 func (r *MovieCollectionRepo) FindCollectionByMediaID(mediaID string) (*model.MovieCollection, error) {
 	var media model.Media
-	if err := r.db.Select("collection_id").First(&media, "id = ?", mediaID).Error; err != nil {
+	if err := r.mediaQuery().Select("collection_id").First(&media, "id = ?", mediaID).Error; err != nil {
 		return nil, err
 	}
 	if media.CollectionID == "" {
@@ -318,7 +350,7 @@ func (r *MovieCollectionRepo) ListMoviesWithoutCollection() ([]model.Media, erro
 // Search 搜索合集（排除空壳合集）
 func (r *MovieCollectionRepo) Search(keyword string, limit int) ([]model.MovieCollection, error) {
 	var colls []model.MovieCollection
-	err := r.db.Where("name LIKE ? AND media_count > 0", "%"+keyword+"%").
+	err := r.collectionQuery().Where("name LIKE ? AND media_count > 0", "%"+keyword+"%").
 		Order("media_count DESC").
 		Limit(limit).
 		Find(&colls).Error

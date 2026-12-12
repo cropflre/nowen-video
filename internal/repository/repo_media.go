@@ -309,14 +309,12 @@ func (r *MediaRepo) ListByGenres(genres []string, excludeIDs []string, limit int
 	if len(genres) == 0 {
 		return nil, nil
 	}
-	query := r.db.Model(&model.Media{})
-	for i, genre := range genres {
-		if i == 0 {
-			query = query.Where("genres LIKE ?", "%"+genre+"%")
-		} else {
-			query = query.Or("genres LIKE ?", "%"+genre+"%")
-		}
+	// Group alternatives so no genre can bypass the library or exclusion filters.
+	matches := r.db.Session(&gorm.Session{NewDB: true})
+	for _, genre := range genres {
+		matches = matches.Or("genres LIKE ?", "%"+genre+"%")
 	}
+	query := r.db.Model(&model.Media{}).Where(matches)
 	if len(excludeIDs) > 0 {
 		query = query.Where("id NOT IN ?", excludeIDs)
 	}

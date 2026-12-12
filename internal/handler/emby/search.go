@@ -36,6 +36,7 @@ type SearchHintResult struct {
 
 // SearchHintsHandler 对应 GET /Search/Hints。
 func (h *Handler) SearchHintsHandler(c *gin.Context) {
+	h = h.browse(c)
 	term := strings.TrimSpace(firstNonEmptyQuery(c, "SearchTerm", "searchTerm", "Query", "query"))
 	limit := getIntQuery(c, "Limit", 30)
 	if limit <= 0 || limit > 200 {

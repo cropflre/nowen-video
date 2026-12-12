@@ -33,7 +33,7 @@ func newCompatEndpointTestRouter(t *testing.T) (*gin.Engine, *Handler, *gorm.DB,
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.Library{}, &model.Media{}, &model.Series{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Library{}, &model.Media{}, &model.Series{}, &model.UserPermission{}, &model.WatchHistory{}, &model.Favorite{}, &model.MediaPerson{}); err != nil {
 		t.Fatal(err)
 	}
 	fixtures := []interface{}{
@@ -147,5 +147,44 @@ func TestCompatEndpointsRejectRevokedAndDisabledUsers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCompatLibraryVisibility(t *testing.T) {
+	r, h, db, token := newCompatEndpointTestRouter(t)
+	for _, row := range []any{
+		&model.UserPermission{UserID: "compat-user", AllowedLibraries: "compat-library"},
+		&model.Library{ID: "secret", Name: "Secret Library", Path: "/secret"},
+		&model.Series{ID: "secret-show", LibraryID: "secret", Title: "Secret Show", FolderPath: "/secret/show", EpisodeCount: 1},
+		&model.Media{ID: "secret-ep", LibraryID: "secret", MediaType: "episode", SeriesID: "secret-show", Title: "Secret Episode", FilePath: "/secret/1.mp4"},
+		&model.Media{ID: "visible-ep", LibraryID: "compat-library", MediaType: "episode", SeriesID: "compat-series", Title: "Visible Episode", FilePath: "/media/1.mp4"},
+		&model.Media{ID: "merged-ep", LibraryID: "secret", MediaType: "episode", SeriesID: "compat-series", Title: "Secret Merged", FilePath: "/secret/2.mp4"},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	show := h.idMap.ToEmbyID("secret-show")
+	ep := h.idMap.ToEmbyID("secret-ep")
+	for _, prefix := range []string{"", "/emby"} {
+		for path, want := range map[string]string{
+			"/Users/Me": `"EnableAllFolders":false`, "/Users/other/Views": "Compatibility Library",
+			"/Library/VirtualFolders": "Compatibility Library", "/Library/MediaFolders": "Compatibility Library",
+			"/Items?IncludeItemTypes=Movie,Series,Episode":              "Visible Episode",
+			"/Items?ParentId=" + show:                                   `"TotalRecordCount":0`,
+			"/Search/Hints?SearchTerm=Secret":                           `"TotalRecordCount":0`,
+			"/Shows/" + h.idMap.ToEmbyID("compat-series") + "/Episodes": "Visible Episode",
+		} {
+			resp := compatEndpointRequest(r, http.MethodGet, prefix+path, token, "")
+			if resp.Code != 200 || strings.Contains(resp.Body.String(), "Secret") || !strings.Contains(resp.Body.String(), want) {
+				t.Errorf("%s -> %d %.400s", prefix+path, resp.Code, resp.Body.String())
+			}
+		}
+		for _, path := range []string{"/Shows/" + show + "/Episodes", "/Shows/" + show + "/Seasons", "/Items/" + ep, "/Items/" + ep + "/PlaybackInfo", "/Items/" + ep + "/Images/Primary", "/Videos/" + ep + "/stream"} {
+			resp := compatEndpointRequest(r, http.MethodGet, prefix+path, token, "")
+			if resp.Code != 404 {
+				t.Errorf("%s -> %d", prefix+path, resp.Code)
+			}
+		}
 	}
 }

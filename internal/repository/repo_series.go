@@ -13,7 +13,8 @@ func (r *SeriesRepo) DB() *gorm.DB {
 // ==================== SeriesRepo ====================
 
 type SeriesRepo struct {
-	db *gorm.DB
+	visibleMedia *gorm.DB
+	db           *gorm.DB
 }
 
 func (r *SeriesRepo) Create(series *model.Series) error {
@@ -23,6 +24,9 @@ func (r *SeriesRepo) Create(series *model.Series) error {
 func (r *SeriesRepo) FindByID(id string) (*model.Series, error) {
 	var series model.Series
 	err := r.db.Preload("Episodes", func(db *gorm.DB) *gorm.DB {
+		if r.visibleMedia != nil {
+			db = db.Where("id IN (?)", r.visibleMedia.Model(&model.Media{}).Select("id"))
+		}
 		return db.Order("season_num ASC, episode_num ASC")
 	}).First(&series, "id = ?", id).Error
 	return &series, err
@@ -137,7 +141,11 @@ func (r *SeriesRepo) RecalculateCounts(seriesID string) error {
 
 func (r *SeriesRepo) GetSeasonNumbers(seriesID string) ([]int, error) {
 	var seasons []int
-	err := r.db.Model(&model.Media{}).
+	db := r.db
+	if r.visibleMedia != nil {
+		db = r.visibleMedia
+	}
+	err := db.Model(&model.Media{}).
 		Where("series_id = ?", seriesID).
 		Distinct("season_num").
 		Order("season_num ASC").

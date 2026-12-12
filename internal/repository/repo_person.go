@@ -78,7 +78,8 @@ func (r *PersonRepo) Search(keyword string, limit int) ([]model.Person, error) {
 // ==================== MediaPersonRepo ====================
 
 type MediaPersonRepo struct {
-	db *gorm.DB
+	visibleMedia, visibleSeries *gorm.DB
+	db                          *gorm.DB
 }
 
 func (r *MediaPersonRepo) Create(mp *model.MediaPerson) error {
@@ -166,7 +167,11 @@ func (r *MediaPersonRepo) ListByPersonID(personID string) ([]model.MediaPerson, 
 // ListMediaByPersonID 根据 person_id 查询该演员参演的所有影视作品（电影）
 func (r *MediaPersonRepo) ListMediaByPersonID(personID string) ([]model.Media, error) {
 	var media []model.Media
-	err := r.db.
+	db := r.db
+	if r.visibleMedia != nil {
+		db = r.visibleMedia
+	}
+	err := db.
 		Where("id IN (?)",
 			r.db.Model(&model.MediaPerson{}).Select("media_id").Where("person_id = ? AND media_id != ''", personID),
 		).
@@ -178,7 +183,11 @@ func (r *MediaPersonRepo) ListMediaByPersonID(personID string) ([]model.Media, e
 // ListSeriesByPersonID 根据 person_id 查询该演员参演的所有剧集合集
 func (r *MediaPersonRepo) ListSeriesByPersonID(personID string) ([]model.Series, error) {
 	var series []model.Series
-	err := r.db.
+	db := r.db
+	if r.visibleSeries != nil {
+		db = r.visibleSeries
+	}
+	err := db.
 		Where("id IN (?)",
 			r.db.Model(&model.MediaPerson{}).Select("series_id").Where("person_id = ? AND series_id != ''", personID),
 		).

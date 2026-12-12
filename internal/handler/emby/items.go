@@ -17,6 +17,7 @@ import (
 
 // UserViewsHandler 对应 /Users/{userId}/Views。
 func (h *Handler) UserViewsHandler(c *gin.Context) {
+	h = h.browse(c)
 	libs, err := h.libraryRepo.List()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"Error": "Failed to load libraries"})
@@ -34,7 +35,7 @@ func (h *Handler) UserViewsHandler(c *gin.Context) {
 }
 
 // MediaFoldersHandler 对应 /Library/MediaFolders（管理员视角的物理库）。
-// 与 UserViews 输出类似，但不过滤权限。
+// 与 UserViews 共用当前账号的可见媒体库。
 func (h *Handler) MediaFoldersHandler(c *gin.Context) {
 	h.UserViewsHandler(c)
 }
@@ -125,6 +126,7 @@ func (h *Handler) parseItemsQuery(c *gin.Context) itemsQuery {
 // 进入 Series 则列出 Episodes。
 // 进入 Library 则列出它下面的 Movies + Series。
 func (h *Handler) ItemsHandler(c *gin.Context) {
+	h = h.browse(c)
 	userID := c.GetString("user_id")
 	q := h.parseItemsQuery(c)
 
@@ -136,6 +138,10 @@ func (h *Handler) ItemsHandler(c *gin.Context) {
 		}
 		if _, err := h.seriesRepo.FindByIDOnly(q.parentUUID); err == nil {
 			h.listSeriesEpisodes(c, userID, q, q.parentUUID)
+			return
+		}
+		if _, restricted := c.Get(scopedBrowseKey); restricted {
+			c.JSON(http.StatusOK, QueryResult[BaseItemDto]{Items: []BaseItemDto{}})
 			return
 		}
 	}
@@ -246,6 +252,7 @@ func (h *Handler) listGlobalItems(c *gin.Context, userID string, q itemsQuery) {
 //
 //	[{"Name":"#"},{"Name":"A"}]
 func (h *Handler) ItemPrefixesHandler(c *gin.Context) {
+	h = h.browse(c)
 	q := h.parseItemsQuery(c)
 	includeMovie, includeSeries, _ := h.decideTypes(q.includeTypes)
 
@@ -530,6 +537,7 @@ func matchesNameBounds(name, startsWith, lessThan string) bool {
 //	GET /Users/{userId}/Items/{itemId}
 //	GET /Items/{itemId}
 func (h *Handler) ItemHandler(c *gin.Context) {
+	h = h.browse(c)
 	userID := c.GetString("user_id")
 	uuid := h.idMap.Resolve(c.Param("id"))
 
@@ -570,6 +578,7 @@ func (h *Handler) ItemHandler(c *gin.Context) {
 // SimilarItemsHandler 对应 /Items/{id}/Similar。
 // 简化实现：返回同 genre 的其他条目。
 func (h *Handler) SimilarItemsHandler(c *gin.Context) {
+	h = h.browse(c)
 	uuid := h.idMap.Resolve(c.Param("id"))
 	m, err := h.mediaRepo.FindByID(uuid)
 	if err != nil {
@@ -595,6 +604,7 @@ func (h *Handler) SimilarItemsHandler(c *gin.Context) {
 // SeasonsHandler 对应 /Shows/{seriesId}/Seasons。
 // nowen 没有单独的 Season 表——通过 Media.SeasonNum 聚合返回虚拟 Season 条目。
 func (h *Handler) SeasonsHandler(c *gin.Context) {
+	h = h.browse(c)
 	seriesUUID := h.idMap.Resolve(c.Param("seriesId"))
 	series, err := h.seriesRepo.FindByIDOnly(seriesUUID)
 	if err != nil {
@@ -632,6 +642,7 @@ func (h *Handler) SeasonsHandler(c *gin.Context) {
 // EpisodesHandler 对应 /Shows/{seriesId}/Episodes。
 // 支持 Season 过滤：?SeasonId=xxx 或 ?Season=1。
 func (h *Handler) EpisodesHandler(c *gin.Context) {
+	h = h.browse(c)
 	userID := c.GetString("user_id")
 	seriesUUID := h.idMap.Resolve(c.Param("seriesId"))
 
@@ -672,6 +683,7 @@ func (h *Handler) EpisodesHandler(c *gin.Context) {
 // NextUpHandler 对应 /Shows/NextUp。
 // 返回用户正在追看的剧集下一集；简化实现：取 ContinueWatching 中的 episode。
 func (h *Handler) NextUpHandler(c *gin.Context) {
+	h = h.browse(c)
 	userID := c.GetString("user_id")
 	limit := getIntQuery(c, "Limit", 20)
 	histories, err := h.watchRepo.ContinueWatching(userID, limit*2)
@@ -699,6 +711,7 @@ func (h *Handler) NextUpHandler(c *gin.Context) {
 
 // LatestItemsHandler 对应 /Users/{userId}/Items/Latest（首页"最新添加"）。
 func (h *Handler) LatestItemsHandler(c *gin.Context) {
+	h = h.browse(c)
 	userID := c.GetString("user_id")
 	limit := getIntQuery(c, "Limit", 20)
 	parentUUID := h.idMap.Resolve(c.Query("ParentId"))
@@ -729,6 +742,7 @@ func (h *Handler) LatestItemsHandler(c *gin.Context) {
 
 // ResumeHandler 对应 /Users/{userId}/Items/Resume（"继续观看"）。
 func (h *Handler) ResumeHandler(c *gin.Context) {
+	h = h.browse(c)
 	userID := c.GetString("user_id")
 	limit := getIntQuery(c, "Limit", 20)
 	histories, err := h.watchRepo.ContinueWatching(userID, limit)
@@ -763,6 +777,7 @@ func (h *Handler) ResumeHandler(c *gin.Context) {
 
 // GenresHandler 对应 /Genres。简化：聚合 Media 的 Genres 列表。
 func (h *Handler) GenresHandler(c *gin.Context) {
+	h = h.browse(c)
 	// 直接取最近 2000 个 media 的 genres 聚合
 	medias, _, _ := h.mediaRepo.List(1, 2000, "")
 	set := make(map[string]struct{}, 64)

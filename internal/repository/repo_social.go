@@ -8,7 +8,15 @@ import (
 // ==================== WatchHistoryRepo ====================
 
 type WatchHistoryRepo struct {
-	db *gorm.DB
+	db            *gorm.DB
+	seriesSummary *gorm.DB
+}
+
+func (r *WatchHistoryRepo) preloadSeries(db *gorm.DB) *gorm.DB {
+	if r.seriesSummary != nil {
+		return db.Table("(?) AS series", r.seriesSummary)
+	}
+	return db
 }
 
 func (r *WatchHistoryRepo) Upsert(history *model.WatchHistory) error {
@@ -25,7 +33,7 @@ func (r *WatchHistoryRepo) Upsert(history *model.WatchHistory) error {
 
 func (r *WatchHistoryRepo) ContinueWatching(userID string, limit int) ([]model.WatchHistory, error) {
 	var histories []model.WatchHistory
-	err := r.db.Preload("Media").Preload("Media.Series").
+	err := r.db.Preload("Media").Preload("Media.Series", r.preloadSeries).
 		Where("user_id = ? AND completed = ?", userID, false).
 		Order("updated_at DESC").
 		Limit(limit).
@@ -39,7 +47,7 @@ func (r *WatchHistoryRepo) ListHistory(userID string, page, size int) ([]model.W
 
 	query := r.db.Model(&model.WatchHistory{}).Where("user_id = ?", userID)
 	query.Count(&total)
-	err := query.Preload("Media").Preload("Media.Series").
+	err := query.Preload("Media").Preload("Media.Series", r.preloadSeries).
 		Order("updated_at DESC").
 		Offset((page - 1) * size).
 		Limit(size).
@@ -272,26 +280,30 @@ func (r *CommentRepo) GetAverageRating(mediaID string) (float64, int64, error) {
 // ==================== PlaylistRepo ====================
 
 type PlaylistRepo struct {
-	db *gorm.DB
+	visibleMedia *gorm.DB
+	db           *gorm.DB
 }
 
 func (r *PlaylistRepo) Create(playlist *model.Playlist) error {
 	return r.db.Create(playlist).Error
 }
 
+func (r *PlaylistRepo) preloadItems(db *gorm.DB) *gorm.DB {
+	if r.visibleMedia != nil {
+		db = db.Where("media_id IN (?)", r.visibleMedia.Model(&model.Media{}).Select("id"))
+	}
+	return db.Order("sort_order ASC").Preload("Media")
+}
+
 func (r *PlaylistRepo) FindByID(id string) (*model.Playlist, error) {
 	var playlist model.Playlist
-	err := r.db.Preload("Items", func(db *gorm.DB) *gorm.DB {
-		return db.Order("sort_order ASC").Preload("Media")
-	}).First(&playlist, "id = ?", id).Error
+	err := r.db.Preload("Items", r.preloadItems).First(&playlist, "id = ?", id).Error
 	return &playlist, err
 }
 
 func (r *PlaylistRepo) ListByUserID(userID string) ([]model.Playlist, error) {
 	var playlists []model.Playlist
-	err := r.db.Preload("Items", func(db *gorm.DB) *gorm.DB {
-		return db.Order("sort_order ASC").Preload("Media")
-	}).Where("user_id = ?", userID).Order("created_at DESC").Find(&playlists).Error
+	err := r.db.Preload("Items", r.preloadItems).Where("user_id = ?", userID).Order("created_at DESC").Find(&playlists).Error
 	return playlists, err
 }
 

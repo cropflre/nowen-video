@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/nowen-video/nowen-video/internal/model"
@@ -25,29 +24,29 @@ func (s *ChildCatalog) WithContext(ctx context.Context) *ChildCatalog {
 }
 func (s *ChildCatalog) Policy(userID string) (ChildPolicy, error) {
 	p := ChildPolicy{UserID: userID}
-	var user model.User
-	if err := s.db.Select("id", "role", "child_mode").First(&user, "id = ?", userID).Error; err != nil {
-		return p, err
+	var permission struct {
+		Role             string
+		ChildMode        bool
+		AllowedLibraries string
+		MaxRatingLevel   string
 	}
-	p.ChildMode = user.ChildMode
-	if !p.ChildMode {
-		return p, nil
-	}
-	if user.Role == "admin" {
-		return p, ErrForbidden
-	}
-	var permission model.UserPermission
-	err := s.db.Where("user_id = ?", userID).First(&permission).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return p, nil
-	}
+	err := s.db.Model(&model.User{}).
+		Select("users.role, users.child_mode, p.allowed_libraries, p.max_rating_level").
+		Joins("LEFT JOIN user_permissions p ON p.user_id = users.id").
+		Where("users.id = ?", userID).Take(&permission).Error
 	if err != nil {
 		return p, err
 	}
-	for _, id := range strings.Split(permission.AllowedLibraries, ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			p.Libraries = append(p.Libraries, id)
+	p.ChildMode = permission.ChildMode
+	if permission.Role == "admin" {
+		if p.ChildMode {
+			return p, ErrForbidden
 		}
+		return p, nil
+	}
+	p.Libraries = libraryIDs(permission.AllowedLibraries)
+	if !p.ChildMode {
+		return p, nil
 	}
 	max, ok := ratingLevels[permission.MaxRatingLevel]
 	if !ok || max > ratingLevels["PG-13"] {

@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/stores/auth'
+import { cacheState } from '@/utils/pageCache'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { aiApi, mediaApi, personApi, streamApi } from '@/api'
@@ -164,7 +165,10 @@ function uniqueById<T extends { id: string }>(items: T[]) {
 
 async function loadSearchUniverse(rawQuery: string): Promise<SearchUniverse> {
   const query = rawQuery.trim()
-  const cacheKey = `${useAuthStore.getState().user?.id || 'guest'}:${useAuthStore.getState().user?.role || 'guest'}:${normalizeText(query)}`
+  // Logging back into the same account can follow a library permission change.
+  const epoch = cacheState.epoch
+  const { user } = useAuthStore.getState()
+  const cacheKey = `${epoch}:${user?.id || 'guest'}:${user?.role || 'guest'}:${normalizeText(query)}`
   const cached = searchUniverseCache.get(cacheKey)
   if (cached && Date.now() - cached.loadedAt <= SEARCH_CACHE_TTL) {
     return { media: cached.media, series: cached.series }
@@ -197,6 +201,7 @@ async function loadSearchUniverse(rawQuery: string): Promise<SearchUniverse> {
       media: uniqueById(media.filter((item) => item.media_type !== 'episode')),
       series: uniqueById(series),
     }
+    if (epoch !== cacheState.epoch) return { media: [], series: [] }
     searchUniverseCache.set(cacheKey, { ...result, loadedAt: Date.now() })
     return result
   })().finally(() => {

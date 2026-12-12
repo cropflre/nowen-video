@@ -24,7 +24,7 @@ func (h *RecommendHandler) GetRecommendations(c *gin.Context) {
 		limit = 20
 	}
 
-	recommendations, err := h.recommendService.GetRecommendations(userID.(string), limit)
+	recommendations, err := h.recommendService.ForCatalog(requestCatalog(c)).GetRecommendations(userID.(string), limit)
 	if err != nil {
 		h.logger.Errorf("获取推荐列表失败: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取推荐失败"})
@@ -43,7 +43,7 @@ func (h *RecommendHandler) GetSimilarMedia(c *gin.Context) {
 		limit = 12
 	}
 
-	recommendations, err := h.recommendService.GetSimilarMedia(mediaID, limit)
+	recommendations, err := h.recommendService.ForCatalog(requestCatalog(c)).GetSimilarMedia(mediaID, limit)
 	if err != nil {
 		h.logger.Errorf("获取相关推荐失败: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取相关推荐失败"})

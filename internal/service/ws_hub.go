@@ -116,6 +116,7 @@ type WSClient struct {
 	send      chan []byte
 	userID    string
 	authorize func() bool
+	visible   func([]byte) bool
 }
 
 // readPump 从WebSocket读取消息
@@ -157,6 +158,9 @@ func (c *WSClient) writePump() {
 				return
 			}
 
+			if c.visible != nil && !c.visible(message) {
+				continue
+			}
 			w, err := c.conn.NextWriter(websocket.TextMessage)
 			if err != nil {
 				return
@@ -165,8 +169,14 @@ func (c *WSClient) writePump() {
 
 			n := len(c.send)
 			for i := 0; i < n; i++ {
-				w.Write([]byte{'\n'})
-				w.Write(<-c.send)
+				next, ok := <-c.send
+				if !ok {
+					break
+				}
+				if c.visible == nil || c.visible(next) {
+					w.Write([]byte{'\n'})
+					w.Write(next)
+				}
 			}
 
 			if err := w.Close(); err != nil {
@@ -358,16 +368,14 @@ func (h *WSHub) ClientCount() int {
 	return len(h.clients)
 }
 
-func (h *WSHub) RegisterClient(conn *websocket.Conn, userID string, authorize ...func() bool) {
+func (h *WSHub) RegisterClient(conn *websocket.Conn, userID string, authorize func() bool, visible func([]byte) bool) {
 	client := &WSClient{
-		hub:    h,
-		conn:   conn,
-		send:   make(chan []byte, 256),
-		userID: userID,
-	}
-
-	if len(authorize) > 0 {
-		client.authorize = authorize[0]
+		hub:       h,
+		conn:      conn,
+		send:      make(chan []byte, 256),
+		userID:    userID,
+		authorize: authorize,
+		visible:   visible,
 	}
 	h.register <- client
 	go client.writePump()

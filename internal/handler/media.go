@@ -35,7 +35,7 @@ func (h *MediaHandler) List(c *gin.Context) {
 		size = 20
 	}
 
-	media, total, err := h.mediaService.ListMedia(page, size, libraryID)
+	media, total, err := h.mediaService.ForCatalog(requestCatalog(c)).ListMedia(page, size, libraryID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取媒体列表失败"})
 		return
@@ -52,7 +52,7 @@ func (h *MediaHandler) List(c *gin.Context) {
 // Detail 获取媒体详情
 func (h *MediaHandler) Detail(c *gin.Context) {
 	id := c.Param("id")
-	media, err := h.mediaService.GetDetail(id)
+	media, err := h.mediaService.ForCatalog(requestCatalog(c)).GetDetail(id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "媒体不存在"})
 		return
@@ -64,7 +64,7 @@ func (h *MediaHandler) Detail(c *gin.Context) {
 // GET /api/media/:id/versions
 func (h *MediaHandler) Versions(c *gin.Context) {
 	id := c.Param("id")
-	versions, err := h.mediaService.GetVersions(id)
+	versions, err := h.mediaService.ForCatalog(requestCatalog(c)).GetVersions(id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "媒体不存在"})
 		return
@@ -78,7 +78,7 @@ func (h *MediaHandler) Versions(c *gin.Context) {
 // DetailEnhanced 获取增强的媒体详情（包含技术规格、媒体库信息、播放统计）
 func (h *MediaHandler) DetailEnhanced(c *gin.Context) {
 	id := c.Param("id")
-	enhanced, err := h.mediaService.GetDetailEnhanced(id)
+	enhanced, err := h.mediaService.ForCatalog(requestCatalog(c)).GetDetailEnhanced(id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "媒体不存在"})
 		return
@@ -89,7 +89,7 @@ func (h *MediaHandler) DetailEnhanced(c *gin.Context) {
 // Recent 最近添加
 func (h *MediaHandler) Recent(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	media, err := h.mediaService.Recent(limit)
+	media, err := h.mediaService.ForCatalog(requestCatalog(c)).Recent(limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取最近媒体失败"})
 		return
@@ -100,7 +100,7 @@ func (h *MediaHandler) Recent(c *gin.Context) {
 // RecentAggregated 最近添加（聚合模式：剧集按合集聚合）
 func (h *MediaHandler) RecentAggregated(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	media, series, err := h.mediaService.RecentAggregated(limit)
+	media, series, err := h.mediaService.ForCatalog(requestCatalog(c)).RecentAggregated(limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取最近媒体失败"})
 		return
@@ -124,7 +124,7 @@ func (h *MediaHandler) ListAggregated(c *gin.Context) {
 		size = 20
 	}
 
-	media, total, err := h.mediaService.ListMediaAggregated(page, size, libraryID)
+	media, total, err := h.mediaService.ForCatalog(requestCatalog(c)).ListMediaAggregated(page, size, libraryID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取媒体列表失败"})
 		return
@@ -153,7 +153,7 @@ func (h *MediaHandler) ListMixed(c *gin.Context) {
 		size = 20
 	}
 
-	result, err := h.mediaService.ListMixedFiltered(page, size, service.MixedListFilter{
+	result, err := h.mediaService.ForCatalog(requestCatalog(c)).ListMixedFiltered(page, size, service.MixedListFilter{
 		LibraryID:   c.Query("library_id"),
 		ContentType: c.Query("type"),
 		Genre:       c.Query("genre"),
@@ -181,7 +181,7 @@ func (h *MediaHandler) ListMixed(c *gin.Context) {
 // RecentMixed 最近添加混合列表（电影+合集按时间混合排列）
 func (h *MediaHandler) RecentMixed(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	items, err := h.mediaService.RecentMixed(limit)
+	items, err := h.mediaService.ForCatalog(requestCatalog(c)).RecentMixed(limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取最近媒体失败"})
 		return
@@ -194,7 +194,7 @@ func (h *MediaHandler) Continue(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 
-	histories, err := h.mediaService.ContinueWatching(userID.(string), limit)
+	histories, err := h.mediaService.ForCatalog(requestCatalog(c)).ContinueWatching(userID.(string), limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取续播列表失败"})
 		return
@@ -213,7 +213,7 @@ func (h *MediaHandler) Search(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
 
-	media, total, err := h.mediaService.Search(keyword, page, size)
+	media, total, err := h.mediaService.ForCatalog(requestCatalog(c)).Search(keyword, page, size)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "搜索失败"})
 		return
@@ -249,7 +249,7 @@ func (h *MediaHandler) SearchAdvanced(c *gin.Context) {
 		Size:      size,
 	}
 
-	media, total, err := h.mediaService.SearchAdvanced(params)
+	media, total, err := h.mediaService.ForCatalog(requestCatalog(c)).SearchAdvanced(params)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "搜索失败"})
 		return
@@ -275,7 +275,7 @@ func (h *MediaHandler) SearchMixed(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
 
-	result, err := h.mediaService.SearchMixed(keyword, page, size)
+	result, err := h.mediaService.ForCatalog(requestCatalog(c)).SearchMixed(keyword, page, size)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "搜索失败"})
 		return
@@ -294,7 +294,11 @@ func (h *MediaHandler) SearchMixed(c *gin.Context) {
 // GetPersons 获取媒体的演职人员列表
 func (h *MediaHandler) GetPersons(c *gin.Context) {
 	mediaID := c.Param("id")
-	persons, err := h.mediaPersonRepo.ListByMediaID(mediaID)
+	credits := h.mediaPersonRepo
+	if catalog := requestCatalog(c); catalog != nil {
+		credits = catalog.MediaPerson
+	}
+	persons, err := credits.ListByMediaID(mediaID)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"data": []interface{}{}})
 		return
@@ -307,6 +311,10 @@ func (h *MediaHandler) GetPersons(c *gin.Context) {
 // GET /api/persons/search?q=xxx&limit=10
 func (h *MediaHandler) GetPersonDetail(c *gin.Context) {
 	personID := c.Param("id")
+	peopleRepo := h.personRepo
+	if catalog := requestCatalog(c); catalog != nil {
+		peopleRepo = catalog.Person
+	}
 	if personID == "search" {
 		keyword := strings.TrimSpace(c.Query("q"))
 		if keyword == "" {
@@ -317,7 +325,7 @@ func (h *MediaHandler) GetPersonDetail(c *gin.Context) {
 		if limit < 1 || limit > 50 {
 			limit = 10
 		}
-		people, err := h.personRepo.Search(keyword, limit)
+		people, err := peopleRepo.Search(keyword, limit)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "人物搜索失败"})
 			return
@@ -326,7 +334,7 @@ func (h *MediaHandler) GetPersonDetail(c *gin.Context) {
 		return
 	}
 
-	person, err := h.personRepo.FindByID(personID)
+	person, err := peopleRepo.FindByID(personID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "person not found"})
 		return
@@ -339,14 +347,18 @@ func (h *MediaHandler) GetPersonDetail(c *gin.Context) {
 func (h *MediaHandler) GetPersonMedia(c *gin.Context) {
 	personID := c.Param("id")
 
+	people := h.mediaPersonRepo
+	if catalog := requestCatalog(c); catalog != nil {
+		people = catalog.MediaPerson
+	}
 	// 查询该演员参演的电影
-	media, err := h.mediaPersonRepo.ListMediaByPersonID(personID)
+	media, err := people.ListMediaByPersonID(personID)
 	if err != nil {
 		media = nil
 	}
 
 	// 查询该演员参演的剧集
-	series, err := h.mediaPersonRepo.ListSeriesByPersonID(personID)
+	series, err := people.ListSeriesByPersonID(personID)
 	if err != nil {
 		series = nil
 	}
@@ -360,8 +372,12 @@ func (h *MediaHandler) GetPersonMedia(c *gin.Context) {
 // PersonProfile 获取演员头像图片
 // GET /api/persons/:id/profile
 func (h *MediaHandler) PersonProfile(c *gin.Context) {
+	peopleRepo := h.personRepo
+	if catalog := requestCatalog(c); catalog != nil {
+		peopleRepo = catalog.Person
+	}
 	personID := c.Param("id")
-	person, err := h.personRepo.FindByID(personID)
+	person, err := peopleRepo.FindByID(personID)
 	if err != nil || person.ProfileURL == "" {
 		servePersonProfilePlaceholder(c)
 		return

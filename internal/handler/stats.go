@@ -40,7 +40,7 @@ func (h *StatsHandler) RecordPlayback(c *gin.Context) {
 func (h *StatsHandler) GetUserStats(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 
-	overview, err := h.statsService.GetUserOverview(userID.(string))
+	overview, err := h.statsService.ForCatalog(requestCatalog(c)).GetUserOverview(userID.(string))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取统计失败"})
 		return

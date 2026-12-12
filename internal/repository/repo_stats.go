@@ -105,7 +105,8 @@ func (r *TranscodeRepo) ListLegacyTerminalWithOutput(limit int) ([]model.Transco
 // ==================== PlaybackStatsRepo ====================
 
 type PlaybackStatsRepo struct {
-	db *gorm.DB
+	visibleMedia *gorm.DB
+	db           *gorm.DB
 }
 
 func (r *PlaybackStatsRepo) Record(stat *model.PlaybackStats) error {
@@ -144,17 +145,25 @@ func (r *PlaybackStatsRepo) GetUserTotalMinutes(userID string) (float64, error) 
 	return total, err
 }
 
+// Raw aggregate SQL must also use the scoped media query.
+func (r *PlaybackStatsRepo) statsMedia() *gorm.DB {
+	if r.visibleMedia != nil {
+		return r.visibleMedia.Model(&model.Media{})
+	}
+	return r.db.Model(&model.Media{})
+}
+
 func (r *PlaybackStatsRepo) GetUserTopGenres(userID string, limit int) ([]map[string]interface{}, error) {
 	var results []map[string]interface{}
 	err := r.db.Raw(`
 		SELECT m.genres, SUM(ps.watch_minutes) as total_minutes
 		FROM playback_stats ps
-		JOIN media m ON ps.media_id = m.id
+		JOIN (?) m ON ps.media_id = m.id
 		WHERE ps.user_id = ? AND m.genres != ''
 		GROUP BY m.genres
 		ORDER BY total_minutes DESC
 		LIMIT ?
-	`, userID, limit).Scan(&results).Error
+	`, r.statsMedia(), userID, limit).Scan(&results).Error
 	return results, err
 }
 
@@ -197,13 +206,13 @@ func (r *PlaybackStatsRepo) GetMostWatchedMedia(userID string, limit int) ([]map
 				CASE WHEN m.media_type = 'episode' AND m.series_id != '' THEN 'series' ELSE 'movie' END AS media_type,
 				ps.watch_minutes AS watch_minutes
 			FROM playback_stats ps
-			JOIN media m ON ps.media_id = m.id AND m.deleted_at IS NULL
+			JOIN (?) m ON ps.media_id = m.id
 			LEFT JOIN series s ON m.series_id = s.id AND s.deleted_at IS NULL
 			WHERE ps.user_id = ?
 		) t
 		GROUP BY media_id, title, poster_path, media_type
 		ORDER BY total_minutes DESC
 		LIMIT ?
-	`, userID, limit).Scan(&results).Error
+	`, r.statsMedia(), userID, limit).Scan(&results).Error
 	return results, err
 }

@@ -29,7 +29,7 @@ func (h *CollectionHandler) GetMediaCollection(c *gin.Context) {
 		return
 	}
 
-	result, err := h.collectionService.GetCollectionByMediaID(mediaID)
+	result, err := h.collectionService.ForCatalog(requestCatalog(c)).GetCollectionByMediaID(mediaID)
 	if err != nil {
 		// 没有合集不算错误，返回空
 		c.JSON(http.StatusOK, gin.H{"data": nil})
@@ -48,7 +48,7 @@ func (h *CollectionHandler) GetCollectionDetail(c *gin.Context) {
 		return
 	}
 
-	result, err := h.collectionService.GetCollectionDetail(collectionID)
+	result, err := h.collectionService.ForCatalog(requestCatalog(c)).GetCollectionDetail(collectionID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "合集不存在"})
 		return
@@ -77,7 +77,7 @@ func (h *CollectionHandler) ListCollections(c *gin.Context) {
 		autoFilter = ""
 	}
 
-	colls, total, err := h.collectionService.ListCollectionsWithOptions(page, size, sort, autoFilter, libraryID)
+	colls, total, err := h.collectionService.ForCatalog(requestCatalog(c)).ListCollectionsWithOptions(page, size, sort, autoFilter, libraryID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取合集列表失败"})
 		return
@@ -105,7 +105,7 @@ func (h *CollectionHandler) SearchCollections(c *gin.Context) {
 		limit = 10
 	}
 
-	colls, err := h.collectionService.SearchCollections(keyword, limit)
+	colls, err := h.collectionService.ForCatalog(requestCatalog(c)).SearchCollections(keyword, limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "搜索失败"})
 		return
@@ -214,7 +214,7 @@ func (h *CollectionHandler) Poster(c *gin.Context) {
 	}
 
 	// 1. 尝试通过 CollectionService 获取合集自身的海报路径
-	posterPath, err := h.collectionService.GetCollectionPosterPath(collectionID)
+	posterPath, err := h.collectionService.ForCatalog(requestCatalog(c)).GetCollectionPosterPath(collectionID)
 	if err == nil && posterPath != "" {
 		if _, statErr := os.Stat(posterPath); statErr == nil {
 			h.servePosterFile(c, posterPath)
@@ -224,7 +224,7 @@ func (h *CollectionHandler) Poster(c *gin.Context) {
 
 	// 2. 回退：通过 StreamService 获取第一部电影的海报
 	if h.streamService != nil {
-		firstMediaID, err := h.collectionService.GetFirstMediaID(collectionID)
+		firstMediaID, err := h.collectionService.ForCatalog(requestCatalog(c)).GetFirstMediaID(collectionID)
 		if err == nil && firstMediaID != "" {
 			mediaPosterPath, err := h.streamService.GetPosterPath(firstMediaID)
 			if err == nil && mediaPosterPath != "" {

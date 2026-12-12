@@ -48,7 +48,7 @@ func RegisterRoutes(r *gin.Engine, h *Handler, jwtSecret string) {
 			registerEmbyPublic(group, h)
 
 			// 需要认证的路由
-			secured := group.Group("", EmbyAuthWithValidator(jwtSecret, validator, deviceValidator))
+			secured := group.Group("", EmbyAuthWithValidator(jwtSecret, validator, deviceValidator), h.libraryAccess)
 			registerEmbyAuthed(secured, h)
 
 			// WebSocket（路径固定 /embywebsocket 与 /socket，自带 query token 鉴权）

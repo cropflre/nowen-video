@@ -33,7 +33,7 @@ func (h *BookmarkHandler) Create(c *gin.Context) {
 		return
 	}
 
-	bookmark, err := h.bookmarkService.Create(userID.(string), req.MediaID, req.Title, req.Note, req.Position)
+	bookmark, err := h.bookmarkService.ForCatalog(requestCatalog(c)).Create(userID.(string), req.MediaID, req.Title, req.Note, req.Position)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "添加书签失败: " + err.Error()})
 		return
@@ -62,7 +62,7 @@ func (h *BookmarkHandler) ListByUser(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
 
-	bookmarks, total, err := h.bookmarkService.ListByUser(userID.(string), page, size)
+	bookmarks, total, err := h.bookmarkService.ForCatalog(requestCatalog(c)).ListByUser(userID.(string), page, size)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取书签失败"})
 		return

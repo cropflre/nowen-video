@@ -112,7 +112,7 @@ func (h *UserHandler) Favorites(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
 
-	favs, total, err := h.mediaService.ListFavorites(userID.(string), page, size)
+	favs, total, err := h.mediaService.ForCatalog(requestCatalog(c)).ListFavorites(userID.(string), page, size)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取收藏列表失败"})
 		return
@@ -192,7 +192,7 @@ func (h *UserHandler) History(c *gin.Context) {
 		size = 20
 	}
 
-	histories, total, err := h.mediaService.ListHistory(userID.(string), page, size)
+	histories, total, err := h.mediaService.ForCatalog(requestCatalog(c)).ListHistory(userID.(string), page, size)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取观看历史失败"})
 		return
