@@ -39,6 +39,10 @@ const PersonDetailPage = lazy(() => import('@/pages/PersonDetailPage'))
 const CollectionsPage = lazy(() => import('@/pages/CollectionsPage'))
 const CollectionDetailPage = lazy(() => import('@/pages/CollectionDetailPage'))
 const DeviceApprovalPage = lazy(() => import('@/pages/DeviceApprovalPage'))
+const CloudflareLogin = lazy(() => import('@/cloudflare/CloudflareLogin'))
+const CloudflareLibrary = lazy(() => import('@/cloudflare/CloudflareLibrary'))
+const demoMode = import.meta.env.MODE === 'demo'
+const cloudflareMode = import.meta.env.MODE === 'cloudflare'
 
 function ServerProfileLoader() {
   const load = useServerProfileStore((state) => state.load)
@@ -134,9 +138,9 @@ export default function App() {
             <div className="nv-app-body min-h-0 flex-1 overflow-hidden">
               <Suspense fallback={<PageLoader />}>
                 <Routes>
-                  <Route path="/login" element={<LoginPage />} />
-                  <Route path="/pair" element={<DeviceApprovalRoute />} />
-                  <Route path="/force-change-password" element={<ForceChangePasswordRoute />} />
+                  <Route path="/login" element={cloudflareMode ? <CloudflareLogin /> : demoMode ? <Navigate to="/" replace /> : <LoginPage />} />
+                  <Route path="/pair" element={demoMode || cloudflareMode ? <Navigate to="/" replace /> : <DeviceApprovalRoute />} />
+                  <Route path="/force-change-password" element={demoMode || cloudflareMode ? <Navigate to="/" replace /> : <ForceChangePasswordRoute />} />
 
                   <Route
                     path="/play/:id"
@@ -159,6 +163,7 @@ export default function App() {
                     <Route path="browse" element={<BrowsePage />} />
                     <Route path="search" element={<SearchPage />} />
                     <Route path="my" element={<MyPage />} />
+                    {cloudflareMode && <Route path="manage-library" element={<CloudflareLibrary />} />}
 
                     <Route path="library/:id" element={<LibraryPage />} />
                     <Route path="media/:id" element={<MediaDetailPage />} />
@@ -170,11 +175,11 @@ export default function App() {
                     <Route path="favorites" element={<FavoritesPage />} />
                     <Route path="history" element={<HistoryPage />} />
                     <Route path="playlists" element={<PlaylistsPage />} />
-                    <Route path="profile" element={<ProfilePage />} />
-                    <Route path="stats" element={<StatsPage />} />
+                    <Route path="profile" element={demoMode || cloudflareMode ? <Navigate to="/my" replace /> : <ProfilePage />} />
+                    <Route path="stats" element={cloudflareMode ? <Navigate to="/my" replace /> : <StatsPage />} />
 
                     <Route path="admin" element={<AdminRoute />} />
-                    <Route path="files" element={<FileManagerPage />} />
+                    <Route path="files" element={cloudflareMode ? <Navigate to="/manage-library" replace /> : demoMode ? <Navigate to="/" replace /> : <FileManagerPage />} />
                     <Route path="scrape" element={<Navigate to="/files?tab=scrape" replace />} />
 
                     <Route

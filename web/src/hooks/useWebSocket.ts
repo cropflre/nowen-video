@@ -293,7 +293,7 @@ export function useWebSocket(options: UseWebSocketOptions = {}): UseWebSocketRet
   }, [token, isAuthenticated, childMode, autoReconnect, reconnectInterval, maxRetries, dispatchEvent])
 
   useEffect(() => {
-    if (isAuthenticated && token && !childMode) {
+    if (import.meta.env.MODE !== 'cloudflare' && isAuthenticated && token && !childMode) {
       connect()
     }
 

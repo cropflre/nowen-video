@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { clearPageCache } from '@/utils/pageCache'
 import type { User } from '@/types'
+import { demoUser } from '@/demo/settings'
 
 interface AuthState {
   token: string | null
@@ -17,8 +18,8 @@ export const useAuthStore = create<AuthState>()(
   persist(
     (set) => ({
       token: null,
-      user: null,
-      isAuthenticated: false,
+      user: import.meta.env.MODE === 'demo' ? demoUser : null,
+      isAuthenticated: import.meta.env.MODE === 'demo',
 
       setAuth: (token, user) =>
         set((current) => {
@@ -37,7 +38,8 @@ export const useAuthStore = create<AuthState>()(
       }),
     }),
     {
-      name: 'nowen-auth', // localStorage key
+      name: import.meta.env.MODE === 'cloudflare' ? 'nowen-cloudflare-auth' : import.meta.env.MODE === 'demo' ? 'nowen-demo-auth' : 'nowen-auth',
+      skipHydration: import.meta.env.MODE === 'demo',
       partialize: (state) => ({
         token: state.token,
         user: state.user,

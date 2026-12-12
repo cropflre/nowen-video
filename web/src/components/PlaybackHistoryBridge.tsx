@@ -7,6 +7,12 @@ import { desktop } from '@/platform/desktop/bridge'
 import { useAuthStore } from '@/stores/auth'
 import { usePlayerStore } from '@/stores/player'
 
+// Load along with the demo app so the pagehide write can remain synchronous.
+let saveDemoProgress: typeof import('@/demo/state').saveDemoProgress | undefined
+if (import.meta.env.MODE === 'demo') {
+  void import('@/demo/state').then((module) => { saveDemoProgress = module.saveDemoProgress })
+}
+
 const FIRST_HISTORY_REPORT_SECONDS = 3
 const FALLBACK_PROGRESS_REPORT_INTERVAL_MS = 15_000
 const MIN_PROGRESS_SECONDS = 0.25
@@ -57,6 +63,10 @@ async function reportAbsoluteProgress(mediaId: string, position: number, duratio
 function reportAbsoluteProgressKeepalive(mediaId: string, position: number, duration: number) {
   const payload = normalizedProgress(position, duration)
   if (!payload) return
+  if (import.meta.env.MODE === 'demo') {
+    saveDemoProgress?.(mediaId, payload.position, payload.duration)
+    return
+  }
 
   const token = useAuthStore.getState().token
   const baseURL = getResolvedApiBaseURL().replace(/\/$/, '')

@@ -78,7 +78,9 @@ export default function CastGrid({ persons }: CastGridProps) {
               key={mediaPerson.id}
               name={person?.name || t('castGrid.unknown')}
               subtitle={subtitle}
-              imageSrc={person?.id ? streamApi.getPersonProfileUrl(person.id) : null}
+              imageSrc={import.meta.env.MODE === 'demo'
+                ? person?.profile_url
+                : person?.id ? streamApi.getPersonProfileUrl(person.id) : null}
               onClick={() => handleCardClick(mediaPerson)}
               ariaLabel={`${person?.name || t('castGrid.unknown')} · ${roleLabel}`}
             />

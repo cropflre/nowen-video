@@ -34,7 +34,7 @@ export default function PersonHero({
 
       <div className="nv-person-profile-layout">
         <MediaArtwork
-          src={streamApi.getPersonProfileUrl(personId)}
+          src={import.meta.env.MODE === 'demo' ? person.profile_url : streamApi.getPersonProfileUrl(personId)}
           alt={person.name}
           ratio="square"
           loading="eager"
@@ -60,6 +60,12 @@ export default function PersonHero({
                 className="nv-person-inline-link"
               >
                 TMDb
+                <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            )}
+            {import.meta.env.MODE === 'demo' && person.profile_url && (
+              <a href={`/demo-credits.html#${person.id}`} className="nv-person-inline-link">
+                照片来源
                 <ExternalLink size={12} aria-hidden="true" />
               </a>
             )}

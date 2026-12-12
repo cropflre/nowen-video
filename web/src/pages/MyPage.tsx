@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { BarChart3, ChevronRight, Clock, Heart, ListVideo, Moon, Server, Settings, Sparkles, Sun, UserRound } from 'lucide-react'
+import { BarChart3, ChevronRight, Clock, Film, Heart, ListVideo, Moon, Server, Settings, Sparkles, Sun, UserRound } from 'lucide-react'
 import { Button, Section } from '@/components/design-system'
 import { NowenSpotlightCard } from '@/components/nowen'
 import ViewingPreferences from '@/components/ViewingPreferences'
@@ -16,6 +16,7 @@ const entries = [
   { to: '/stats', title: '观影统计', description: '观看时间与内容偏好', icon: BarChart3, bg: 'rgba(251, 191, 36, 0.18)', color: 'var(--color-playful-warm)' },
   { to: '/profile', title: '个人设置', description: '账号资料、密码和偏好', icon: Settings, bg: 'rgba(148, 163, 184, 0.16)', color: 'var(--color-text-secondary)' },
 ]
+const cloudflareMode = import.meta.env.MODE === 'cloudflare'
 
 export default function MyPage() {
   const user = useAuthStore((state) => state.user)
@@ -78,7 +79,11 @@ export default function MyPage() {
 
       <Section title="我的内容">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {entries
+          {(cloudflareMode ? [
+            { to: '/manage-library', title: '管理片库', description: '上传和编辑影片', icon: Film, bg: 'var(--color-bg-tertiary)', color: 'var(--color-accent)' },
+            ...entries.filter((entry) => entry.to !== '/profile' && entry.to !== '/stats'),
+          ] : entries)
+            .filter((entry) => import.meta.env.MODE !== 'demo' || entry.to !== '/profile')
             .filter((entry) => !user?.child_mode || !['/playlists', '/stats'].includes(entry.to))
             .map(({ to, title, description, icon: Icon, bg, color }) => (
               <NowenSpotlightCard key={to} interactive className="rounded-2xl">
@@ -103,7 +108,7 @@ export default function MyPage() {
 
       <ViewingPreferences />
       {user?.child_mode && <ChildViewingSummary />}
-      <LoginDevices />
+      {import.meta.env.MODE !== 'demo' && !cloudflareMode && <LoginDevices />}
 
       <Section title="界面">
         <NowenSpotlightCard className="rounded-2xl p-3">

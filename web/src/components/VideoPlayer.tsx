@@ -1404,12 +1404,12 @@ export default function VideoPlayer({
             </div>
           )}
 
-          <div className="relative">
+          {import.meta.env.MODE !== 'cloudflare' && <div className="relative">
             <button type="button" onClick={() => openExclusive('cast')} className={clsx(PLAYER_CONTROL_CLASS, showCastPanel && 'border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-accent)]')} title="投屏" aria-expanded={showCastPanel}>
               <Monitor size={18} aria-hidden="true" />
             </button>
             {showCastPanel && <CastPanel mediaId={mediaId} mediaTitle={title} onClose={() => setShowCastPanel(false)} />}
-          </div>
+          </div>}
 
           {audioTracks.length > 1 && (
             <div className="relative">

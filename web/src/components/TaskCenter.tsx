@@ -224,7 +224,7 @@ export default function TaskCenter() {
   const [error, setError] = useState<string | null>(null)
   const refreshInFlightRef = useRef<Promise<void> | null>(null)
   const refreshQueuedRef = useRef(false)
-  const taskRefreshTimerRef = useRef<ReturnType<typeof window.setTimeout> | null>(null)
+  const taskRefreshTimerRef = useRef<number | null>(null)
   const { on, off } = useWebSocket()
 
   const enabled = user?.role === 'admin' && manifest?.profile === 'lite'

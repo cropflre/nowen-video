@@ -55,12 +55,16 @@ type AuthRequestConfig = AxiosRequestConfig & {
 }
 
 api.interceptors.request.use(async (config) => {
+  if (import.meta.env.MODE === 'demo') {
+    config.adapter = (await import('@/demo/api')).demoAdapter
+    return config
+  }
   config.baseURL = await resolveApiBaseURL()
 
   const token = useAuthStore.getState().token
   const authConfig = config as AuthRequestConfig
   authConfig._authToken = token
-  if (token) {
+  if (token && import.meta.env.MODE !== 'cloudflare') {
     config.headers.Authorization = `Bearer ${token}`
   } else if (config.headers) {
     delete config.headers.Authorization

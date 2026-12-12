@@ -489,7 +489,7 @@ export default function MediaDetailPage() {
         scraping={scraping}
         isAdmin={isAdmin}
         subtitleCount={hasSubtitleData ? embeddedSubtitleCount + externalSubtitleCount : enhancedLoading ? null : 0}
-        onSubtitleClick={hasSubtitleData ? (isAdmin ? () => setShowSubtitleManager(true) : undefined) : () => setShowSubtitleSearch(true)}
+        onSubtitleClick={import.meta.env.MODE === 'cloudflare' ? undefined : hasSubtitleData ? (isAdmin ? () => setShowSubtitleManager(true) : undefined) : () => setShowSubtitleSearch(true)}
         techLabel={[media.resolution, media.video_codec && String(media.video_codec).toUpperCase()].filter(Boolean).join(' · ') || undefined}
         onShowTech={() => setShowTech(true)}
         posterVersion={posterVersion}

@@ -1,6 +1,9 @@
 # nowen-video 构建产物
 bin/
 dist/
+web/dist-demo/
+web/dist-cloudflare/
+.cloudflare/
 dist-fpk/
 dist-release/
 fnpack

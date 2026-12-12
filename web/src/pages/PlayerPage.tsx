@@ -326,9 +326,10 @@ export default function PlayerPage() {
 
   const effectiveBrowserMode = runtimeMode || (mode === 'webcodecs' ? null : mode)
   const browserPlaybackResetKey = `${id}:${isPreprocessed ? playInfo.preprocessed_url : 'planned'}:${webcodecsFailed ? 'wc-fallback' : 'initial'}:${highlightMode ? `${clipStart}-${clipEnd}` : 'full'}`
-  const playerTitle = media.media_type === 'episode'
+  const title = media.media_type === 'episode'
     ? `${media.series?.title || media.title} · ${episodeLabel(media.season_num, media.episode_num)}${media.episode_title ? ` - ${media.episode_title}` : ''}`
     : media.title
+  const playerTitle = import.meta.env.MODE === 'demo' ? `${title} · 播放器样片` : title
   const nextTitle = nextEpisode
     ? `${episodeLabel(nextEpisode.season_num, nextEpisode.episode_num)}${nextEpisode.episode_title ? ` ${nextEpisode.episode_title}` : ''}`
     : undefined

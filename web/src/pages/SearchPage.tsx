@@ -620,13 +620,13 @@ export default function SearchPage() {
 
 function PersonSearchCard({ person }: { person: Person }) {
   const [imageFailed, setImageFailed] = useState(false)
-  const profileUrl = streamApi.getPersonProfileUrl(person.id)
+  const profileUrl = import.meta.env.MODE === 'demo' ? person.profile_url : streamApi.getPersonProfileUrl(person.id)
 
   return (
     <li className="nv-search-person-item">
       <Link to={`/person/${person.id}`} className="nv-search-person-link block no-underline" aria-label={`查看人物 ${person.name}`}>
         <div className="nv-search-person-artwork relative aspect-[4/5] overflow-hidden rounded-[var(--nv-radius-card)] border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-poster)]">
-          {!imageFailed ? (
+          {!imageFailed && profileUrl ? (
             <img
               src={profileUrl}
               alt=""

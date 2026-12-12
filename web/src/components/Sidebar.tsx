@@ -30,7 +30,7 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
   const initials = displayName.slice(0, 1).toUpperCase()
   const myNavigationItem = {
     to: '/my', icon: <UserRound size={18} aria-hidden="true" />, label: t('nav.my'),
-    activeOn: ['/profile', '/history', '/playlists', '/stats', '/files', '/preprocess'],
+    activeOn: ['/profile', '/history', '/playlists', '/stats', '/files', '/preprocess', '/manage-library'],
   }
   const navigationItems = [
     { to: '/', end: true, icon: <Home size={18} aria-hidden="true" />, label: t('nav.home') },
@@ -93,6 +93,9 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
         <nav className="nv-rail-scroll">
           <NavigationRailSection>
             {[...navigationItems, myNavigationItem].map((item) => <NavigationRailLink key={item.to} {...item} />)}
+            {import.meta.env.MODE === 'cloudflare' && (
+              <NavigationRailLink to="/manage-library" icon={<Settings size={18} aria-hidden="true" />} label="管理片库" />
+            )}
           </NavigationRailSection>
         </nav>
 
@@ -127,9 +130,11 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
             >
               {isDarkTheme ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
             </button>
-            <button type="button" className="nv-rail-action" onClick={handleLogout} aria-label={t('nav.logout')} title={t('nav.logout')}>
-              <LogOut size={15} aria-hidden="true" />
-            </button>
+            {import.meta.env.MODE !== 'demo' && (
+              <button type="button" className="nv-rail-action" onClick={handleLogout} aria-label={t('nav.logout')} title={t('nav.logout')}>
+                <LogOut size={15} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       </aside>

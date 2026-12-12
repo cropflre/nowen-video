@@ -23,6 +23,7 @@ const TITLE_BY_PREFIX: Array<[string, string]> = [
   ['/playlists', '播放列表'],
   ['/collections', '合集'],
   ['/files', '文件管理'],
+  ['/manage-library', '管理片库'],
   ['/preprocess', '任务中心'],
   ['/stats', '统计'],
   ['/profile', '个人资料'],
@@ -252,6 +253,12 @@ export default function Layout() {
         id="main-scroll-container"
         className="nv-main-scroll relative z-10 min-w-0 flex-1 overflow-y-auto overscroll-contain"
       >
+        {import.meta.env.MODE === 'demo' && (
+          <p className="border-b border-[var(--color-glass-border)] py-2 text-center text-xs text-[var(--nv-text-secondary)]" style={SAFE_INLINE_STYLE}>
+            公开演示 · 奥斯卡获奖片库 · 示意封面与播放样片
+            <a href="/demo-credits.html" className="ml-2 underline underline-offset-2">资料与图片来源</a>
+          </p>
+        )}
         <MinimalToolbar />
         <PageContainer
           width={isWidePage ? 'wide' : 'content'}

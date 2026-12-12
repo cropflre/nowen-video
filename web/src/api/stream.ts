@@ -3,6 +3,7 @@ import type {
   MediaPlayInfo,
 } from '@/types'
 import api, { getResolvedApiBaseURL } from './client'
+import { demoArt } from '@/demo/settings'
 import {
   getMediaCapabilities,
   buildClientCapabilities,
@@ -250,7 +251,12 @@ function resolveRuntimeUrl(url: string): string {
 }
 
 function withToken(url: string): string {
+  if (import.meta.env.MODE === 'demo') {
+    const artwork = url.match(/^\/api\/(?:media|series|collections)\/([^/]+)\/(poster|backdrop)(?:\?|$)/)
+    if (artwork) return demoArt(artwork[1], artwork[2] === 'poster' ? 'poster' : 'backdrop')
+  }
   const resolvedUrl = resolveRuntimeUrl(url)
+  if (import.meta.env.MODE === 'cloudflare') return resolvedUrl
   const token = useAuthStore.getState().token
   if (!token) return resolvedUrl
   const sep = resolvedUrl.includes('?') ? '&' : '?'

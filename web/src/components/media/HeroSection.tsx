@@ -113,6 +113,7 @@ export default function HeroSection({
   const [commentSummary, setCommentSummary] = useState<{ total: number; avgRating: number; ratingCount: number } | null>(null)
   useEffect(() => {
     setCommentSummary(null)
+    if (import.meta.env.MODE === 'cloudflare') return
     let cancelled = false
     void commentApi.listByMedia(media.id, 1, 1).then((res) => {
       if (!cancelled) setCommentSummary({ total: res.data.total, avgRating: res.data.avg_rating, ratingCount: res.data.rating_count })

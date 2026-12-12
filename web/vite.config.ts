@@ -1,6 +1,8 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import { cpSync } from 'node:fs'
+import { writeWorkerBuild } from './cloudflare/build-worker.mjs'
 
 // 开发环境使用项目专属高位端口，避开常见前端开发端口和影音服务端口。
 // scripts/run-dev.bat 会在冲突时自动选择后续空闲端口，并通过环境变量覆盖这里。
@@ -27,25 +29,42 @@ function stripRetiredLocaleEntries(): Plugin {
   }
 }
 
-export default defineConfig({
-  plugins: [stripRetiredLocaleEntries(), react()],
-  resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
+export default defineConfig(({ mode }) => {
+  // cf delegates the production build to the existing Vite frontend.
+  const cloudflare = process.env.WORKERS_CI === '1' || process.env.CLOUDFLARE_VITE_FORCE_BUILD_OUTPUT === 'true'
+  const demo = mode === 'demo'
+  const outDir = demo ? 'dist-demo' : cloudflare ? 'dist-cloudflare' : 'dist'
+  const outputPath = path.resolve(__dirname, outDir)
+
+  return {
+    plugins: [
+      stripRetiredLocaleEntries(),
+      react(),
+      (demo || cloudflare) && {
+        name: 'nowen-cloudflare-assets',
+        transformIndexHtml: (html) => demo
+          ? html.replace('<title>Nowen Video</title>', '<title>Nowen Video · 公开演示</title>')
+          : html.replace('<title>Nowen Video</title>', '<title>Nowen Video · 私人片库</title>'),
+        async writeBundle() {
+          if (demo) cpSync(path.resolve(__dirname, 'demo/public'), outputPath, { recursive: true })
+          if (cloudflare) await writeWorkerBuild(outputPath, mode)
+        },
+      },
+    ],
+    define: cloudflare && !demo ? { 'import.meta.env.MODE': JSON.stringify('cloudflare') } : undefined,
+    resolve: {
+      alias: { '@': path.resolve(__dirname, './src') },
     },
-  },
-  server: {
-    port: devPort,
-    proxy: {
-      '/api': {
-        target: apiProxyTarget,
-        changeOrigin: true,
-        ws: true, // 支持WebSocket代理
+    server: {
+      port: devPort,
+      proxy: {
+        '/api': {
+          target: apiProxyTarget,
+          changeOrigin: true,
+          ws: true, // 支持WebSocket代理
+        },
       },
     },
-  },
-  build: {
-    outDir: 'dist',
-    sourcemap: false,
-  },
+    build: { outDir, sourcemap: false },
+  }
 })

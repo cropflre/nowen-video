@@ -18,6 +18,7 @@
   <a href="./README_EN.md">English</a> •
   <a href="#-核心特性">核心特性</a> •
   <a href="#-快速开始">快速开始</a> •
+  <a href="https://video.nowen.cn/">在线演示</a> •
   <a href="#-客户端与平台">客户端与平台</a> •
   <a href="#%EF%B8%8F-配置说明">配置</a> •
   <a href="./docs/SERVER.md">服务端架构</a> •
@@ -163,6 +164,21 @@ Nowen Video（弄文影视）是基于 **Go + React + SQLite + FFmpeg** 构建�
 - 针对转码缓存、任务恢复、资源边界和长期运行场景进行专门治理
 
 ## 🚀 快速开始
+
+### Cloudflare Workers 一键部署（私人片库轻量版）
+
+没有服务器或 NAS，也可以在自己的 Cloudflare 账号建立私人片库。轻量版支持上传视频和封面、编辑片目信息、搜索、收藏、片单与浏览器续播。视频存入私有 R2 桶，片库与观看数据保存在 D1。
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cropflre/nowen-video/tree/main/web)
+
+1. 在 Cloudflare 账号开通 [R2 存储](https://developers.cloudflare.com/r2/get-started/)，然后点击上方按钮并授权 GitHub。
+2. 保留默认构建命令，确认 Worker 名称，点击 **Deploy**。Cloudflare 会创建并绑定 D1 数据库和 R2 桶。
+3. 在 Worker 的 **设置 → 变量和机密** 添加 `ADMIN_PASSWORD` 机密，输入至少 12 个字符的密码并部署。
+4. 打开部署产生的 `*.workers.dev` 地址，输入密码，再从 **管理片库** 上传影片。
+
+轻量版采用单管理员和浏览器直放，支持 MP4、M4V、WebM。目录扫描、刮削、FFmpeg 转码及多用户管理请使用下方的 Docker / NAS 完整版。R2 开通可能需要账单资料，超出免费额度会按用量计费。[完整部署教程](./web/cloudflare/README.md)
+
+想先看看界面？[官方公开演示](https://video.nowen.cn/)提供 100 部奥斯卡获奖片目、演职员照片和播放样片，无需登录。
 
 ### 一、Docker 部署（推荐）
 

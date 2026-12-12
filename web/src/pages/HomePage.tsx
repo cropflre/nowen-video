@@ -242,6 +242,8 @@ export default function HomePage() {
             description={loadFailed ? t('family.loadFailedHint') : emptyHint}
             action={loadFailed || data?.librariesFailed ? (
               <Button type="button" variant="primary" disabled={refreshing} onClick={() => void refetch()}>{t('family.retry')}</Button>
+            ) : import.meta.env.MODE === 'cloudflare' ? (
+              <Link className="nv-button" data-variant="primary" to="/manage-library">上传第一部影片</Link>
             ) : isAdmin ? (
               <Link className="nv-button" data-variant="primary" to="/admin#library">{libraries.length ? t('family.manageLibrary') : t('family.addFolder')}</Link>
             ) : user?.child_mode ? <Button disabled={refreshing} onClick={() => void refetch()}>再看看</Button> : undefined} />

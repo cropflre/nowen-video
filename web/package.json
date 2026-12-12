@@ -6,6 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build && npm run verify:retired-ui && npm run audit:ui",
+    "build:demo": "tsc -b && vite build --mode demo",
+    "preview:demo": "vite preview --mode demo",
+    "deploy": "cf build && cf deploy --prebuilt",
+    "deploy:demo": "cf build --mode demo && cf deploy --prebuilt",
     "test:media-tech": "node --test scripts/media-tech-specs.test.mjs",
     "verify:retired-ui": "node scripts/verify-retired-ui.mjs",
     "audit:ui": "node scripts/audit-ui-residuals.mjs",
@@ -19,6 +23,7 @@
     "@fluentui/react-icons": "^2.0.325",
     "@tanstack/react-virtual": "^3.13.24",
     "axios": "^1.7.2",
+    "cf": "1.1.0",
     "clsx": "^2.1.1",
     "framer-motion": "^12.38.0",
     "hls.js": "^1.5.11",
@@ -32,7 +37,8 @@
     "zustand": "^4.5.2"
   },
   "optionalDependencies": {
-    "@tauri-apps/api": "^2.0.0"
+    "@tauri-apps/api": "^2.0.0",
+    "cf": "1.1.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.3",

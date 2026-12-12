@@ -75,7 +75,7 @@ async function registerProductionServiceWorker() {
   }
 }
 
-if ('serviceWorker' in navigator) {
+if (import.meta.env.MODE !== 'demo' && import.meta.env.MODE !== 'cloudflare' && 'serviceWorker' in navigator) {
   if (import.meta.env.DEV) void cleanupDevelopmentServiceWorker()
   else void registerProductionServiceWorker()
 }
