@@ -1,5 +1,5 @@
-import { Link } from 'react-router-dom'
-import { BarChart3, ChevronRight, Clock, Film, Heart, ListVideo, Moon, Server, Settings, Sparkles, Sun, UserRound } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { BarChart3, ChevronRight, Clock, Film, Heart, ListVideo, LogOut, Moon, Server, Settings, Sparkles, Sun, UserRound } from 'lucide-react'
 import { Button, Section } from '@/components/design-system'
 import { NowenSpotlightCard } from '@/components/nowen'
 import ViewingPreferences from '@/components/ViewingPreferences'
@@ -8,6 +8,7 @@ import LoginDevices from '@/components/LoginDevices'
 import LanguageSwitcher from '@/components/LanguageSwitcher'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
+import { logoutDevice } from '@/utils/logoutDevice'
 
 const entries = [
   { to: '/favorites', title: '想看', description: '留到下次看的电影和剧集', icon: Heart, bg: 'rgba(244, 114, 182, 0.16)', color: '#f472b6' },
@@ -19,6 +20,7 @@ const entries = [
 const cloudflareMode = import.meta.env.MODE === 'cloudflare'
 
 export default function MyPage() {
+  const navigate = useNavigate()
   const user = useAuthStore((state) => state.user)
   const { theme, toggleTheme } = useThemeStore()
   const displayName = user?.nickname || user?.username || 'Nowen 用户'
@@ -121,6 +123,15 @@ export default function MyPage() {
           </div>
         </NowenSpotlightCard>
       </Section>
+      {cloudflareMode && (
+        <Button type="button" className="w-full md:hidden" onClick={async () => {
+          await logoutDevice()
+          navigate('/login', { replace: true })
+        }}>
+          <LogOut size={16} aria-hidden="true" />
+          退出登录
+        </Button>
+      )}
     </div>
   )
 }
