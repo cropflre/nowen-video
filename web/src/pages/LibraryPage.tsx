@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import DirectoryToolsButton from '@/components/jav/DirectoryToolsButton'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { mediaApi, seriesApi, streamApi } from '@/api'
+import { libraryApi, mediaApi, seriesApi, streamApi } from '@/api'
 import { useToast } from '@/components/Toast'
-import type { Media, MixedItem, Series } from '@/types'
+import { useServerProfileStore } from '@/stores/serverProfile'
+import type { Library, Media, MixedItem, Series } from '@/types'
 import MediaCard from '@/components/MediaCard'
 import Pagination from '@/components/Pagination'
+import { useAuthStore } from '@/stores/auth'
 import {
+  Building2,
   Calendar,
+  Layers,
+  Users,
   Film,
   Globe,
   Grid3X3,
@@ -21,6 +27,16 @@ import {
 } from 'lucide-react'
 import { Button, EmptyState, SearchField, Select, Surface, Tag } from '@/components/design-system'
 import { MediaArtwork, MediaGrid as SharedMediaGrid } from '@/ui'
+import { parseMediaGenres } from '@/utils/format'
+
+const JavLibraryView = lazy(() => import('@/components/jav/JavLibraryView'))
+
+const catalogTabs = [
+  { key: 'works', label: '作品', icon: Layers },
+  { key: 'idols', label: '演员', icon: Users },
+  { key: 'studios', label: '片商', icon: Building2 },
+  { key: 'series', label: '系列', icon: Tv },
+] as const
 
 const SORT_OPTIONS = [
   { value: 'created_desc', label: '最近添加' },
@@ -75,10 +91,10 @@ function FilterGroup({ icon, label, count, children }: { icon: ReactNode; label:
   )
 }
 
-function ContentTabButton({ active, icon, label, count, onClick }: { active: boolean; icon: ReactNode; label: string; count: number; onClick: () => void }) {
+function ContentTabButton({ active, icon, label, count, onClick }: { active: boolean; icon: ReactNode; label: string; count?: number; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={active} className="nv-button" data-variant={active ? 'secondary' : 'ghost'} data-size="sm">
-      {icon}<span>{label}</span><span className="text-[10px] text-[var(--nv-text-tertiary)]">{count}</span>
+      {icon}<span>{label}</span>{count !== undefined && <span className="text-[10px] text-[var(--nv-text-tertiary)]">{count}</span>}
     </button>
   )
 }
@@ -93,8 +109,15 @@ function ViewButton({ active, title, onClick, children }: { active: boolean; tit
 
 export default function LibraryPage() {
   const { id } = useParams<{ id: string }>()
+  return id ? <LibraryContent key={id} id={id} /> : null
+}
+
+function LibraryContent({ id }: { id: string }) {
+  const isAdmin = useAuthStore((state) => state.user?.role === 'admin' && !state.user.child_mode)
   const [searchParams, setSearchParams] = useSearchParams()
   const toast = useToast()
+  const adultScraperCap = useServerProfileStore((s) => s.capability('adult_scraper'))
+  const [currentLibrary, setCurrentLibrary] = useState<Library | null>(null)
 
   const page = parseInt(searchParams.get('page') || '1', 10) || 1
   const size = parseInt(searchParams.get('limit') || '30', 10) || 30
@@ -118,6 +141,8 @@ export default function LibraryPage() {
   const [total, setTotal] = useState(0)
   const [serverPaginated, setServerPaginated] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [directoryRevision, setDirectoryRevision] = useState(0)
+  const refreshDirectory = useCallback(() => setDirectoryRevision((value) => value + 1), [])
   const [showFilters, setShowFilters] = useState(false)
 
   const updateUrl = useCallback((changes: Record<string, string | null>) => {
@@ -148,6 +173,38 @@ export default function LibraryPage() {
   useEffect(() => {
     if (!id) return
     let cancelled = false
+    libraryApi.list()
+      .then((res) => {
+        if (cancelled) return
+        const found = (res.data.data || []).find((lib) => lib.id === id) || null
+        setCurrentLibrary(found)
+      })
+      .catch(() => {
+        if (!cancelled) setCurrentLibrary(null)
+      })
+    return () => { cancelled = true }
+  }, [id, directoryRevision])
+
+  const isJavLibrary = currentLibrary?.content_mode === 'jav' && adultScraperCap.available
+  const requestedTab = searchParams.get('jav_tab')
+  const showCatalog = isJavLibrary && searchParams.get('jav_view') !== 'files' &&
+    (searchParams.get('jav_view') === 'works' || Boolean(requestedTab))
+  const catalogTab = catalogTabs.find((tab) => tab.key === requestedTab)?.key ?? 'works'
+
+  const switchCatalog = (tab?: typeof catalogTab) => {
+    // Both views accept q, but pagination, sort keys and facet values have different meanings.
+    const next = new URLSearchParams()
+    if (searchQuery) next.set('q', searchQuery)
+    if (tab) {
+      next.set('jav_view', 'works')
+      if (tab !== 'works') next.set('jav_tab', tab)
+    }
+    setSearchParams(next)
+  }
+
+  useEffect(() => {
+    if (showCatalog) return
+    let cancelled = false
     setLoading(true)
     const load = async () => {
       try {
@@ -171,13 +228,13 @@ export default function LibraryPage() {
     }
     void load()
     return () => { cancelled = true }
-  }, [id, page, size, toast])
+  }, [id, page, size, toast, showCatalog, directoryRevision])
 
   const { allGenres, allCountries } = useMemo(() => {
     const genres = new Set<string>()
     const countries = new Set<string>()
     const collect = (genreText?: string, countryText?: string) => {
-      if (genreText) genreText.split(',').forEach((genre) => { const value = genre.trim(); if (value) genres.add(value) })
+      parseMediaGenres(genreText).forEach((genre) => genres.add(genre))
       if (countryText) countryText.split(',').forEach((country) => { const value = country.trim(); if (value) countries.add(value) })
     }
     mixedItems.forEach((item) => item.type === 'series' && item.series ? collect(item.series.genres, item.series.country) : item.media && collect(item.media.genres, item.media.country))
@@ -198,7 +255,13 @@ export default function LibraryPage() {
     let items = [...mixedItems]
     if (searchQuery.trim()) {
       const query = searchQuery.trim().toLowerCase()
-      items = items.filter((item) => getItemTitle(item).toLowerCase().includes(query) || getItemOrigTitle(item).toLowerCase().includes(query) || getItemOverview(item).toLowerCase().includes(query))
+      const normalizedCode = query.replace(/[-_ ]/g, '')
+      items = items.filter((item) =>
+        getItemTitle(item).toLowerCase().includes(query) ||
+        getItemOrigTitle(item).toLowerCase().includes(query) ||
+        getItemOverview(item).toLowerCase().includes(query) ||
+        (normalizedCode && item.media?.num?.toLowerCase().replace(/[-_ ]/g, '').includes(normalizedCode)),
+      )
     }
     if (selectedGenres.length > 0) items = items.filter((item) => selectedGenres.every((genre) => getItemGenres(item).includes(genre)))
     if (selectedCountry) items = items.filter((item) => getItemCountry(item).includes(selectedCountry))
@@ -290,16 +353,42 @@ export default function LibraryPage() {
   const hasSeries = deduplicatedSeries.length > 0
 
   useEffect(() => {
-    if (page <= 1 || totalPages <= 0 || page <= totalPages) return
+    if (showCatalog || loading || page <= 1 || totalPages <= 0 || page <= totalPages) return
     updateUrl({ page: totalPages > 1 ? String(totalPages) : null })
-  }, [page, totalPages, updateUrl])
+  }, [page, totalPages, updateUrl, showCatalog, loading])
+
+  const navigation = (
+    <div className="nv-library-type-tabs flex flex-wrap items-center gap-1 border-b border-[var(--nv-border-subtle)] pb-3" role="group" aria-label="媒体库内容类型">
+      <ContentTabButton
+        active={!showCatalog && viewTab === 'all'}
+        onClick={() => showCatalog ? switchCatalog() : setViewTab('all')}
+        icon={<Film size={14} />}
+        label="全部内容"
+        count={loading ? currentLibrary?.media_count : total}
+      />
+      {hasSeries && !isJavLibrary && <ContentTabButton active={viewTab === 'series'} onClick={() => setViewTab('series')} icon={<Tv size={14} />} label="剧集合集" count={deduplicatedSeries.length} />}
+      {isJavLibrary && catalogTabs.map(({ key, label, icon: Icon }) => (
+        <ContentTabButton key={key} active={showCatalog && catalogTab === key}
+          onClick={() => switchCatalog(key)} icon={<Icon size={14} />} label={label} />
+      ))}
+      {isJavLibrary && isAdmin && currentLibrary?.id === id && <DirectoryToolsButton key={id} library={currentLibrary} onComplete={refreshDirectory} />}
+    </div>
+  )
+
+  if (showCatalog) {
+    return (
+      <div className="nv-section-stack">
+        {navigation}
+        <Suspense fallback={<LibrarySkeleton viewMode="grid" />}>
+          <JavLibraryView key={directoryRevision} libraryId={id} activeTab={catalogTab} />
+        </Suspense>
+      </div>
+    )
+  }
 
   return (
     <div className="nv-section-stack">
-      <div className="nv-library-type-tabs flex flex-wrap items-center gap-1 border-b border-[var(--nv-border-subtle)] pb-3" role="group" aria-label="媒体库内容类型">
-        <ContentTabButton active={viewTab === 'all'} onClick={() => setViewTab('all')} icon={<Film size={14} />} label="全部内容" count={total} />
-        {hasSeries && <ContentTabButton active={viewTab === 'series'} onClick={() => setViewTab('series')} icon={<Tv size={14} />} label="剧集合集" count={deduplicatedSeries.length} />}
-      </div>
+      {navigation}
 
       <div className="nv-library-toolbar nv-browser-toolbar">
         <SearchField value={searchQuery} onChange={(event) => updateUrl({ q: event.target.value || null })} placeholder="筛选此媒体库" wrapperClassName="nv-browser-search" aria-label="筛选此媒体库" />
@@ -412,7 +501,7 @@ function LibraryListItem({ item, series: seriesProp }: { item?: MixedItem; serie
   const country = series?.country || media?.country || ''
   const overview = series?.overview || media?.overview || ''
   const duration = media?.duration || 0
-  const genreList = genres ? genres.split(',').map((genre) => genre.trim()).filter(Boolean) : []
+  const genreList = parseMediaGenres(genres)
   const visibleTags = tagsExpanded ? genreList : genreList.slice(0, 3)
   const linkTo = series ? `/series/${series.id}` : media?.series_id ? `/series/${media.series_id}` : `/media/${media?.id}`
   const posterUrl = series ? streamApi.getSeriesPosterUrl(series.id) : media?.series_id ? streamApi.getSeriesPosterUrl(media.series_id) : streamApi.getPosterUrl(media?.id || '')

@@ -111,6 +111,7 @@ const jaJP: Record<string, string> = {
   'home.recentlyAdded': '最近追加',
   'home.libraries': 'マイライブラリ',
   'home.libraryCount': '{count} 本',
+  'home.adultLibrary': '成人向けライブラリ（18歳以上）',
   'home.recommended': 'おすすめ',
   'home.trending': '人気',
 

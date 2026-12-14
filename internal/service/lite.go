@@ -51,9 +51,6 @@ func NewLiteServices(repos *repository.Repositories, cfg *config.Config, logger 
 
 	fileWatcher := NewFileWatcherService(cfg, logger, repos.Library, repos.Media, repos.Series, scanner, metadata)
 	fileWatcher.SetWSHub(wsHub)
-	if err := fileWatcher.Start(); err != nil {
-		logger.Errorf("文件监听服务启动失败: %v", err)
-	}
 	libraryService.SetFileWatcher(fileWatcher)
 
 	nfoService := NewNFOService(logger)
@@ -154,6 +151,29 @@ func NewLiteServices(repos *repository.Repositories, cfg *config.Config, logger 
 	streamService.SetVFSManager(vfsManager)
 	streamService.SetScanner(scanner)
 
+	// 正式版 AV / JAV 番号刮削与作品库子系统（按需可配置，默认总开关关闭，零后台轮询、零 Python 依赖）
+	adultProxy := NewAdultProxyManager()
+	adultCache := NewAdultMetadataCache(cfg.App.DataDir)
+	adultScraper := NewAdultScraperService(cfg, repos.Media, logger)
+	adultScraper.SetNFOService(nfoService)
+	adultScraper.SetPersonRepos(repos.Person, repos.MediaPerson)
+	adultScraper.SetCache(adultCache)
+	adultScraper.SetProxyManager(adultProxy)
+	javAssets := NewJavAssetService(repos.DB(), cfg, adultScraper, nfoService, logger)
+	javCommit := NewJavCommitService(repos.DB(), cfg, adultScraper, javAssets, nfoService, logger)
+	javCommit.SetWSHub(wsHub)
+	javQueue := NewJavQueueService(repos.DB(), cfg, adultScraper, javCommit, javAssets, logger)
+	javQueue.SetWSHub(wsHub)
+	javCatalog := NewJavCatalogService(repos.DB())
+
+	libraryService.SetJavQueueService(javQueue)
+	fileWatcher.SetJavQueueService(javQueue)
+	metadata.SetJavRouting(repos.Library, javCommit)
+	javQueue.RecoverOnStartup()
+	if err := fileWatcher.Start(); err != nil {
+		logger.Errorf("文件监听服务启动失败: %v", err)
+	}
+
 	svcs := &Services{
 		User:                NewUserService(repos.User, repos.AuditLog, cfg, logger),
 		Auth:                NewAuthService(repos.User, repos.InviteCode, repos.LoginLog, repos.AuditLog, cfg, logger),
@@ -188,6 +208,13 @@ func NewLiteServices(repos *repository.Repositories, cfg *config.Config, logger 
 		Collection:          collectionService,
 		AICost:              aicostService,
 		AIRouter:            aiRouter,
+		AdultScraper:        adultScraper,
+		AdultProxy:          adultProxy,
+		AdultCache:          adultCache,
+		JavAssets:           javAssets,
+		JavCommit:           javCommit,
+		JavQueue:            javQueue,
+		JavCatalog:          javCatalog,
 	}
 
 	svcs.Series.SetMediaPersonRepo(repos.MediaPerson)

@@ -679,6 +679,14 @@ func (s *FileManagerService) ScrapeFileMetadata(mediaID, source, userID string) 
 		return fmt.Errorf("文件不存在")
 	}
 
+	byCode, err := s.metadata.usesCodeMatching(media.LibraryID)
+	if err != nil {
+		return err
+	}
+	if byCode && source != "" {
+		return fmt.Errorf("该库按番号匹配，请使用“跟随媒体库”")
+	}
+
 	// 异步执行刮削
 	go s.executeScrapeFile(media, source, userID)
 
@@ -699,6 +707,20 @@ func (s *FileManagerService) BatchScrapeFiles(mediaIDs []string, source, userID 
 
 // executeScrapeFile 执行单个文件的刮削
 func (s *FileManagerService) executeScrapeFile(media *model.Media, source, userID string) {
+	// Let the library pipeline own persistence, locking, and retries for automatic matching.
+	if source == "" {
+		err := s.metadata.ScrapeMediaWithMode(media.ID, ScrapeModeFillMissing)
+		result := ScrapeProgress{MediaID: media.ID, Title: media.Title, Status: "done", Progress: 100, Message: "刮削完成"}
+		if err != nil {
+			result.Status = "failed"
+			result.Progress = 0
+			result.Message = err.Error()
+		}
+		s.broadcastEvent("file_scrape_progress", result)
+		s.broadcastEvent(EventScrapeCompleted, result)
+		s.addOpLog("scrape", media.ID, result.Message, "", "", userID)
+		return
+	}
 	// 广播开始
 	s.broadcastEvent("file_scrape_progress", ScrapeProgress{
 		MediaID:  media.ID,
@@ -717,7 +739,7 @@ func (s *FileManagerService) executeScrapeFile(media *model.Media, source, userI
 	}
 
 	switch source {
-	case "tmdb", "":
+	case "tmdb":
 		// 默认使用TMDb
 		scrapeErr = s.scrapeFromTMDb(media, searchTitle)
 	case "bangumi":

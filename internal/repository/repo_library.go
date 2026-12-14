@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"time"
+
 	"github.com/nowen-video/nowen-video/internal/model"
 	"gorm.io/gorm"
 )
@@ -13,6 +15,22 @@ type LibraryRepo struct {
 
 func (r *LibraryRepo) Create(lib *model.Library) error {
 	return r.db.Create(lib).Error
+}
+
+// CreateConfigured preserves explicit false values on fields with GORM default:true.
+// Publish the row only after applying all settings, including the library visibility.
+func (r *LibraryRepo) CreateConfigured(lib *model.Library, configure func(*model.Library)) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(lib).Error; err != nil {
+			return err
+		}
+		configure(lib)
+		return tx.Save(lib).Error
+	})
+}
+
+func (r *LibraryRepo) MarkScanned(id string) error {
+	return r.db.Model(&model.Library{}).Where("id = ?", id).Update("last_scan", time.Now()).Error
 }
 
 func (r *LibraryRepo) FindByID(id string) (*model.Library, error) {

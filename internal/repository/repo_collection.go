@@ -339,8 +339,12 @@ func (r *MovieCollectionRepo) computeYearRange(collectionID string) string {
 
 // ListMoviesWithoutCollection 获取没有合集的电影列表（用于自动匹配）
 func (r *MovieCollectionRepo) ListMoviesWithoutCollection() ([]model.Media, error) {
+	// Auto-matching runs across libraries. Code-based works have their own
+	// series and version bindings and must not join title-based collections.
+	codeLibraries := r.db.Model(&model.Library{}).Select("id").Where("LOWER(TRIM(content_mode)) = ?", "jav")
 	var media []model.Media
 	err := r.db.Where("media_type = 'movie' AND (collection_id = '' OR collection_id IS NULL)").
+		Where("library_id NOT IN (?)", codeLibraries).
 		Where("title != ''").
 		Order("title ASC").
 		Find(&media).Error

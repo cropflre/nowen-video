@@ -25,12 +25,20 @@ function normalizeCapability(capability: Partial<ServerCapability> | undefined):
   }
 }
 
+const isDemoOrCloudflare = () =>
+  import.meta.env.MODE === 'demo' || import.meta.env.MODE === 'cloudflare'
+
 function normalizeManifest(manifest: ServerProfileManifest): ServerProfileManifest {
+  const caps = Object.fromEntries(
+    Object.entries(manifest.capabilities || {}).map(([name, capability]) => [name, normalizeCapability(capability)]),
+  )
+  // 公开 Demo 和 Cloudflare 轻量模式必须隐藏番号刮削与作品库入口并停止相关请求
+  if (isDemoOrCloudflare()) {
+    caps.adult_scraper = unavailable()
+  }
   return {
     ...manifest,
-    capabilities: Object.fromEntries(
-      Object.entries(manifest.capabilities || {}).map(([name, capability]) => [name, normalizeCapability(capability)]),
-    ),
+    capabilities: caps,
   }
 }
 
@@ -47,7 +55,9 @@ function coreCapability(): ServerCapability {
 }
 
 function legacyManifest(features: Record<string, unknown> = {}, profileHint?: string): ServerProfileManifest {
-  const profile = profileHint === 'lite' || features.profile === 'lite' ? 'lite' : 'full'
+  const rawProfile = profileHint || (typeof features.profile === 'string' ? features.profile : '')
+  const profile: ServerProfileManifest['profile'] =
+    rawProfile === 'nowen-video' ? 'nowen-video' : rawProfile === 'lite' ? 'lite' : 'full'
   const enabled = (name: string) => Boolean(features[name])
   const capability = (name: string, available = true): ServerCapability => {
     const running = available && enabled(name)
@@ -62,7 +72,7 @@ function legacyManifest(features: Record<string, unknown> = {}, profileHint?: st
     }
   }
 
-  return {
+  return normalizeManifest({
     schema_version: 0,
     profile,
     capabilities: {
@@ -75,6 +85,7 @@ function legacyManifest(features: Record<string, unknown> = {}, profileHint?: st
       webdav: capability('webdav'),
       alist: capability('alist'),
       s3: capability('s3'),
+      adult_scraper: capability('adult_scraper', !isDemoOrCloudflare() && (profile === 'full' || enabled('adult_scraper'))),
       preprocess: capability('preprocess', profile === 'full'),
       emby_compat: capability('emby_compat', profile === 'full'),
       cast: capability('cast', profile === 'full'),
@@ -83,7 +94,7 @@ function legacyManifest(features: Record<string, unknown> = {}, profileHint?: st
       federation: capability('federation', profile === 'full'),
       plugins: capability('plugins', profile === 'full'),
     },
-  }
+  })
 }
 
 interface ServerProfileState {
@@ -117,10 +128,12 @@ export const useServerProfileStore = create<ServerProfileState>((set, get) => ({
           // Full servers and older deployments may only expose /health.
           const res = await serverApi.health()
           const health = res.data.data || res.data
+          const resolvedProfile: ServerProfileManifest['profile'] =
+            health.profile === 'nowen-video' ? 'nowen-video' : health.profile === 'lite' ? 'lite' : 'full'
           const manifest = health.capabilities
             ? normalizeManifest({
                 schema_version: health.schema_version || 1,
-                profile: health.profile === 'lite' ? 'lite' : 'full',
+                profile: resolvedProfile,
                 capabilities: health.capabilities,
               })
             : legacyManifest(health.features || {}, health.profile)

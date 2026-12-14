@@ -10,12 +10,17 @@ import { commentApi } from '@/api'
 import { HeroContent, MediaArtwork } from '@/ui'
 import { useTranslation } from '@/i18n'
 import { episodeLabel, resumePosition } from '@/utils/viewing'
-import { formatDuration, formatDurationShort, getDisplayDurationSeconds } from '@/utils/format'
+import { formatDuration, formatDurationShort, getDisplayDurationSeconds, parseMediaGenres } from '@/utils/format'
 import type { Media, MediaPlayInfo, Playlist, WatchHistory } from '@/types'
+import type { JavHeroActions } from '@/components/jav/JavMediaPanel'
 import {
   Captions,
   Cpu,
+  Crop,
+  Edit3,
   ExternalLink,
+  Image as ImageIcon,
+  Info,
   MessageSquare,
   Check,
   ChevronRight,
@@ -32,6 +37,7 @@ import {
   Share2,
   Star,
   Trash2,
+  Undo2,
   Unlink,
 } from 'lucide-react'
 import clsx from 'clsx'
@@ -64,9 +70,11 @@ interface HeroSectionProps {
   onDelete?: () => void
   onPreprocess?: () => void
   onTranscode?: () => void
+  javActions?: JavHeroActions | null
 }
 
-const menuItemClassName = 'flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-[var(--nv-text-secondary)] transition-colors hover:bg-[var(--nv-bg-hover)] hover:text-[var(--nv-text-primary)] focus-visible:bg-[var(--nv-bg-hover)]'
+const menuItemClassName = 'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-[var(--nv-text-secondary)] transition-colors hover:bg-[var(--nv-bg-hover)] hover:text-[var(--nv-text-primary)] focus-visible:bg-[var(--nv-bg-hover)]'
+const menuGridBtnClassName = 'flex min-w-0 items-center gap-2 rounded-lg border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] px-2.5 py-2 text-left text-[13px] text-[var(--nv-text-primary)] transition-colors hover:border-[var(--nv-border-hover)] hover:bg-[var(--nv-bg-hover)] focus-visible:outline-none focus-visible:border-[var(--nv-action-primary)] disabled:cursor-not-allowed disabled:opacity-45'
 
 function getBackdropUrl(media: Media, version?: number) {
   if (media.series_id) return streamApi.getSeriesBackdropUrl(media.series_id, version)
@@ -100,6 +108,7 @@ export default function HeroSection({
   onRefreshMetadata,
   onEditMetadata,
   onDelete,
+  javActions,
 }: HeroSectionProps) {
   const assetRefreshVersion = usePosterVersion()
   const toast = useToast()
@@ -108,6 +117,7 @@ export default function HeroSection({
   const [imgLoaded, setImgLoaded] = useState(false)
   const [failedBackdropKey, setFailedBackdropKey] = useState<string | null>(null)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
+  const [menuTab, setMenuTab] = useState<'common' | 'manage'>('common')
   const [showRating, setShowRating] = useState(false)
   const [showComments, setShowComments] = useState(false)
   const [commentSummary, setCommentSummary] = useState<{ total: number; avgRating: number; ratingCount: number } | null>(null)
@@ -155,7 +165,7 @@ export default function HeroSection({
     ? t('hero.continuePlayAt', { time: formatDurationShort(watchProgress.position) })
     : t('media.play')
 
-  const genreList = (media.genres || '').split(',').map((value) => value.trim()).filter(Boolean)
+  const genreList = parseMediaGenres(media.genres)
 
   const [overviewExpanded, setOverviewExpanded] = useState(false)
   const isLongOverview = (media.overview?.length || 0) > 200
@@ -213,7 +223,10 @@ export default function HeroSection({
         size="lg"
         iconOnly
         onClick={() => {
-          setShowMoreMenu((value) => !value)
+          setShowMoreMenu((value) => {
+            if (!value) setMenuTab('common')
+            return !value
+          })
         }}
         title={t('hero.moreActions')}
         aria-label={t('hero.moreActions')}
@@ -227,69 +240,295 @@ export default function HeroSection({
         open={showMoreMenu}
         anchorRef={moreButtonRef}
         ariaLabel={t('hero.moreActions')}
+        className={isAdmin || javActions ? 'nv-detail-action-menu--wide' : undefined}
         onClose={() => setShowMoreMenu(false)}
       >
-        <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--nv-text-tertiary)]">{t('hero.viewingActions')}</div>
-        {isResume && <Link to={`/play/${media.id}?start=0`} className={menuItemClassName} role="menuitem">从头播放</Link>}
-        {media.trailer_url && onShowTrailer && <button onClick={() => { onShowTrailer(); setShowMoreMenu(false) }} className={menuItemClassName} role="menuitem"><Clapperboard size={14} aria-hidden="true" />{t('media.trailer')}</button>}
-        <button
-          onClick={() => {
-            navigator.clipboard.writeText(window.location.href)
-              .then(() => toast.success(t('hero.linkCopied')))
-              .catch(() => {})
-            setShowMoreMenu(false)
-          }}
-          className={menuItemClassName}
-          role="menuitem"
-        >
-          <Share2 size={14} aria-hidden="true" /> {t('hero.shareLink')}
-        </button>
-        {!childMode && (
-          <>
-            <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--nv-text-tertiary)]">{t('hero.addToPlaylist')}</div>
-            {playlists.length === 0 ? (
-              <div className="px-3 py-2.5 text-sm text-[var(--nv-text-tertiary)]">{t('hero.noPlaylists')}</div>
-            ) : playlists.map((playlist) => (
-              <button key={playlist.id} onClick={() => handleAddToPlaylist(playlist.id)} className={menuItemClassName} role="menuitem">
-                <ListPlus size={14} aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{playlist.name}</span>
-                {playlist.items?.some((playlistItem) => playlistItem.media_id === media.id) && (
-                  <Check size={14} className="text-[var(--nv-action-muted-hover)]" aria-hidden="true" />
-                )}
-              </button>
-            ))}
-          </>
+        {(isAdmin || javActions) && (
+          <div className="mb-2 grid grid-cols-2 gap-1 rounded-xl bg-[var(--nv-bg-control)] p-1" role="tablist" aria-label="操作分类">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={menuTab === 'common'}
+              onClick={() => setMenuTab('common')}
+              className={clsx(
+                'rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+                menuTab === 'common'
+                  ? 'bg-[var(--nv-bg-elevated)] text-[var(--nv-text-primary)] shadow-sm'
+                  : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]',
+              )}
+            >
+              常用与观影
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={menuTab === 'manage'}
+              onClick={() => setMenuTab('manage')}
+              className={clsx(
+                'rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+                menuTab === 'manage'
+                  ? 'bg-[var(--nv-bg-elevated)] text-[var(--nv-text-primary)] shadow-sm'
+                  : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]',
+              )}
+            >
+              {javActions ? '管理与番号' : '影片管理'}
+            </button>
+          </div>
         )}
-        {isAdmin && (
-          <>
-            <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--nv-text-tertiary)]">{t('hero.mediaManagement')}</div>
-            {!childMode && (
-              <button onClick={() => { setShowMoreMenu(false); setShowRating(true) }} className={menuItemClassName} role="menuitem">
-                <ShieldCheck size={14} aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{familyRatingLabel(savedRating)}</span>
-                {savedRating === '' && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ background: 'var(--nv-status-warning)' }} />}
+
+        {(menuTab === 'common' || (!isAdmin && !javActions)) && (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              {isResume && (
+                <Link
+                  to={`/play/${media.id}?start=0`}
+                  onClick={() => setShowMoreMenu(false)}
+                  className={menuGridBtnClassName}
+                  role="menuitem"
+                >
+                  <Play size={14} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">从头播放</span>
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(window.location.href)
+                    .then(() => toast.success(t('hero.linkCopied')))
+                    .catch(() => {})
+                  setShowMoreMenu(false)
+                }}
+                className={menuGridBtnClassName}
+                role="menuitem"
+              >
+                <Share2 size={14} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">{t('hero.shareLink')}</span>
               </button>
+              {media.trailer_url && onShowTrailer && (
+                <button
+                  type="button"
+                  onClick={() => { onShowTrailer(); setShowMoreMenu(false) }}
+                  className={menuGridBtnClassName}
+                  role="menuitem"
+                >
+                  <Clapperboard size={14} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t('media.trailer')}</span>
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => { onEditMetadata?.(); setShowMoreMenu(false) }}
+                  className={menuGridBtnClassName}
+                  role="menuitem"
+                >
+                  <Pencil size={14} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t('hero.editMetadata')}</span>
+                </button>
+              )}
+              {javActions && (
+                <>
+                  <a
+                    href={`https://javdb.com/search?q=${encodeURIComponent(javActions.canonicalCode)}&f=all`}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => setShowMoreMenu(false)}
+                    className={menuGridBtnClassName}
+                    role="menuitem"
+                  >
+                    <ExternalLink size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">JavDB</span>
+                  </a>
+                  <a
+                    href={`https://www.javbus.com/${encodeURIComponent(javActions.canonicalCode)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => setShowMoreMenu(false)}
+                    className={menuGridBtnClassName}
+                    role="menuitem"
+                  >
+                    <ExternalLink size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">JavBus</span>
+                  </a>
+                </>
+              )}
+            </div>
+
+            {!childMode && (
+              <div className="border-t border-[var(--nv-border-subtle)] pt-2">
+                <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nv-text-tertiary)]">
+                  {t('hero.addToPlaylist')}
+                </div>
+                {playlists.length === 0 ? (
+                  <div className="px-2 py-1.5 text-xs text-[var(--nv-text-tertiary)]">{t('hero.noPlaylists')}</div>
+                ) : (
+                  <div className="max-h-32 space-y-0.5 overflow-y-auto">
+                    {playlists.map((playlist) => (
+                      <button key={playlist.id} onClick={() => handleAddToPlaylist(playlist.id)} className={menuItemClassName} role="menuitem">
+                        <ListPlus size={14} className="shrink-0" aria-hidden="true" />
+                        <span className="min-w-0 flex-1 truncate">{playlist.name}</span>
+                        {playlist.items?.some((playlistItem) => playlistItem.media_id === media.id) && (
+                          <Check size={14} className="text-[var(--nv-action-muted-hover)]" aria-hidden="true" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
-            <button onClick={() => { onManualMatch?.(); setShowMoreMenu(false) }} className={menuItemClassName} role="menuitem">
-              <Link2 size={14} aria-hidden="true" /> {t('hero.manualMatch')}
-            </button>
-            <button onClick={() => { onUnmatch?.(); setShowMoreMenu(false) }} className={menuItemClassName} role="menuitem">
-              <Unlink size={14} aria-hidden="true" /> {t('hero.unmatch')}
-            </button>
-            <button onClick={() => { onRefreshMetadata?.(); setShowMoreMenu(false) }} disabled={scraping} className={clsx(menuItemClassName, 'disabled:cursor-not-allowed disabled:opacity-45')} role="menuitem">
-              <RefreshCw size={14} className={clsx(scraping && 'animate-spin')} aria-hidden="true" />
-              {scraping ? t('hero.refreshing') : t('hero.refreshMetadata')}
-            </button>
-            <button onClick={() => { onEditMetadata?.(); setShowMoreMenu(false) }} className={menuItemClassName} role="menuitem">
-              <Pencil size={14} aria-hidden="true" /> {t('hero.editMetadata')}
-            </button>
-            <button onClick={() => { onDelete?.(); setShowMoreMenu(false) }} className={clsx(menuItemClassName, 'text-[var(--nv-status-danger)] hover:text-[var(--nv-status-danger)]')} role="menuitem">
-              <Trash2 size={14} aria-hidden="true" /> {t('hero.deleteMedia')}
-            </button>
-            <button onClick={() => { copyFilePath(); setShowMoreMenu(false) }} className={menuItemClassName} role="menuitem">
-              <Copy size={14} aria-hidden="true" /> {t('hero.copyFilePath')}
-            </button>
-          </>
+          </div>
+        )}
+
+        {menuTab === 'manage' && (isAdmin || javActions) && (
+          <div className="space-y-2.5">
+            {javActions && isAdmin && !childMode && (
+              <div className="space-y-1.5">
+                <div className="px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nv-text-tertiary)]">
+                  番号 · {javActions.canonicalCode}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => { setShowMoreMenu(false); javActions.onRescrape() }}
+                    disabled={javActions.busy}
+                    className={menuGridBtnClassName}
+                    role="menuitem"
+                  >
+                    <RefreshCw size={14} className={clsx('shrink-0', javActions.busy && 'animate-spin')} aria-hidden="true" />
+                    <span className="truncate">重新刮削</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowMoreMenu(false); javActions.onRebindCode() }}
+                    className={menuGridBtnClassName}
+                    role="menuitem"
+                  >
+                    <Edit3 size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">修改番号</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowMoreMenu(false); javActions.onCropCover() }}
+                    className={menuGridBtnClassName}
+                    role="menuitem"
+                  >
+                    <Crop size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">裁剪封面</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowMoreMenu(false); javActions.onToggleCoverMode() }}
+                    disabled={javActions.busy}
+                    className={menuGridBtnClassName}
+                    role="menuitem"
+                  >
+                    <ImageIcon size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{javActions.coverMode === 'cover' ? '切竖版海报' : '切原图封面'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowMoreMenu(false); javActions.onShowSources() }}
+                    className={menuGridBtnClassName}
+                    role="menuitem"
+                  >
+                    <Info size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">字段来源</span>
+                  </button>
+                  {javActions.hasRevertibleLog && (
+                    <button
+                      type="button"
+                      onClick={() => { setShowMoreMenu(false); javActions.onUndo() }}
+                      disabled={javActions.busy}
+                      className={clsx(menuGridBtnClassName, 'text-amber-700 dark:text-amber-300')}
+                      role="menuitem"
+                    >
+                      <Undo2 size={14} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">撤销刮削</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {isAdmin && (
+              <div className={clsx(javActions && 'border-t border-[var(--nv-border-subtle)] pt-2')}>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {!childMode && (
+                    <button
+                      type="button"
+                      onClick={() => { setShowMoreMenu(false); setShowRating(true) }}
+                      className={menuGridBtnClassName}
+                      role="menuitem"
+                    >
+                      <ShieldCheck size={14} className="shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">{familyRatingLabel(savedRating)}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => { onEditMetadata?.(); setShowMoreMenu(false) }}
+                    className={menuGridBtnClassName}
+                    role="menuitem"
+                  >
+                    <Pencil size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{t('hero.editMetadata')}</span>
+                  </button>
+                  {onManualMatch && (
+                    <button
+                      type="button"
+                      onClick={() => { onManualMatch(); setShowMoreMenu(false) }}
+                      className={menuGridBtnClassName}
+                      role="menuitem"
+                    >
+                      <Link2 size={14} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">{t('hero.manualMatch')}</span>
+                    </button>
+                  )}
+                  {onRefreshMetadata && (
+                    <button
+                      type="button"
+                      onClick={() => { onRefreshMetadata(); setShowMoreMenu(false) }}
+                      disabled={scraping}
+                      className={menuGridBtnClassName}
+                      role="menuitem"
+                    >
+                      <RefreshCw size={14} className={clsx('shrink-0', scraping && 'animate-spin')} aria-hidden="true" />
+                      <span className="truncate">{scraping ? t('hero.refreshing') : t('hero.refreshMetadata')}</span>
+                    </button>
+                  )}
+                  {onUnmatch && (
+                    <button
+                      type="button"
+                      onClick={() => { onUnmatch(); setShowMoreMenu(false) }}
+                      className={menuGridBtnClassName}
+                      role="menuitem"
+                    >
+                      <Unlink size={14} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">{t('hero.unmatch')}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => { copyFilePath(); setShowMoreMenu(false) }}
+                    className={menuGridBtnClassName}
+                    role="menuitem"
+                  >
+                    <Copy size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">复制路径</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => { onDelete?.(); setShowMoreMenu(false) }}
+                  className={clsx(menuItemClassName, 'mt-1.5 justify-center text-[var(--nv-status-danger)] hover:text-[var(--nv-status-danger)]')}
+                  role="menuitem"
+                >
+                  <Trash2 size={14} aria-hidden="true" /> {t('hero.deleteMedia')}
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </DetailActionMenu>
 

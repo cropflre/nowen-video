@@ -49,13 +49,16 @@ type CreateLibraryRequest struct {
 	Path string `json:"path"`
 	// Paths 完整的媒体文件夹列表（支持多个）。与 Path 二选一，优先使用 Paths
 	Paths []string `json:"paths"`
-	Type  string   `json:"type" binding:"required,oneof=movie tvshow mixed other"`
+	Type  string   `json:"type" binding:"required,oneof=movie tvshow mixed other jav"`
 	// 高级设置
 	PreferLocalNFO    *bool   `json:"prefer_local_nfo"`
 	EnableFileFilter  *bool   `json:"enable_file_filter"`
 	MinFileSize       *int    `json:"min_file_size"`
 	MetadataLang      *string `json:"metadata_lang"`
 	AllowAdultContent *bool   `json:"allow_adult_content"`
+	ContentMode       *string `json:"content_mode"`        // standard / jav
+	IsPrivate         *bool   `json:"is_private"`          // 私密库
+	AdultOnlineScrape *bool   `json:"adult_online_scrape"` // 番号库联网按番号补全
 	AutoDownloadSub   *bool   `json:"auto_download_sub"`
 	// 扫描行为设置
 	AutoScrapeMetadata *bool `json:"auto_scrape_metadata"`
@@ -80,6 +83,10 @@ type UpdateLibraryRequest struct {
 	MinFileSize       *int    `json:"min_file_size"`
 	MetadataLang      *string `json:"metadata_lang"`
 	AllowAdultContent *bool   `json:"allow_adult_content"`
+	ContentMode       *string `json:"content_mode"`
+	IsPrivate         *bool   `json:"is_private"`
+	ConfirmUnprivate  bool    `json:"confirm_unprivate"` // 取消私密属性须独立确认
+	AdultOnlineScrape *bool   `json:"adult_online_scrape"`
 	AutoDownloadSub   *bool   `json:"auto_download_sub"`
 	// 扫描行为设置
 	AutoScrapeMetadata *bool `json:"auto_scrape_metadata"`
@@ -143,63 +150,106 @@ func (h *LibraryHandler) Create(c *gin.Context) {
 		}
 	}
 
-	lib, err := h.libService.CreateWithPaths(req.Name, paths, req.Type)
+	libType := req.Type
+	contentMode := "standard"
+	if req.ContentMode != nil && strings.TrimSpace(*req.ContentMode) != "" {
+		contentMode = strings.ToLower(strings.TrimSpace(*req.ContentMode))
+	}
+	if libType == "jav" {
+		contentMode = "jav"
+		libType = "movie" // 番号库复用电影播放模型，保持 Android/Web 播放契约兼容
+	}
+	if contentMode != "standard" && contentMode != "jav" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "content_mode 取值非法（应为 standard / jav）"})
+		return
+	}
+
+	if contentMode == "jav" && libType != "movie" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "按番号匹配仅适用于电影库"})
+		return
+	}
+	if req.AutoOrganizeMode != nil && !model.IsValidAutoOrganizeMode(*req.AutoOrganizeMode) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "auto_organize_mode 取值非法"})
+		return
+	}
+
+	lib, err := h.libService.CreateConfigured(req.Name, paths, libType, func(lib *model.Library) {
+		lib.ContentMode = contentMode
+		if contentMode == "jav" {
+			// 新建专用番号库默认私密（仅管理员与显式授权非儿童账号可见）且允许番号刮削
+			lib.IsPrivate = true
+			lib.AllowAdultContent = true
+			lib.AdultOnlineScrape = true
+		}
+		if req.PreferLocalNFO != nil {
+			lib.PreferLocalNFO = *req.PreferLocalNFO
+		}
+		if req.EnableFileFilter != nil {
+			lib.EnableFileFilter = *req.EnableFileFilter
+		}
+		if req.MinFileSize != nil {
+			lib.MinFileSize = *req.MinFileSize
+		}
+		if req.MetadataLang != nil {
+			lib.MetadataLang = *req.MetadataLang
+		}
+		if req.AllowAdultContent != nil {
+			lib.AllowAdultContent = *req.AllowAdultContent
+		}
+		if req.IsPrivate != nil {
+			lib.IsPrivate = *req.IsPrivate
+		}
+		if req.AdultOnlineScrape != nil {
+			lib.AdultOnlineScrape = *req.AdultOnlineScrape
+		}
+		if req.AutoDownloadSub != nil {
+			lib.AutoDownloadSub = *req.AutoDownloadSub
+		}
+		if req.AutoScrapeMetadata != nil {
+			lib.AutoScrapeMetadata = *req.AutoScrapeMetadata
+		}
+		if req.AutoOrganizeMode != nil {
+			lib.AutoOrganizeMode = *req.AutoOrganizeMode
+		}
+		if req.OrganizeOutputDir != nil {
+			lib.OrganizeOutputDir = strings.TrimSpace(*req.OrganizeOutputDir)
+		}
+		if req.EnableFileWatch != nil {
+			lib.EnableFileWatch = *req.EnableFileWatch
+		}
+
+		normalizeLibraryMode(lib)
+	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建媒体库失败"})
 		return
 	}
 
-	// 应用高级设置
-	if req.PreferLocalNFO != nil {
-		lib.PreferLocalNFO = *req.PreferLocalNFO
-	}
-	if req.EnableFileFilter != nil {
-		lib.EnableFileFilter = *req.EnableFileFilter
-	}
-	if req.MinFileSize != nil {
-		lib.MinFileSize = *req.MinFileSize
-	}
-	if req.MetadataLang != nil {
-		lib.MetadataLang = *req.MetadataLang
-	}
-	if req.AllowAdultContent != nil {
-		lib.AllowAdultContent = *req.AllowAdultContent
-	}
-	if req.AutoDownloadSub != nil {
-		lib.AutoDownloadSub = *req.AutoDownloadSub
-	}
-	if req.AutoScrapeMetadata != nil {
-		lib.AutoScrapeMetadata = *req.AutoScrapeMetadata
-	}
-	if req.AutoOrganizeMode != nil {
-		if !model.IsValidAutoOrganizeMode(*req.AutoOrganizeMode) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "auto_organize_mode 取值非法（应为 off / rule_only / ai_assisted）"})
-			return
-		}
-		lib.AutoOrganizeMode = *req.AutoOrganizeMode
-	}
-	if req.OrganizeOutputDir != nil {
-		lib.OrganizeOutputDir = strings.TrimSpace(*req.OrganizeOutputDir)
-	}
-	if req.EnableFileWatch != nil {
-		lib.EnableFileWatch = *req.EnableFileWatch
-	}
-
-	// 如果有高级设置需要更新，则再次保存
-	needUpdate := req.PreferLocalNFO != nil || req.EnableFileFilter != nil || req.MinFileSize != nil ||
-		req.MetadataLang != nil || req.AllowAdultContent != nil || req.AutoDownloadSub != nil ||
-		req.AutoScrapeMetadata != nil || req.AutoOrganizeMode != nil || req.OrganizeOutputDir != nil || req.EnableFileWatch != nil
-	if needUpdate {
-		h.libService.Update(lib)
-	}
-
 	c.JSON(http.StatusCreated, gin.H{"data": lib})
+}
+
+// The matching mode is independent of legacy adult-result preferences.
+func normalizeLibraryMode(lib *model.Library) {
+	if lib.IsJavLibrary() {
+		lib.IsPrivate = true
+		lib.AutoOrganizeMode = model.AutoOrganizeOff
+		lib.AutoDownloadSub = false
+		if !lib.AdultOnlineScrape {
+			lib.PreferLocalNFO = true
+		}
+	} else {
+		lib.AdultOnlineScrape = false
+	}
 }
 
 // Scan 触发扫描
 func (h *LibraryHandler) Scan(c *gin.Context) {
 	id := c.Param("id")
 	if err := h.libService.Scan(id); err != nil {
+		if err == service.ErrDirectoryBusy {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		if err == service.ErrScanInProgress {
 			c.JSON(http.StatusAccepted, gin.H{
 				"message": "扫描已在进行中",
@@ -228,6 +278,10 @@ func (h *LibraryHandler) ScanStatus(c *gin.Context) {
 func (h *LibraryHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
 	if err := h.libService.Delete(id); err != nil {
+		if err == service.ErrDirectoryBusy {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除媒体库失败"})
 		return
 	}
@@ -238,6 +292,10 @@ func (h *LibraryHandler) Delete(c *gin.Context) {
 func (h *LibraryHandler) Reindex(c *gin.Context) {
 	id := c.Param("id")
 	if err := h.libService.Reindex(id); err != nil {
+		if err == service.ErrDirectoryBusy {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		if err == service.ErrScanInProgress {
 			c.JSON(http.StatusAccepted, gin.H{
 				"message": "扫描已在进行中",
@@ -266,6 +324,8 @@ func (h *LibraryHandler) Update(c *gin.Context) {
 		return
 	}
 
+	wasJav := lib.IsJavLibrary()
+	wasPrivate := lib.IsPrivateLibrary()
 	// 更新基础信息
 	if req.Name != nil && *req.Name != "" {
 		lib.Name = *req.Name
@@ -334,6 +394,36 @@ func (h *LibraryHandler) Update(c *gin.Context) {
 	if req.AllowAdultContent != nil {
 		lib.AllowAdultContent = *req.AllowAdultContent
 	}
+	if req.ContentMode != nil && strings.TrimSpace(*req.ContentMode) != "" {
+		mode := strings.ToLower(strings.TrimSpace(*req.ContentMode))
+		if mode != "standard" && mode != "jav" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "content_mode 取值非法（应为 standard / jav）"})
+			return
+		}
+		if mode == "jav" && !lib.IsJavLibrary() {
+			lib.IsPrivate = true
+			lib.AllowAdultContent = true
+		}
+		lib.ContentMode = mode
+	}
+	if lib.IsJavLibrary() && lib.Type != "movie" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "按番号匹配仅适用于电影库"})
+		return
+	}
+	if wasJav && !lib.IsJavLibrary() {
+		lib.IsPrivate = true
+		lib.AllowAdultContent = false
+	}
+	if req.IsPrivate != nil && !lib.IsJavLibrary() {
+		if wasPrivate && !*req.IsPrivate && !req.ConfirmUnprivate {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "取消私密库属性需要明确确认", "code": "CONFIRM_UNPRIVATE_REQUIRED", "requires_unprivate_confirm": true})
+			return
+		}
+		lib.IsPrivate = *req.IsPrivate
+	}
+	if req.AdultOnlineScrape != nil {
+		lib.AdultOnlineScrape = *req.AdultOnlineScrape
+	}
 	if req.AutoDownloadSub != nil {
 		lib.AutoDownloadSub = *req.AutoDownloadSub
 	}
@@ -352,7 +442,7 @@ func (h *LibraryHandler) Update(c *gin.Context) {
 		lib.OrganizeOutputDir = organizeOutputDir
 		// 虚拟化目录只是硬链接输出目录，不能替换媒体文件夹。
 		// 媒体文件夹必须保留源目录，用于扫描和实时文件监控。
-		if lib.AutoOrganizeMode == model.AutoOrganizeAIAssisted && organizeOutputDir != "" {
+		if !lib.IsJavLibrary() && lib.AutoOrganizeMode == model.AutoOrganizeAIAssisted && organizeOutputDir != "" {
 			if err := os.MkdirAll(organizeOutputDir, 0o755); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("创建 AI 整理输出目录失败: %s: %v", organizeOutputDir, err)})
 				return
@@ -363,7 +453,12 @@ func (h *LibraryHandler) Update(c *gin.Context) {
 		lib.EnableFileWatch = *req.EnableFileWatch
 	}
 
+	normalizeLibraryMode(lib)
 	if err := h.libService.Update(lib); err != nil {
+		if err == service.ErrDirectoryBusy {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新媒体库失败"})
 		return
 	}
@@ -413,4 +508,38 @@ func (h *LibraryHandler) MarkDuplicates(c *gin.Context) {
 		"message": fmt.Sprintf("已标记 %d 个重复文件", count),
 		"marked":  count,
 	})
+}
+
+func (h *LibraryHandler) DirectoryStatus(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"data": h.libService.DirectoryStatus(c.Param("id"), c.GetString("user_id"))})
+}
+
+func (h *LibraryHandler) PreviewDirectory(c *gin.Context) {
+	var req service.DirectoryRequest
+	if c.ShouldBindJSON(&req) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "目录参数无效"})
+		return
+	}
+	if err := h.libService.PreviewDirectory(c.Param("id"), c.GetString("user_id"), req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.Status(http.StatusAccepted)
+}
+
+func (h *LibraryHandler) ApplyDirectory(c *gin.Context) {
+	var req struct {
+		ID      string `json:"id"`
+		Indices []int  `json:"indices"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "选择的文件无效"})
+		return
+	}
+	if err := h.libService.ApplyDirectory(c.Param("id"), c.GetString("user_id"), req.ID, req.Indices); err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	c.Status(http.StatusAccepted)
 }

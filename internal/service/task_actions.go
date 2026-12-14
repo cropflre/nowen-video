@@ -63,8 +63,13 @@ type TaskActionDispatcher struct {
 	scrape                 scrapeTaskActions
 	artifactLookup         artifactCleanupLookup
 	scrapeLookup           scrapeTaskLookup
+	javQueue               *JavQueueService
 	wsHub                  *WSHub
 	logger                 *zap.SugaredLogger
+}
+
+func (d *TaskActionDispatcher) SetJavQueue(q *JavQueueService) {
+	d.javQueue = q
 }
 
 func NewTaskActionDispatcher(
@@ -96,6 +101,10 @@ func AvailableTaskActions(kind, status string) []string {
 	case TaskKindScrape:
 		if normalizedStatus == TaskStatusFailed || normalizedStatus == TaskStatusCancelled {
 			return []string{TaskActionRetry}
+		}
+	case TaskKindJavScrape:
+		if normalizedStatus == TaskStatusRunning || normalizedStatus == TaskStatusQueued {
+			return []string{"pause", "cancel"}
 		}
 	case TaskKindArtifactCleanup:
 		if normalizedStatus == TaskStatusFailed {
@@ -144,6 +153,21 @@ func (d *TaskActionDispatcher) Execute(kind, sourceID, action, userID string) (*
 	switch kind {
 	case TaskKindScrape:
 		err = d.executeScrape(sourceID, action, userID)
+	case TaskKindJavScrape:
+		if d.javQueue == nil {
+			err = fmt.Errorf("番号刮削队列未初始化")
+		} else {
+			switch action {
+			case "pause":
+				err = d.javQueue.Pause(sourceID)
+			case "resume":
+				err = d.javQueue.Resume(sourceID)
+			case "cancel":
+				err = d.javQueue.Cancel(sourceID)
+			default:
+				err = fmt.Errorf("%w: jav_scrape action=%s", ErrTaskActionUnsupported, action)
+			}
+		}
 	case TaskKindArtifactCleanup:
 		err = d.executeArtifactCleanup(sourceID, action, false)
 	case TaskKindLegacyArtifactMigration:

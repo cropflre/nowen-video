@@ -44,45 +44,28 @@ func (p *AdultProvider) Priority() int { return 5 }
 // SupportedTypes 返回支持的媒体类型
 func (p *AdultProvider) SupportedTypes() []string { return []string{"adult"} }
 
-// ScrapeMedia 为单个媒体刮削元数据
+// ScrapeMedia 为单个媒体刮削元数据（仅对专用番号库生效，绝不污染普通影视库）
 func (p *AdultProvider) ScrapeMedia(media *model.Media, searchTitle string, year int, mode string) error {
-	// 仅处理成人内容；返回 error 表示“不适用”，避免 ProviderChain 把跳过误判为主数据源成功。
+	if p.libraryRepo != nil && media.LibraryID != "" {
+		lib, err := p.libraryRepo.FindByID(media.LibraryID)
+		if err != nil || lib == nil || !lib.IsJavLibrary() {
+			return fmt.Errorf("非专用番号库，跳过 AdultProvider")
+		}
+	}
 	if !IsAdultContent(media) {
 		return fmt.Errorf("非成人内容，跳过 AdultProvider")
 	}
-	if p.libraryRepo != nil && media.LibraryID != "" {
-		if lib, err := p.libraryRepo.FindByID(media.LibraryID); err == nil && lib != nil && !lib.AllowAdultContent {
-			return fmt.Errorf("媒体库未启用成人内容，跳过 AdultProvider")
-		}
+
+	parsed := ParseCodeDetailed(media.FilePath, JavParseOptions{ManualCode: media.Num})
+	if !parsed.AutoBindable || parsed.CanonicalCode == "" {
+		return fmt.Errorf("未识别到可靠番号，跳过 AdultProvider")
 	}
 
-	// 从文件名中提取番号
-	info := ParseCodeEnhanced(media.FilePath)
-	code, codeType := info.Number, info.CodeType
-	if code == "" {
-		code, codeType = ParseCode(media.FilePath)
-	}
-	if code == "" {
-		// 尝试从标题中提取
-		info = ParseCodeEnhanced(media.Title)
-		code, codeType = info.Number, info.CodeType
-	}
-	if code == "" {
-		code, codeType = ParseCode(media.Title)
-	}
-	if code == "" {
-		return fmt.Errorf("未识别到番号，跳过 AdultProvider")
-	}
-
-	p.logger.Infof("识别到番号 [%s] (类型: %s)，开始刮削: %s", code, codeType, media.FilePath)
-
-	// 调用混合刮削引擎
-	meta, err := p.scraper.ScrapeByCode(code)
+	p.logger.Infof("识别到番号 [%s] (类型: %s)，开始刮削: %s", parsed.CanonicalCode, parsed.CodeType, media.FilePath)
+	meta, err := p.scraper.ScrapeByCode(parsed.CanonicalCode)
 	if err != nil {
 		return err
 	}
-
-	// 应用元数据到 Media
 	return p.scraper.ApplyToMedia(media, meta, mode)
 }
 

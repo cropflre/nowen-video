@@ -1,31 +1,70 @@
 {
   "manifest_version": 3,
-  "name": "Nowen Adult Scraper Bridge",
-  "version": "0.1.0",
-  "description": "Extract JavDB/JavBus metadata from the current Chrome page and write NFO/images through Nowen Video.",
-  "permissions": ["activeTab", "storage", "tabs"],
+  "name": "弄文影视助手",
+  "version": "0.4.0",
+  "description": "参考 JavBoss 助手：支持 JavDB / JavBus / Minnano-AV / AV-Wiki / 维基百科一键回填影片与女优档案、浏览器直传封面与头像（零服务端翻墙）以及列表页批量标注「已拥有」。",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["activeTab", "storage", "tabs", "scripting"],
+  "background": {
+    "service_worker": "src/background.js"
+  },
   "host_permissions": [
     "https://javdb.com/*",
     "https://*.javdb.com/*",
+    "https://javdb001.com/*",
+    "https://javdb002.com/*",
+    "https://javdb521.com/*",
     "https://www.javbus.com/*",
     "https://*.javbus.com/*",
+    "https://*.buscdn.work/*",
+    "https://*.seejav.art/*",
+    "https://www.minnano-av.com/*",
+    "https://*.minnano-av.com/*",
+    "https://av-wiki.net/*",
+    "https://*.av-wiki.net/*",
+    "https://zh.wikipedia.org/*",
     "http://127.0.0.1:*/*",
     "http://localhost:*/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "content_scripts": [
     {
       "matches": [
         "https://javdb.com/*",
         "https://*.javdb.com/*",
+        "https://javdb001.com/*",
+        "https://javdb002.com/*",
+        "https://javdb521.com/*",
         "https://www.javbus.com/*",
-        "https://*.javbus.com/*"
+        "https://*.javbus.com/*",
+        "https://*.buscdn.work/*",
+        "https://*.seejav.art/*",
+        "https://www.minnano-av.com/*",
+        "https://*.minnano-av.com/*",
+        "https://av-wiki.net/*",
+        "https://*.av-wiki.net/*",
+        "https://zh.wikipedia.org/*"
       ],
-      "js": ["src/content.js"],
+      "js": ["src/mirrors.js", "src/content.js"],
       "run_at": "document_idle"
     }
   ],
   "action": {
-    "default_title": "Nowen Scraper",
-    "default_popup": "popup.html"
+    "default_title": "弄文影视助手",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   }
 }

@@ -9,6 +9,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -74,100 +75,75 @@ func adultFieldPriorityWithOverrides(overrides map[string][]string) map[string][
 
 // ==================== 聚合刮削 ====================
 
-// ScrapeByCodeAggregated 多数据源并发刮削并聚合
-// 与 ScrapeByCode 的区别：
-//   - ScrapeByCode 是按顺序串行，第一个成功就返回
-//   - ScrapeByCodeAggregated 是并发所有源，按字段优先级合并得到最完整结果
-//
-// aggregated 模式更慢但数据更完整，适合精刮场景
+// ScrapeByCodeAggregated 多数据源并发刮削并聚合（兼容旧签名）
 func (s *AdultScraperService) ScrapeByCodeAggregated(code string) (*AdultMetadata, map[string]*AdultMetadata, error) {
+	return s.ScrapeByCodeAggregatedCtx(context.Background(), code, false)
+}
+
+// ScrapeByCodeAggregatedCtx 带 context 取消、缓存与稳定排序的多数据源并发聚合刮削
+func (s *AdultScraperService) ScrapeByCodeAggregatedCtx(ctx context.Context, code string, bypassCache bool) (*AdultMetadata, map[string]*AdultMetadata, error) {
 	if !s.IsEnabled() {
-		return nil, nil, fmtErrf("番号刮削功能未启用")
+		return nil, nil, newJavError(JavErrDisabled, "", "番号刮削功能未启用", nil)
 	}
-	code = strings.ToUpper(strings.TrimSpace(code))
-	if code == "" {
-		return nil, nil, fmtErrf("番号不能为空")
-	}
-
-	s.logger.Infof("开始聚合刮削: %s", code)
-
-	// 组装待执行的数据源列表
-	type scrapeFn func(string) (*AdultMetadata, error)
-	sources := map[string]scrapeFn{}
-	if s.cfg.AdultScraper.EnableJavBus {
-		sources["javbus"] = s.scrapeJavBus
-	}
-	if s.cfg.AdultScraper.EnableJavDB {
-		sources["javdb"] = s.scrapeJavDB
-	}
-	if s.cfg.AdultScraper.EnableFreejavbt {
-		sources["freejavbt"] = s.scrapeFreejavbt
-	}
-	if s.cfg.AdultScraper.EnableJav321 {
-		sources["jav321"] = s.scrapeJav321
-	}
-	if s.cfg.AdultScraper.EnableFanza {
-		sources["fanza"] = s.scrapeFanza
-	}
-	if s.cfg.AdultScraper.EnableMGStage {
-		sources["mgstage"] = s.scrapeMGStage
-	}
-	if s.cfg.AdultScraper.EnableFC2Hub {
-		sources["fc2hub"] = s.scrapeFC2Hub
+	normCode := NormalizeJavCode(code)
+	if normCode == "" {
+		return nil, nil, newJavError(JavErrUnrecognized, "", "番号不能为空", nil)
 	}
 
+	sources := s.selectSourcesForCode(normCode)
 	if len(sources) == 0 {
-		return nil, nil, fmtErrf("未启用任何数据源")
+		return nil, nil, newJavError(JavErrDisabled, "", "未启用任何数据源", nil)
 	}
 
-	// 并发刮削
+	timeoutSec := s.cfg.AdultScraper.RequestTimeout
+	if timeoutSec <= 0 {
+		timeoutSec = 15
+	}
+	perSourceTimeout := time.Duration(timeoutSec+5) * time.Second
+
 	var (
 		wg      sync.WaitGroup
 		mu      sync.Mutex
 		results = make(map[string]*AdultMetadata, len(sources))
+		lastErr error
 		start   = time.Now()
 	)
-	for name, fn := range sources {
-		name, fn := name, fn
+	for _, name := range sources {
+		if s.isSourceCircuitOpen(name) {
+			continue
+		}
+		name := name
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// 每个源独立超时保护（防止某个源拖慢整体）
-			done := make(chan struct{})
-			var (
-				meta *AdultMetadata
-				err  error
-			)
-			go func() {
-				meta, err = fn(code)
-				close(done)
-			}()
-			select {
-			case <-done:
-				if err == nil && meta != nil {
-					mu.Lock()
-					results[name] = meta
-					mu.Unlock()
-					s.logger.Debugf("聚合刮削 %s 成功: %s", name, code)
-				} else if err != nil {
-					s.logger.Warnf("聚合刮削 %s 失败: %s - %v", name, code, err)
-				}
-			case <-time.After(20 * time.Second):
-				s.logger.Warnf("聚合刮削 %s 超时: %s", name, code)
+			srcCtx, cancel := context.WithTimeout(ctx, perSourceTimeout)
+			defer cancel()
+			meta, err := s.scrapeSingleSourceCtx(srcCtx, name, normCode, bypassCache)
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil && meta != nil {
+				results[name] = meta
+				s.logger.Debugf("聚合刮削 %s 成功: %s", name, normCode)
+			} else if err != nil {
+				lastErr = err
+				s.logger.Debugf("聚合刮削 %s 失败: %s - %v", name, normCode, err)
 			}
 		}()
 	}
 	wg.Wait()
 
 	s.logger.Infof("聚合刮削完成: %s, 成功源数 %d/%d, 耗时 %v",
-		code, len(results), len(sources), time.Since(start))
+		normCode, len(results), len(sources), time.Since(start))
 
 	if len(results) == 0 {
-		return nil, nil, fmtErrf("所有数据源均未找到番号 %s", code)
+		if lastErr != nil {
+			return nil, nil, lastErr
+		}
+		return nil, nil, newJavError(JavErrNotFound, "", fmt.Sprintf("所有数据源均未找到番号 %s", normCode), nil)
 	}
 
-	// 按字段优先级合并（支持配置覆盖）
-	merged := mergeAdultMetadata(code, results, adultFieldPriorityWithOverrides(s.cfg.AdultScraper.FieldPriority))
+	// 按字段优先级稳定合并（响应先后顺序绝不影响合并结果）
+	merged := mergeAdultMetadata(normCode, results, adultFieldPriorityWithOverrides(s.cfg.AdultScraper.FieldPriority))
 
 	// 统一执行规范化和翻译
 	NormalizeMetadata(merged)
@@ -176,33 +152,45 @@ func (s *AdultScraperService) ScrapeByCodeAggregated(code string) (*AdultMetadat
 	return merged, results, nil
 }
 
-// mergeAdultMetadata 按字段优先级合并多个数据源的结果
+// mergeAdultMetadata 按字段优先级稳定合并多个数据源的结果，并记录字段出处 FieldSources
 func mergeAdultMetadata(code string, results map[string]*AdultMetadata, priority map[string][]string) *AdultMetadata {
 	merged := &AdultMetadata{
-		Code:        code,
-		Genres:      []string{},
-		Actresses:   []string{},
-		ActorPhotos: make(map[string]string),
-		ExtraFanart: []string{},
-		Source:      "aggregated",
+		Code:         code,
+		Genres:       []string{},
+		Actresses:    []string{},
+		ActorPhotos:  make(map[string]string),
+		ExtraFanart:  []string{},
+		FieldSources: make(map[string]string),
+		Source:       "aggregated",
 	}
 
-	// 单值字段按优先级填充
+	// 确定排序后的所有结果来源名，确保 fallback 遍历稳定可复现
+	sortedSources := make([]string, 0, len(results))
+	for k := range results {
+		sortedSources = append(sortedSources, k)
+	}
+	sort.Strings(sortedSources)
+
+	// 单值字段按优先级稳定填充并记录出处
 	pickString := func(field string, getter func(*AdultMetadata) string, setter func(string)) {
 		prio := priority[field]
 		for _, src := range prio {
 			if meta, ok := results[src]; ok && meta != nil {
 				if v := strings.TrimSpace(getter(meta)); v != "" {
 					setter(v)
+					merged.FieldSources[field] = src
 					return
 				}
 			}
 		}
-		// fallback：用任一非空值
-		for _, meta := range results {
-			if v := strings.TrimSpace(getter(meta)); v != "" {
-				setter(v)
-				return
+		for _, src := range sortedSources {
+			meta := results[src]
+			if meta != nil {
+				if v := strings.TrimSpace(getter(meta)); v != "" {
+					setter(v)
+					merged.FieldSources[field] = src
+					return
+				}
 			}
 		}
 	}
@@ -218,30 +206,65 @@ func mergeAdultMetadata(code string, results map[string]*AdultMetadata, priority
 	pickString("series", func(m *AdultMetadata) string { return m.Series }, func(v string) { merged.Series = v })
 	pickString("director", func(m *AdultMetadata) string { return m.Director }, func(v string) { merged.Director = v })
 
-	// Duration：取非零最大
+	// ActualCode / SourceURL 保留首个高优先来源证据
+	for _, src := range sortedSources {
+		if meta := results[src]; meta != nil {
+			if merged.ActualCode == "" && meta.ActualCode != "" {
+				merged.ActualCode = meta.ActualCode
+			}
+			if merged.SourceURL == "" && meta.SourceURL != "" {
+				merged.SourceURL = meta.SourceURL
+			}
+		}
+	}
+
+	// Duration：按优先级取第一个非零值
 	{
 		prio := priority["duration"]
 		for _, src := range prio {
 			if meta, ok := results[src]; ok && meta != nil && meta.Duration > 0 {
 				merged.Duration = meta.Duration
+				merged.FieldSources["duration"] = src
 				break
 			}
 		}
+		if merged.Duration == 0 {
+			for _, src := range sortedSources {
+				if meta := results[src]; meta != nil && meta.Duration > 0 {
+					merged.Duration = meta.Duration
+					merged.FieldSources["duration"] = src
+					break
+				}
+			}
+		}
 	}
-	// Rating：按优先级取第一个非零值
+	// Rating：按优先级取第一个非零值，并按该源原始量表统一换算为 10 分制一次
 	{
 		prio := priority["rating"]
 		for _, src := range prio {
 			if meta, ok := results[src]; ok && meta != nil && meta.Rating > 0 {
-				merged.Rating = meta.Rating
+				merged.Rating = normalizeAdultRating(meta.Rating, meta.RatingScale, src)
+				merged.RatingScale = 10
+				merged.FieldSources["rating"] = src
 				break
+			}
+		}
+		if merged.Rating == 0 {
+			for _, src := range sortedSources {
+				if meta := results[src]; meta != nil && meta.Rating > 0 {
+					merged.Rating = normalizeAdultRating(meta.Rating, meta.RatingScale, src)
+					merged.RatingScale = 10
+					merged.FieldSources["rating"] = src
+					break
+				}
 			}
 		}
 	}
 
-	// 演员：合并去重（按顺序：fanza > javbus > ...）
+	// 演员：合并去重（按优先级稳定排序）
 	{
-		prio := priority["actresses"]
+		prio := append([]string(nil), priority["actresses"]...)
+		prio = append(prio, sortedSources...)
 		seen := make(map[string]struct{})
 		for _, src := range prio {
 			if meta, ok := results[src]; ok && meta != nil {
@@ -253,6 +276,9 @@ func mergeAdultMetadata(code string, results map[string]*AdultMetadata, priority
 					if _, exist := seen[a]; !exist {
 						seen[a] = struct{}{}
 						merged.Actresses = append(merged.Actresses, a)
+						if merged.FieldSources["actresses"] == "" {
+							merged.FieldSources["actresses"] = src
+						}
 					}
 				}
 			}

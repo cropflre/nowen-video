@@ -12,7 +12,7 @@ export interface ServerCapability {
 
 export interface ServerProfileManifest {
   schema_version: number
-  profile: 'lite' | 'full' | 'unknown'
+  profile: 'nowen-video' | 'lite' | 'full' | 'unknown'
   capabilities: Record<string, ServerCapability>
 }
 

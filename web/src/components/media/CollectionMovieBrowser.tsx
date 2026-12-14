@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { streamApi } from '@/api'
 import type { CollectionMediaItem } from '@/types'
 import { groupByMovie, versionLabel, type GroupedMovieItem } from '@/utils/collectionGroup'
+import { parseMediaGenres } from '@/utils/format'
 import { Button, Select, Tag } from '@/components/design-system'
 import { MediaArtwork, MediaGrid } from '@/ui'
 import Pagination from '@/components/Pagination'
@@ -163,7 +164,7 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
   const navigate = useNavigate()
   const [versionsOpen, setVersionsOpen] = useState(false)
   const versions = group.versions
-  const genres = (item.genres || '').split(',').map((genre) => genre.trim()).filter(Boolean)
+  const genres = parseMediaGenres(item.genres)
 
   return (
     <article className="nv-media-card group relative">
@@ -233,7 +234,7 @@ function MovieListCard({ group, index }: { group: GroupedMovieItem; index: numbe
   const navigate = useNavigate()
   const [versionsOpen, setVersionsOpen] = useState(false)
   const versions = group.versions
-  const genres = (item.genres || '').split(',').map((genre) => genre.trim()).filter(Boolean)
+  const genres = parseMediaGenres(item.genres)
 
   return (
     <article className="nv-browse-list-item nv-collection-list-item group">

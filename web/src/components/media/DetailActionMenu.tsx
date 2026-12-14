@@ -1,17 +1,19 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import clsx from 'clsx'
 
 interface DetailActionMenuProps {
   open: boolean
   anchorRef: RefObject<HTMLElement>
   ariaLabel: string
   onClose: () => void
+  className?: string
   children: ReactNode
 }
 
 const enabledItem = '[role="menuitem"]:not(:disabled):not([aria-disabled="true"])'
 
-export default function DetailActionMenu({ open, anchorRef, ariaLabel, onClose, children }: DetailActionMenuProps) {
+export default function DetailActionMenu({ open, anchorRef, ariaLabel, onClose, className, children }: DetailActionMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState({ top: 0, left: 0, maxWidth: 0, maxHeight: 0, ready: false })
 
@@ -69,6 +71,9 @@ export default function DetailActionMenu({ open, anchorRef, ariaLabel, onClose, 
     }
 
     const viewport = window.visualViewport
+    const menuEl = menuRef.current
+    const resizeObserver = typeof ResizeObserver !== 'undefined' && menuEl ? new ResizeObserver(updatePosition) : null
+    if (resizeObserver && menuEl) resizeObserver.observe(menuEl)
     viewport?.addEventListener('resize', updatePosition)
     viewport?.addEventListener('scroll', updatePosition)
     window.addEventListener('resize', updatePosition)
@@ -77,6 +82,7 @@ export default function DetailActionMenu({ open, anchorRef, ariaLabel, onClose, 
 
     return () => {
       window.cancelAnimationFrame(frame)
+      resizeObserver?.disconnect()
       viewport?.removeEventListener('resize', updatePosition)
       viewport?.removeEventListener('scroll', updatePosition)
       window.removeEventListener('resize', updatePosition)
@@ -120,7 +126,7 @@ export default function DetailActionMenu({ open, anchorRef, ariaLabel, onClose, 
       />
       <div
         ref={menuRef}
-        className="nv-detail-action-menu"
+        className={clsx('nv-detail-action-menu', className)}
         role="menu"
         aria-label={ariaLabel}
         data-ready={position.ready || undefined}

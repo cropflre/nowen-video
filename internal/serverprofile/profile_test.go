@@ -24,11 +24,15 @@ func TestLiteCoreAndUnsupportedCapabilities(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"preprocess", "emby_compat", "adult_scraper", "cast", "music", "photos", "federation", "plugins"} {
+	for _, name := range []string{"preprocess", "emby_compat", "cast", "music", "photos", "federation", "plugins"} {
 		capability := manifest.Capabilities[name]
 		if capability.Available || capability.Enabled || capability.Configured {
 			t.Fatalf("lite-only exclusion %q must be unavailable: %+v", name, capability)
 		}
+	}
+	adultCap := manifest.Capabilities["adult_scraper"]
+	if !adultCap.Available || !adultCap.Configurable || adultCap.Enabled || adultCap.Configured || adultCap.RequiresRestart {
+		t.Fatalf("adult_scraper must be hot-configurable and disabled by default in lite: %+v", adultCap)
 	}
 	if _, exists := manifest.Capabilities["pulse"]; exists {
 		t.Fatal("Pulse must not remain in the Lite capability contract")
@@ -42,6 +46,7 @@ func TestLiteOptionalCapabilitiesFollowConfig(t *testing.T) {
 	cfg.Storage.WebDAV.Enabled = true
 	cfg.Storage.Alist.Enabled = true
 	cfg.Storage.S3.Enabled = false
+	cfg.AdultScraper.Enabled = true
 
 	manifest := Lite(cfg)
 	ai := manifest.Capabilities["ai"]
@@ -50,6 +55,9 @@ func TestLiteOptionalCapabilitiesFollowConfig(t *testing.T) {
 	}
 	if !manifest.Capabilities["webdav"].Enabled || !manifest.Capabilities["alist"].Enabled {
 		t.Fatal("configured remote storage capabilities should be enabled")
+	}
+	if !manifest.Capabilities["adult_scraper"].Enabled || !manifest.Capabilities["adult_scraper"].Configured {
+		t.Fatal("configured adult_scraper capability should be enabled")
 	}
 	if manifest.Capabilities["s3"].Enabled || manifest.Capabilities["s3"].Configured {
 		t.Fatal("disabled S3 capability must remain disabled")
@@ -61,6 +69,9 @@ func TestLiteOptionalCapabilitiesFollowConfig(t *testing.T) {
 	}
 	if legacy["ai_enabled"] != true || legacy["smart_search"] != true {
 		t.Fatalf("legacy AI flags should follow runtime state: %#v", legacy)
+	}
+	if legacy["adult_scraper"] != true {
+		t.Fatalf("legacy adult_scraper flag should follow runtime state: %#v", legacy)
 	}
 	if legacy["preprocess"] != false || legacy["emby_compat"] != false {
 		t.Fatalf("legacy unsupported flags must remain false: %#v", legacy)

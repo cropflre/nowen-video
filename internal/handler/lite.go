@@ -11,6 +11,22 @@ import (
 // Optional full-profile handlers remain nil and therefore cannot accidentally
 // leak routes from the full server into the lightweight runtime.
 func NewLiteHandlers(services *service.Services, repos *repository.Repositories, cfg *config.Config, logger *zap.SugaredLogger) *Handlers {
+	danmakuSvc := service.NewDanmakuService(repos.Danmaku, repos.Media, logger)
+	danmakuSvc.SetCommentRepo(repos.Comment)
+	javHandler := NewJavHandler(
+		repos.DB(),
+		cfg,
+		services.AdultScraper,
+		services.JavCommit,
+		services.JavQueue,
+		services.JavAssets,
+		services.JavCatalog,
+		services.AdultProxy,
+		services.AdultCache,
+		logger,
+	)
+	javHandler.SetDanmakuService(danmakuSvc)
+
 	return &Handlers{
 		Auth:    &AuthHandler{authService: services.Auth, serverName: cfg.Emby.ServerName, logger: logger},
 		Library: &LibraryHandler{libService: services.Library, permSvc: services.Permission, logger: logger},
@@ -42,9 +58,10 @@ func NewLiteHandlers(services *service.Services, repos *repository.Repositories,
 		Metadata:      &MetadataHandler{metadataService: services.Metadata, logger: logger},
 		Playlist:      &PlaylistHandler{playlistService: services.Playlist, logger: logger},
 		Recommend:     &RecommendHandler{recommendService: services.Recommend, logger: logger},
-		WS:            &WSHandler{hub: services.WSHub, users: services.User, auth: services.Auth, logger: logger},
+		WS:            &WSHandler{hub: services.WSHub, users: services.User, auth: services.Auth, db: repos.DB(), logger: logger},
 		Bookmark:      &BookmarkHandler{bookmarkService: services.Bookmark, logger: logger},
 		Comment:       &CommentHandler{commentService: service.NewCommentService(repos.Comment, repos.Media, logger), logger: logger},
+		Danmaku:       &DanmakuHandler{danmakuService: danmakuSvc, logger: logger},
 		Stats:         &StatsHandler{statsService: services.Stats, logger: logger},
 		ScrapeManager: &ScrapeManagerHandler{scrapeService: services.ScrapeManager, logger: logger},
 		FileManager:   &FileManagerHandler{fileService: services.FileManager, logger: logger},
@@ -69,5 +86,6 @@ func NewLiteHandlers(services *service.Services, repos *repository.Repositories,
 			streamService:     services.Stream,
 			logger:            logger,
 		},
+		Jav: javHandler,
 	}
 }

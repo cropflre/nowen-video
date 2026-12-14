@@ -111,6 +111,7 @@ const enUS: Record<string, string> = {
   'home.recentlyAdded': 'Recently Added',
   'home.libraries': 'My Libraries',
   'home.libraryCount': '{count} titles',
+  'home.adultLibrary': 'Adult library, ages 18 and over',
   'home.recommended': 'Recommended',
   'home.trending': 'Trending',
 

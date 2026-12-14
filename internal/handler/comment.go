@@ -17,8 +17,8 @@ type CommentHandler struct {
 
 // CreateCommentRequest 创建评论请求
 type CreateCommentRequest struct {
-	Content string  `json:"content" binding:"required"`
-	Rating  float64 `json:"rating"` // 可选评分
+	Content string  `json:"content"`
+	Rating  float64 `json:"rating"` // 可选评分（0-10）
 }
 
 // Create 发表评论
@@ -30,6 +30,13 @@ func (h *CommentHandler) Create(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数无效"})
 		return
+	}
+	if req.Content == "" && req.Rating <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写评论内容或选择评分"})
+		return
+	}
+	if req.Content == "" && req.Rating > 0 {
+		req.Content = "评分 " + strconv.FormatFloat(req.Rating, 'f', -1, 64) + "/10"
 	}
 
 	comment, err := h.commentService.Create(userID.(string), mediaID, req.Content, req.Rating)

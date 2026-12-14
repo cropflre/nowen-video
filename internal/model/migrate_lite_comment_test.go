@@ -12,4 +12,7 @@ func TestAutoMigrateLiteIncludesCommentTable(t *testing.T) {
 	if !db.Migrator().HasTable(&Comment{}) {
 		t.Fatal("lite profile must migrate comments table")
 	}
+	if !db.Migrator().HasTable(&DanmakuComment{}) {
+		t.Fatal("lite profile must migrate danmaku_comments table")
+	}
 }

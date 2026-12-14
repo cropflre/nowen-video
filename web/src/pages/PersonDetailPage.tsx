@@ -1,17 +1,35 @@
-import { useEffect, useState } from 'react'
-import { Film, User } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Film, LayoutGrid, List, User } from 'lucide-react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { personApi } from '@/api'
 import type { Media, Person, Series } from '@/types'
 import { useTranslation } from '@/i18n'
 import MediaCard from '@/components/MediaCard'
+import Pagination from '@/components/Pagination'
 import PersonHero from '@/components/media/PersonHero'
-import { Button, EmptyState, PageContainer } from '@/components/design-system'
-import { MediaRail } from '@/ui'
+import PersonWorkListRow from '@/components/media/PersonWorkListRow'
+import { Button, EmptyState, PageContainer, Section } from '@/components/design-system'
+import { usePagination } from '@/hooks/usePagination'
+import { MediaGrid } from '@/ui'
+
+type PersonWorkViewMode = 'poster' | 'list'
+
+const PERSON_WORK_VIEW_STORAGE_KEY = 'nowen_person_work_view'
+const DEFAULT_PERSON_WORKS_PAGE_SIZE = 24
+const PERSON_WORKS_PAGE_SIZE_OPTIONS = [12, 24, 36, 48]
+
+function readStoredPersonWorkView(): PersonWorkViewMode {
+  try {
+    return localStorage.getItem(PERSON_WORK_VIEW_STORAGE_KEY) === 'list' ? 'list' : 'poster'
+  } catch {
+    return 'poster'
+  }
+}
 
 export default function PersonDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { t } = useTranslation()
 
   const [person, setPerson] = useState<Person | null>(null)
@@ -19,6 +37,16 @@ export default function PersonDetailPage() {
   const [seriesList, setSeriesList] = useState<Series[]>([])
   const [loading, setLoading] = useState(true)
   const [worksLoading, setWorksLoading] = useState(true)
+  const [viewMode, setViewMode] = useState<PersonWorkViewMode>(() => readStoredPersonWorkView())
+
+  const changeViewMode = (mode: PersonWorkViewMode) => {
+    setViewMode(mode)
+    try {
+      localStorage.setItem(PERSON_WORK_VIEW_STORAGE_KEY, mode)
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   useEffect(() => {
     if (!id) {
@@ -86,6 +114,7 @@ export default function PersonDetailPage() {
       <PersonHero
         person={person}
         personId={id}
+        javLibraryId={searchParams.get('jav_library') || undefined}
         movieCount={mediaList.length}
         seriesCount={seriesList.length}
         worksLoading={worksLoading}
@@ -94,7 +123,7 @@ export default function PersonDetailPage() {
 
       <div className="nv-person-detail-content">
         {worksLoading ? (
-          <WorksSkeleton announce />
+          <WorksSkeleton announce viewMode={viewMode} />
         ) : totalWorks === 0 ? (
           <EmptyState
             icon={<Film size={26} aria-hidden="true" />}
@@ -104,23 +133,29 @@ export default function PersonDetailPage() {
         ) : (
           <div className="nv-person-work-sections">
             {mediaList.length > 0 && (
-              <MediaRail title={t('personDetail.movies')} ariaLabel={t('personDetail.movies')} itemCount={mediaList.length}>
-                {mediaList.map((media) => (
-                  <div key={media.id} className="nv-person-work-card flex-shrink-0">
-                    <MediaCard media={media} showBadges={false} />
-                  </div>
-                ))}
-              </MediaRail>
+              <PaginatedWorkSection
+                title={t('personDetail.movies')}
+                items={mediaList}
+                pageKey="page"
+                sizeKey="size"
+                viewMode={viewMode}
+                onChangeViewMode={changeViewMode}
+                renderPoster={(media) => <MediaCard media={media} showBadges={false} />}
+                renderListRow={(media) => <PersonWorkListRow media={media} />}
+              />
             )}
 
             {seriesList.length > 0 && (
-              <MediaRail title={t('personDetail.tvShows')} ariaLabel={t('personDetail.tvShows')} itemCount={seriesList.length}>
-                {seriesList.map((series) => (
-                  <div key={series.id} className="nv-person-work-card flex-shrink-0">
-                    <MediaCard series={series} showBadges={false} />
-                  </div>
-                ))}
-              </MediaRail>
+              <PaginatedWorkSection
+                title={t('personDetail.tvShows')}
+                items={seriesList}
+                pageKey="tv_page"
+                sizeKey="tv_size"
+                viewMode={viewMode}
+                onChangeViewMode={mediaList.length === 0 ? changeViewMode : undefined}
+                renderPoster={(series) => <MediaCard series={series} showBadges={false} />}
+                renderListRow={(series) => <PersonWorkListRow series={series} />}
+              />
             )}
           </div>
         )}
@@ -132,6 +167,131 @@ export default function PersonDetailPage() {
           </section>
         )}
       </div>
+    </div>
+  )
+}
+
+interface PaginatedWorkSectionProps<T extends { id: string }> {
+  title: string
+  items: T[]
+  pageKey: string
+  sizeKey: string
+  viewMode: PersonWorkViewMode
+  onChangeViewMode?: (mode: PersonWorkViewMode) => void
+  renderPoster: (item: T) => ReactNode
+  renderListRow: (item: T) => ReactNode
+}
+
+function PaginatedWorkSection<T extends { id: string }>({
+  title,
+  items,
+  pageKey,
+  sizeKey,
+  viewMode,
+  onChangeViewMode,
+  renderPoster,
+  renderListRow,
+}: PaginatedWorkSectionProps<T>) {
+  const { t } = useTranslation()
+  const sectionRef = useRef<HTMLDivElement>(null)
+  const pagination = usePagination({
+    initialSize: DEFAULT_PERSON_WORKS_PAGE_SIZE,
+    syncToUrl: true,
+    pageKey,
+    sizeKey,
+  })
+
+  const totalPages = pagination.totalPages(items.length)
+  const safePage = Math.min(pagination.page, totalPages)
+  const pagedItems = useMemo(() => {
+    const start = (safePage - 1) * pagination.size
+    return items.slice(start, start + pagination.size)
+  }, [items, safePage, pagination.size])
+
+  const scrollToSectionTop = () => {
+    sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  return (
+    <div ref={sectionRef} className="min-w-0">
+      <Section
+        title={title}
+        action={(
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs text-[var(--nv-text-tertiary)]">
+              {t('personDetail.worksCount', { count: items.length })}
+            </span>
+            {onChangeViewMode && (
+              <div
+                className="inline-flex items-center rounded-lg border border-[var(--nv-border-default)] bg-[var(--nv-bg-surface)] p-0.5 text-xs"
+                role="group"
+                aria-label="作品视图切换"
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeViewMode('poster')}
+                  aria-pressed={viewMode === 'poster'}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
+                    viewMode === 'poster'
+                      ? 'bg-[var(--nv-bg-control)] text-[var(--nv-text-primary)] shadow-sm'
+                      : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]'
+                  }`}
+                >
+                  <LayoutGrid size={12} aria-hidden="true" /> 海报视图
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeViewMode('list')}
+                  aria-pressed={viewMode === 'list'}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
+                    viewMode === 'list'
+                      ? 'bg-[var(--nv-bg-control)] text-[var(--nv-text-primary)] shadow-sm'
+                      : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]'
+                  }`}
+                >
+                  <List size={12} aria-hidden="true" /> 列表视图
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      >
+        <div className="space-y-4">
+          {viewMode === 'list' ? (
+            <div className="space-y-2.5">
+              {pagedItems.map((item) => (
+                <div key={item.id} className="min-w-0">
+                  {renderListRow(item)}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <MediaGrid variant="poster">
+              {pagedItems.map((item) => (
+                <div key={item.id} className="min-w-0">
+                  {renderPoster(item)}
+                </div>
+              ))}
+            </MediaGrid>
+          )}
+
+          <Pagination
+            page={safePage}
+            totalPages={totalPages}
+            total={items.length}
+            pageSize={pagination.size}
+            pageSizeOptions={PERSON_WORKS_PAGE_SIZE_OPTIONS}
+            onPageChange={(nextPage) => {
+              pagination.setPage(nextPage)
+              scrollToSectionTop()
+            }}
+            onPageSizeChange={(nextSize) => {
+              pagination.setSize(nextSize)
+              scrollToSectionTop()
+            }}
+          />
+        </div>
+      </Section>
     </div>
   )
 }
@@ -157,21 +317,35 @@ function PersonDetailSkeleton() {
   )
 }
 
-function WorksSkeleton({ announce = false }: { announce?: boolean }) {
+function WorksSkeleton({ announce = false, viewMode = 'poster' }: { announce?: boolean; viewMode?: PersonWorkViewMode }) {
   const { t } = useTranslation()
   return (
     <div className="min-w-0 space-y-8" role={announce ? 'status' : undefined} aria-label={announce ? t('common.loading') : undefined}>
-      {[7, 5].map((count, sectionIndex) => (
+      {[8, 6].map((count, sectionIndex) => (
         <section key={sectionIndex} className="space-y-3">
           <div className="skeleton h-5 w-24" />
-          <div className="flex gap-3 overflow-hidden">
-            {Array.from({ length: count }).map((_, index) => (
-              <div key={index} className="nv-person-work-card shrink-0">
-                <div className="skeleton aspect-[2/3] rounded-[var(--nv-radius-card)]" />
-                <div className="skeleton mt-2 h-3 w-3/4" />
-              </div>
-            ))}
-          </div>
+          {viewMode === 'list' ? (
+            <div className="space-y-2.5">
+              {Array.from({ length: Math.min(count, 4) }).map((_, index) => (
+                <div key={index} className="flex items-center gap-3 rounded-xl border border-[var(--nv-border-subtle)] p-3">
+                  <div className="skeleton aspect-[2/3] w-16 shrink-0 rounded-lg" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="skeleton h-4 w-2/3" />
+                    <div className="skeleton h-3 w-1/3" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <MediaGrid variant="poster">
+              {Array.from({ length: count }).map((_, index) => (
+                <div key={index} className="min-w-0">
+                  <div className="skeleton aspect-[2/3] rounded-[var(--nv-radius-card)]" />
+                  <div className="skeleton mt-2 h-3 w-3/4" />
+                </div>
+              ))}
+            </MediaGrid>
+          )}
         </section>
       ))}
     </div>

@@ -74,6 +74,9 @@ export const WS_EVENTS = {
   ADULT_FOLDER_BATCH_COMPLETED: 'adult_folder_batch_completed',
   ADULT_FOLDER_BATCH_FAILED: 'adult_folder_batch_failed',
   ADULT_FOLDER_BATCH_CANCELLED: 'adult_folder_batch_cancelled',
+  // JAV 番号队列进度事件
+  JAV_JOB_PROGRESS: 'jav_job_progress',
+  JAV_JOB_UPDATED: 'jav_job_updated',
   // 文件夹操作事件
   FOLDER_RENAMED: 'folder_renamed',
   FOLDER_DELETED: 'folder_deleted',

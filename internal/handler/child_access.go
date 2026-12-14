@@ -25,6 +25,20 @@ func ChildAccessGate(db *gorm.DB) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "暂时无法确认账号权限"})
 			return
 		}
+		if !policy.ChildMode {
+			switch c.FullPath() {
+			case "/api/media/recent/mixed", "/api/media/continue", "/api/recommend":
+				if c.Query("catalog") == "home" {
+					policy.Libraries, err = discoveryLibraryIDs(db.WithContext(c.Request.Context()), policy.Libraries, "")
+				}
+			case "/api/recommend/similar/:mediaId":
+				policy.Libraries, err = discoveryLibraryIDs(db.WithContext(c.Request.Context()), policy.Libraries, c.Param("mediaId"))
+			}
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "暂时无法读取媒体库"})
+				return
+			}
+		}
 		if !policy.ChildMode && policy.Libraries == nil {
 			c.Next()
 			return

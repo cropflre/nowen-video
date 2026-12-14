@@ -58,10 +58,10 @@ export default function CommentSection({ mediaId, embedded = false, onSummaryCha
   }
 
   const handleSubmit = async () => {
-    if (!content.trim()) return
+    if (!content.trim() && rating <= 0) return
     try {
       await commentApi.create(mediaId, {
-        content: content.trim(),
+        content: content.trim() || `评分 ${rating}/10`,
         rating: rating > 0 ? rating : undefined,
       })
       setContent('')
@@ -177,7 +177,7 @@ export default function CommentSection({ mediaId, embedded = false, onSummaryCha
                   if (event.key === 'Enter') void handleSubmit()
                 }}
               />
-              <Button type="button" variant="primary" onClick={() => void handleSubmit()} disabled={!content.trim()}>
+              <Button type="button" variant="primary" onClick={() => void handleSubmit()} disabled={!content.trim() && rating <= 0}>
                 <Send size={15} aria-hidden="true" />
                 {t('comment.submit') || '发表'}
               </Button>

@@ -1,6 +1,6 @@
 import { ArrowLeft, ExternalLink, Film, Tv, User } from 'lucide-react'
 import type { Person } from '@/types'
-import { streamApi } from '@/api'
+import { javCatalogApi, streamApi } from '@/api'
 import { useTranslation } from '@/i18n'
 import { Button } from '@/components/design-system'
 import { MediaArtwork } from '@/ui'
@@ -8,6 +8,7 @@ import { MediaArtwork } from '@/ui'
 interface PersonHeroProps {
   person: Person
   personId: string
+  javLibraryId?: string
   movieCount: number
   seriesCount: number
   worksLoading: boolean
@@ -17,6 +18,7 @@ interface PersonHeroProps {
 export default function PersonHero({
   person,
   personId,
+  javLibraryId,
   movieCount,
   seriesCount,
   worksLoading,
@@ -24,6 +26,11 @@ export default function PersonHero({
 }: PersonHeroProps) {
   const { t } = useTranslation()
   const totalWorks = movieCount + seriesCount
+  const primaryAvatarSrc = import.meta.env.MODE === 'demo'
+    ? person.profile_url
+    : javLibraryId
+      ? javCatalogApi.idolAvatarUrl(personId, undefined, javLibraryId)
+      : streamApi.getPersonProfileUrl(personId)
 
   return (
     <section className="nv-person-profile-hero">
@@ -34,9 +41,10 @@ export default function PersonHero({
 
       <div className="nv-person-profile-layout">
         <MediaArtwork
-          src={import.meta.env.MODE === 'demo' ? person.profile_url : streamApi.getPersonProfileUrl(personId)}
+          src={primaryAvatarSrc}
           alt={person.name}
-          ratio="square"
+          ratio={javLibraryId ? 'poster' : 'square'}
+          imageClassName={javLibraryId ? '!object-contain' : undefined}
           loading="eager"
           className="nv-person-profile-artwork"
           fallback={(

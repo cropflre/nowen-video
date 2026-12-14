@@ -184,8 +184,9 @@ export default function SubtitleSearchPanel({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center px-4 backdrop-blur-sm"
+      className="nv-player-scope fixed inset-0 z-50 flex items-center justify-center px-4 backdrop-blur-sm"
       style={{ background: 'color-mix(in srgb, var(--nv-player-canvas) 68%, transparent)' }}
+      onClick={onClose}
     >
       <div
         className="flex max-h-[82vh] w-full max-w-3xl flex-col overflow-hidden rounded-[var(--nv-player-radius-panel)] border border-[var(--nv-player-border)] bg-[var(--nv-player-surface)] shadow-[var(--nv-player-shadow)] backdrop-blur-2xl"

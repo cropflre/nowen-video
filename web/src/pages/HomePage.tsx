@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useMemo } from 'react'
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { libraryApi, mediaApi, recommendApi, streamApi } from '@/api'
 import { useWebSocket, WS_EVENTS } from '@/hooks/useWebSocket'
@@ -73,15 +73,17 @@ export default function HomePage() {
   const { on, off } = useWebSocket()
   const user = useAuthStore((state) => state.user)
   const { t, locale } = useTranslation()
+  const [includeAll, setIncludeAll] = useState(false)
+  const catalog = includeAll ? undefined : 'home'
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const { data, loading, refreshing, error, refetch, invalidate } = usePageCache<HomeData>(
-    `home:family:${user?.id || 'guest'}`,
+    `home:family:${user?.id || 'guest'}:${catalog ?? 'all'}`,
     async () => {
       const requests = [
-        mediaApi.recentMixed(24),
-        mediaApi.continueWatching(10),
-        recommendApi.getRecommendations(5),
+        mediaApi.recentMixed(24, catalog),
+        mediaApi.continueWatching(10, catalog),
+        recommendApi.getRecommendations(5, catalog),
         libraryApi.list(),
       ] as const
 
@@ -105,6 +107,8 @@ export default function HomePage() {
   const continueList = data?.continueList ?? []
   const recommendations = data?.recommendations ?? []
   const libraries = data?.libraries ?? []
+  const hasBothModes = libraries.some((lib) => lib.content_mode === 'jav')
+    && libraries.some((lib) => lib.content_mode !== 'jav')
   const watchStateByMediaId = useMemo(() => Object.fromEntries(
     continueList.map((item) => [item.media_id, { position: item.position, duration: item.duration }]),
   ), [continueList])
@@ -177,6 +181,13 @@ export default function HomePage() {
   return (
     <div className="nv-home-page">
       <div className="nv-home-content-flow">
+        {!user?.child_mode && (hasBothModes || includeAll) && (
+          <div className="flex items-center gap-2" role="group" aria-label="首页内容范围">
+            <span className="text-sm text-[var(--nv-text-tertiary)]">首页显示</span>
+            <Button size="sm" variant={includeAll ? 'ghost' : 'secondary'} aria-pressed={!includeAll} onClick={() => setIncludeAll(false)}>常规影视</Button>
+            <Button size="sm" variant={includeAll ? 'secondary' : 'ghost'} aria-pressed={includeAll} onClick={() => setIncludeAll(true)}>全部媒体</Button>
+          </div>
+        )}
         {/* NOWEN 灵动迎宾条：编辑感问候 + 盲盒挑片 */}
         {!noContent && (
           <NowenSpotlightCard as="section" className="nv-home-welcome-banner" aria-label="影院迎宾">
@@ -350,9 +361,14 @@ function HomeLibrarySection({ libraries }: { libraries: Library[] }) {
                   {library.type === 'movie' ? <Film size={18} /> : library.type === 'tvshow' ? <Tv size={18} /> : <LayoutGrid size={18} />}
                 </span>
                 <span className="nv-home-library-copy">
-                  <strong>{library.name}</strong>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <strong>{library.name}</strong>
+                    {library.content_mode === 'jav' && (
+                      <span role="img" className="shrink-0 text-base leading-none" aria-label={t('home.adultLibrary')} title={t('home.adultLibrary')}>🔞</span>
+                    )}
+                  </span>
                   {typeof library.media_count === 'number' && (
-                    <span>{t('home.libraryCount', { count: library.media_count })}</span>
+                    <span className="nv-home-library-count">{t('home.libraryCount', { count: library.media_count })}</span>
                   )}
                 </span>
                 <ChevronRight size={15} className="nv-home-library-arrow" aria-hidden="true" />

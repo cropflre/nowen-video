@@ -80,10 +80,10 @@ var cleanNoiseTags = []string{
 	"DIRECTORS", "EXTENDED", "SUBBED", "DUBBED",
 }
 
-// 发布组/字幕组常见标签（方括号中的内容）
+// 发布组/字幕组常见标签（仅在方括号/圆括号内部清理，禁止全局裸替换误伤 HEYZO 等番号）
 var cleanBracketTags = []string{
 	"中字", "无码", "有码", "破解", "加勒比", "一本道", "东京热",
-	"修正", "流出", "无修正", "Carib", "Tokyo-Hot", "Heyzo",
+	"修正", "流出", "无修正", "Carib", "Tokyo-Hot",
 	"FHD", "1080P", "720P", "2160P",
 }
 
@@ -119,29 +119,39 @@ var (
 	reT28 = regexp.MustCompile(`(?i)T28-?\d{3,}`)
 	// TH101-140-112594
 	reTh101 = regexp.MustCompile(`(?i)TH101-\d{3,}-\d{5,}`)
-	// SSNI00644 -> SSNI-644
-	reNoHyphen = regexp.MustCompile(`(?i)([A-Z]{2,})00(\d{3,})`)
+	// SSNI00644 -> SSNI-644（仅匹配 5+ 位且前导 00 的 DMM 补零形式）
+	reNoHyphenLongZero = regexp.MustCompile(`(?i)\b([A-Z]{2,6})00(\d{3,4})\b`)
+	// 无连字符紧凑番号：ssis001 -> SSIS-001（保留前导零，排除 4 位年份和相机前缀）
+	reCompactCode = regexp.MustCompile(`(?i)\b([A-Z]{2,6})(\d{3,5})\b`)
+	// 域名前缀：hhd800.com@ / 123abc.xyz_
+	reDomainPrefix = regexp.MustCompile(`(?i)^(?:[a-z0-9-]+\.)+(?:com|net|org|tv|cc|me|xyz|info|vip|la|io)[@_\-\s]+`)
+	// FC2 变体统一
+	reFc2Normalize = regexp.MustCompile(`(?i)FC2[-_ ]?(?:PPV[-_ ]?)?(\d{5,8})`)
+	// 剧集 S01E02 / 1x02 模式
+	reTVEpisode = regexp.MustCompile(`(?i)(?:^|[-_. \[])S\d{1,2}E\d{1,3}(?:[-_. \]]|$)`)
+	// 相机/手机/录屏常见命名：IMG_20251201 / VID_20250101 / DSC_0001 / PXL_20250101
+	reCameraFile = regexp.MustCompile(`(?i)^(?:IMG|VID|DSC|DCIM|MOV|MVI|PXL|WP|WIN|SCREEN|REC|CLIP|CAMERA|PHOTO)[-_ ]?\d{4,}`)
+	// 普通电影年份命名：Avatar.2009.1080p.BluRay.x265
+	reMovieYear = regexp.MustCompile(`(?i)^[A-Za-z][A-Za-z0-9.'\s_-]*[\s._-](?:19\d{2}|20\d{2})(?:[\s._-](?:480p|720p|1080p|2160p|4k|bluray|bdrip|webrip|web-dl|remux|x264|x265|hevc|h264|h265|aac|dts)|$)`)
 	// 259LUXU-1456 素人系列
-	reSuRen = regexp.MustCompile(`(?i)\d{2,}[A-Z]{2,}-\d{2,}[A-Z]?`)
+	reSuRen = regexp.MustCompile(`(?i)\b\d{2,3}[A-Z]{2,6}-\d{2,5}[A-Z]?\b`)
 	// MKBD-120 标准番号
-	reStandard = regexp.MustCompile(`(?i)[A-Z]{2,}-\d{2,}[Z]?`)
+	reStandard = regexp.MustCompile(`(?i)\b[A-Z]{2,6}-\d{2,6}[Z]?\b`)
 	// MKBD-S120
-	reStdWithLetter = regexp.MustCompile(`(?i)[A-Z]+-[A-Z]\d+`)
+	reStdWithLetter = regexp.MustCompile(`(?i)\b[A-Z]{2,6}-[A-Z]\d{2,5}\b`)
 	// 111111-000 无码格式
-	reUncensoredNum = regexp.MustCompile(`\d{6}[-_]\d{3,}`)
+	reUncensoredNum = regexp.MustCompile(`\b\d{6}[-_]\d{3,4}\b`)
 	// N1234 格式
 	reN1234 = regexp.MustCompile(`(?i)(^|[^A-Z])(N\d{4})(\D|$)`)
 	// H_173MEGA05 格式
 	reHMega = regexp.MustCompile(`(?i)H_\d{3,}([A-Z]{2,})(\d{2,})`)
-	// 3+字母 2+数字
-	reLoose1 = regexp.MustCompile(`(?i)([A-Z]{3,}).*?(\d{2,})`)
-	// 2+字母 3+数字
-	reLoose2 = regexp.MustCompile(`(?i)([A-Z]{2,}).*?(\d{3,})`)
 
 	// CD/PART 分集标识
 	reCdPart = regexp.MustCompile(`(?i)[-_ .](CD|PART|PT|DISC|DISK)\s*(\d{1,2})`)
-	// 中文字幕标识：-C / _C / .C
-	reChineseSub = regexp.MustCompile(`(?i)[-_. ]C([-_. ]|$)`)
+	// 中文字幕标识：-C / _C / .C / -UC / -CH
+	reChineseSub = regexp.MustCompile(`(?i)[-_. ](?:UC|CH|C)(?:[-_. ]|$)`)
+	// 仅在清理时剥离中字后缀（RE2 合法，无前瞻）
+	reStripChnSub = regexp.MustCompile(`(?i)([-_. ])(?:UC|CH|C)([-_. ]|$)`)
 	// 时间戳：2022-03-15 / [22-11-26]
 	reTimestamp = regexp.MustCompile(`\d{4}[-_.]\d{1,2}[-_.]\d{1,2}|[-\[]\d{2}[-_.]\d{2}[-_.]\d{2}\]?`)
 	// 中括号/圆括号/日文括号内容
@@ -184,20 +194,25 @@ func ParseCodeEnhanced(input string) *NumberInfo {
 		realName = input
 	}
 
-	// 2) CD/PART 分集识别（保留原文件名去匹配）
+	// 2) 优先过滤明确的普通影视/相机/剧集模式，避免误匹配
+	if isNonAdultFilename(realName) {
+		return info
+	}
+
+	// 3) CD/PART 分集识别（保留原文件名去匹配）
 	if m := reCdPart.FindStringSubmatch(realName); len(m) >= 3 {
 		info.CDPart = strings.ToUpper(m[1]) + m[2]
 	}
 
-	// 3) 中文字幕识别
+	// 4) 中文字幕识别
 	if reChineseSub.MatchString(realName + ".") {
 		info.HasChnSub = true
 	}
 
-	// 4) 清理文件名
+	// 5) 清理文件名
 	cleaned := cleanFilename(realName)
 
-	// 5) 提取番号（按优先级）
+	// 6) 提取番号（按优先级）
 	number, codeType := extractNumber(cleaned)
 	if number == "" {
 		// 退化到旧的简单模式
@@ -227,46 +242,58 @@ func ParseCodeEnhanced(input string) *NumberInfo {
 
 // cleanFilename 清理文件名，移除发布组/分辨率/编码等噪声标签
 func cleanFilename(filename string) string {
+	// 全角转半角常见符号
+	filename = normalizeFullWidth(filename)
+	// 移除常见域名前缀，如 hhd800.com@ / abc123.xyz_
+	filename = reDomainPrefix.ReplaceAllString(filename, "")
 	name := strings.ToUpper(filename) + "."
 
-	// 去除括号中的常见发布组/字幕组标签
+	// 去除 [], (), 【】, （） 及其中的发布组/水印标签
+	name = reBrackets.ReplaceAllString(name, " ")
+	// 仅清理非字母番号类的中文标签
 	for _, tag := range cleanBracketTags {
 		tagUpper := strings.ToUpper(tag)
-		name = strings.ReplaceAll(name, tagUpper, "")
+		if tagUpper == "CARIB" || tagUpper == "TOKYO-HOT" || tagUpper == "FHD" || tagUpper == "1080P" || tagUpper == "720P" || tagUpper == "2160P" {
+			re := regexp.MustCompile(`(^|[-_ .])` + regexp.QuoteMeta(tagUpper) + `([-_ .]|$)`)
+			name = re.ReplaceAllString(name, "$1-$2")
+		} else {
+			name = strings.ReplaceAll(name, tagUpper, " ")
+		}
 	}
-	// 去除 [], (), 【】, （）
-	name = reBrackets.ReplaceAllString(name, "")
 
 	// 去除常见编码/分辨率标签
 	for _, noise := range cleanNoiseTags {
-		re := regexp.MustCompile(`[-_ .\[]` + regexp.QuoteMeta(noise) + `[-_ .\]]`)
-		name = re.ReplaceAllString(name, "-")
+		re := regexp.MustCompile(`(^|[-_ .\[]|\b)` + regexp.QuoteMeta(noise) + `([-_ .\]]|\b)`)
+		name = re.ReplaceAllString(name, "$1-$2")
 	}
 
-	// 替换 CD/PART/EP 分集
-	name = strings.ReplaceAll(name, "-C.", ".")
+	// 替换 CD/PART/EP 分集与中字后缀
+	name = reStripChnSub.ReplaceAllString(name, "$1.$2")
 	name = strings.ReplaceAll(name, ".PART", "-CD")
 	name = strings.ReplaceAll(name, "-PART", "-CD")
+	name = strings.ReplaceAll(name, "_PART", "-CD")
 	name = strings.ReplaceAll(name, " EP.", ".EP")
 	name = strings.ReplaceAll(name, "-CD-", "")
 
 	// 去除 -CD1/-CD2/...
-	name = regexp.MustCompile(`[-_ .]CD\d{1,2}`).ReplaceAllString(name, "")
-	// 去除结尾的单字母/数字分集
-	name = regexp.MustCompile(`[-_ .][A-Z0-9]\.$`).ReplaceAllString(name, "")
+	name = regexp.MustCompile(`[-_ .](CD|PART|PT|DISC|DISK)\s*\d{1,2}`).ReplaceAllString(name, "")
+	// 去除结尾的单字母分集
+	name = regexp.MustCompile(`[-_ .][A-Z]\.$`).ReplaceAllString(name, "")
 
-	// 去除时间戳
+	// 去除时间戳（但保留 6位_3位 无码格式）
 	name = reTimestamp.ReplaceAllString(name, "")
 
 	// 规范化分隔符
+	name = strings.ReplaceAll(name, "_", "-")
 	name = strings.ReplaceAll(name, " ", "-")
 	name = strings.Trim(name, "-_. ")
 
-	// FC2 变体统一
-	name = strings.ReplaceAll(name, "FC2PPV", "FC2-")
-	name = strings.ReplaceAll(name, "FC2-PPV", "FC2-")
+	// FC2 变体统一为 FC2-PPV-
+	name = reFc2Normalize.ReplaceAllString(name, "FC2-PPV-$1")
 	name = strings.ReplaceAll(name, "GACHIPPV", "GACHI")
-	name = strings.ReplaceAll(name, "--", "-")
+	for strings.Contains(name, "--") {
+		name = strings.ReplaceAll(name, "--", "-")
+	}
 
 	return name
 }
@@ -316,10 +343,10 @@ func extractNumber(s string) (string, string) {
 		return strings.ToUpper(m), "mkya"
 	}
 
-	// FC2
+	// FC2（统一保留 FC2-PPV- 前缀）
 	if strings.Contains(upper, "FC2") {
 		if m := reFc2All.FindStringSubmatch(upper); len(m) > 1 {
-			return "FC2-" + m[1], "fc2"
+			return "FC2-PPV-" + m[1], "fc2"
 		}
 	}
 
@@ -363,41 +390,46 @@ func extractNumber(s string) (string, string) {
 		return strings.ToLower(m), "th101"
 	}
 
-	// SSNI00644 -> SSNI-644
-	if m := reNoHyphen.FindStringSubmatch(upper); len(m) > 2 {
-		return m[1] + "-" + m[2], "standard"
-	}
-
-	// 素人系列 259LUXU-1456
+	// 素人系列 259LUXU-1456（必须在无连字符和标准番号之前，保留数字前缀）
 	if m := reSuRen.FindString(upper); m != "" {
 		return strings.ToUpper(m), "suren"
 	}
 
+	// 无连字符番号（保留前导零）：SSIS001 -> SSIS-001；长 5 位补零形式 SSNI00644 -> SSNI-644
+	if m := reNoHyphenLongZero.FindStringSubmatch(upper); len(m) > 2 && !isExcludedPrefix(m[1]) {
+		return m[1] + "-" + m[2], "standard"
+	}
+	if m := reCompactCode.FindStringSubmatch(upper); len(m) > 2 && !isExcludedPrefix(m[1]) {
+		return m[1] + "-" + m[2], "standard"
+	}
+
 	// 无码格式 111111-000
 	if m := reUncensoredNum.FindString(upper); m != "" {
-		return m, "uncensored"
+		return strings.ReplaceAll(m, "_", "-"), "uncensored"
 	}
 
 	// 标准番号 MKBD-120
 	if m := reStandard.FindString(upper); m != "" {
 		num := strings.ToUpper(m)
-		// 检查是否需要加前缀（素人系列）
-		for prefix, numPrefix := range suRenPrefixes {
-			if strings.HasPrefix(num, prefix+"-") {
-				num = numPrefix + num
-				break
+		prefix := getLetters(num)
+		if !isExcludedPrefix(prefix) {
+			// 检查是否需要加前缀（素人系列）
+			for sp, numPrefix := range suRenPrefixes {
+				if strings.HasPrefix(num, sp+"-") {
+					num = numPrefix + num
+					return num, "suren"
+				}
 			}
-		}
-		if isExcludedPrefix(num) {
-			// 退化到宽松匹配
-		} else {
 			return num, "standard"
 		}
 	}
 
 	// MKBD-S120
 	if m := reStdWithLetter.FindString(upper); m != "" {
-		return strings.ToUpper(m), "standard"
+		prefix := getLetters(strings.ToUpper(m))
+		if !isExcludedPrefix(prefix) {
+			return strings.ToUpper(m), "standard"
+		}
 	}
 
 	// N1234
@@ -407,15 +439,6 @@ func extractNumber(s string) (string, string) {
 
 	// H_173MEGA05
 	if m := reHMega.FindStringSubmatch(upper); len(m) > 2 {
-		return m[1] + "-" + m[2], "standard"
-	}
-
-	// 宽松匹配：3+字母 2+数字
-	if m := reLoose1.FindStringSubmatch(upper); len(m) > 2 && !isExcludedPrefix(m[1]) {
-		return m[1] + "-" + m[2], "standard"
-	}
-	// 宽松匹配：2+字母 3+数字
-	if m := reLoose2.FindStringSubmatch(upper); len(m) > 2 && !isExcludedPrefix(m[1]) {
 		return m[1] + "-" + m[2], "standard"
 	}
 
@@ -509,8 +532,48 @@ func isExcludedPrefix(prefix string) bool {
 		"WEB": true, "MKV": true, "AVI": true, "HEVC": true, "FHD": true,
 		"UHD": true, "H264": true, "H265": true, "X264": true, "X265": true,
 		"REPACK": true, "PROPER": true, "SUBBED": true, "DUBBED": true,
+		"IMG": true, "VID": true, "DSC": true, "DCIM": true, "MOV": true,
+		"MVI": true, "PXL": true, "PART": true, "DISC": true, "DISK": true,
+		"SEASON": true, "EPISODE": true, "CLIP": true, "SAMPLE": true,
 	}
 	return excludedPrefixes[strings.ToUpper(prefix)]
+}
+
+// normalizeFullWidth 将常见全角字母/数字/连字符转为半角
+func normalizeFullWidth(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r >= 0xFF01 && r <= 0xFF5E:
+			b.WriteRune(r - 0xFEE0)
+		case r == 0x3000:
+			b.WriteRune(' ')
+		case r == '－' || r == '—' || r == '–':
+			b.WriteRune('-')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// isNonAdultFilename 快速识别明确的普通剧集/相机文件/典型电影年份文件名
+func isNonAdultFilename(base string) bool {
+	trimmed := strings.TrimSpace(normalizeFullWidth(base))
+	if trimmed == "" {
+		return true
+	}
+	if reTVEpisode.MatchString(trimmed) {
+		return true
+	}
+	if reCameraFile.MatchString(trimmed) {
+		return true
+	}
+	if reMovieYear.MatchString(trimmed) {
+		return true
+	}
+	return false
 }
 
 // ==================== 分集信息附加方法 ====================

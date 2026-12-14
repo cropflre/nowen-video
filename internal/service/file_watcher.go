@@ -18,6 +18,8 @@ import (
 // FileWatcherService 文件系统实时监听服务
 // 监听媒体库目录下的文件变更（新增/删除/重命名），自动触发增量扫描
 type FileWatcherService struct {
+	scanLock *sync.Map
+
 	cfg             *config.Config
 	logger          *zap.SugaredLogger
 	libRepo         *repository.LibraryRepo
@@ -26,6 +28,7 @@ type FileWatcherService struct {
 	scanner         *ScannerService
 	metadata        *MetadataService
 	scanPostProcess *ScanPostProcessService
+	javQueue        *JavQueueService
 	wsHub           *WSHub
 
 	watcher     *fsnotify.Watcher
@@ -69,6 +72,11 @@ func (fw *FileWatcherService) SetWSHub(hub *WSHub) {
 // SetScanPostProcessService 设置扫描后处理服务，用于增量扫描后同步执行 AI 整理。
 func (fw *FileWatcherService) SetScanPostProcessService(spp *ScanPostProcessService) {
 	fw.scanPostProcess = spp
+}
+
+// SetJavQueueService 注入番号库异步补全队列
+func (fw *FileWatcherService) SetJavQueueService(q *JavQueueService) {
+	fw.javQueue = q
 }
 
 // Start 启动文件监听服务
@@ -382,6 +390,11 @@ func (fw *FileWatcherService) debounceScan(libraryID string) {
 	fw.mu.Lock()
 	defer fw.mu.Unlock()
 
+	select {
+	case <-fw.stopCh:
+		return
+	default:
+	}
 	// 如果已有定时器，重置
 	if timer, ok := fw.debounce[libraryID]; ok {
 		timer.Stop()
@@ -401,6 +414,13 @@ func (fw *FileWatcherService) triggerIncrementalScan(libraryID string) {
 		return
 	}
 
+	if lib.IsJavLibrary() && fw.scanLock != nil {
+		if _, busy := fw.scanLock.LoadOrStore(libraryID, true); busy {
+			fw.debounceScan(libraryID)
+			return
+		}
+		defer fw.scanLock.Delete(libraryID)
+	}
 	fw.logger.Infof("文件变更触发增量扫描: %s (主路径: %s)", lib.Name, lib.Path)
 
 	// 通过 WebSocket 通知前端
@@ -421,16 +441,36 @@ func (fw *FileWatcherService) triggerIncrementalScan(libraryID string) {
 	}
 
 	// 更新最后扫描时间
-	now := time.Now()
-	lib.LastScan = &now
-	fw.libRepo.Update(lib)
+	if err := fw.libRepo.MarkScanned(libraryID); err != nil {
+		fw.logger.Warnf("记录增量扫描时间失败: %v", err)
+	}
 	if err := fw.libRepo.SetScanFailure(libraryID, ""); err != nil {
 		fw.logger.Warnf("保存影片库更新状态失败: %s: %v", libraryID, err)
 	}
 
 	fw.logger.Infof("增量扫描完成: %s, 新增 %d 个媒体", lib.Name, count)
 
-	// 增量扫描后只处理新增且未整理过的媒体，修正标题并创建硬链接，再进入刮削。
+	// 增量扫描后按库模式分流：番号库绝不走 AI 整理或通用影视源
+	if lib.IsJavLibrary() {
+		if count > 0 && fw.javQueue != nil {
+			go func() {
+				if _, qErr := fw.javQueue.EnqueueLibraryScan(libraryID, "watch"); qErr != nil {
+					fw.logger.Warnf("番号库增量补全入队失败: %s - %v", lib.Name, qErr)
+				}
+				if fw.wsHub != nil {
+					fw.wsHub.BroadcastEvent(EventLibraryUpdated, &LibraryChangedData{
+						LibraryID:   libraryID,
+						LibraryName: lib.Name,
+						Action:      "updated",
+						Message:     "增量文件已入库，后台按番号补全中",
+					})
+				}
+			}()
+		}
+		return
+	}
+
+	// 普通库：增量扫描后只处理新增且未整理过的媒体，修正标题并创建硬链接，再进入刮削。
 	if count > 0 && fw.scanPostProcess != nil && lib.AutoOrganizeMode != model.AutoOrganizeOff {
 		if okCount, totalAI, err := fw.scanPostProcess.ProcessUnprocessedLibraryWithProgress(libraryID, nil); err != nil {
 			fw.logger.Warnf("增量 AI 整理失败: %s - %v", lib.Name, err)
@@ -442,7 +482,7 @@ func (fw *FileWatcherService) triggerIncrementalScan(libraryID string) {
 	}
 
 	// 如果有新增媒体，自动触发刮削
-	if count > 0 {
+	if count > 0 && lib.AutoScrapeMetadata {
 		go func() {
 			if lib.Type == "tvshow" {
 				success, failed := fw.metadata.ScrapeAllSeries(libraryID)

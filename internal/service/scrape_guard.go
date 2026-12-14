@@ -118,10 +118,12 @@ func (g scrapeGuard) locked(field string) bool {
 }
 
 // providerModeToScrapeMode 把 ProviderChain 的 primary/supplement
-// 口径翻译为刷新档位：primary=全部替换，其余=只补缺失。
+// 及正式版 replace/fill-missing 口径统一翻译为刷新档位。
 func providerModeToScrapeMode(mode string) ScrapeMode {
-	if mode == "primary" {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "primary", "replace", "all", "overwrite":
 		return ScrapeModeReplace
+	default:
+		return ScrapeModeFillMissing
 	}
-	return ScrapeModeFillMissing
 }

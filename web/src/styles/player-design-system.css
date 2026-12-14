@@ -1,4 +1,5 @@
-.group\/player {
+.group\/player,
+.nv-player-scope {
   --nv-player-canvas: #030711;
   --nv-player-surface: rgba(12, 18, 38, .84);
   --nv-player-surface-soft: rgba(8, 13, 29, .74);
@@ -29,6 +30,28 @@
   --nv-player-shadow: 0 24px 72px rgba(0, 0, 0, .50), 0 0 0 1px rgba(112, 92, 255, .08);
   --nv-player-radius-control: 11px;
   --nv-player-radius-panel: 18px;
+}
+
+/* 播放器外（如详情页浅色模式）打开共享浮层时，自动适配浅色高对比度毛玻璃主题 */
+[data-theme='light'] .nv-player-scope:not(.group\/player) {
+  --nv-player-canvas: rgba(15, 23, 42, .42);
+  --nv-player-surface: rgba(255, 255, 255, .96);
+  --nv-player-surface-soft: #f8fafc;
+  --nv-player-surface-subtle: #f1f5f9;
+  --nv-player-surface-hover: #eef2ff;
+  --nv-player-text-primary: #0f172a;
+  --nv-player-text-secondary: #334155;
+  --nv-player-text-tertiary: #64748b;
+  --nv-player-text-faint: #64748b;
+  --nv-player-border-subtle: rgba(15, 23, 42, .10);
+  --nv-player-border: rgba(15, 23, 42, .14);
+  --nv-player-border-strong: rgba(99, 102, 241, .45);
+  --nv-player-border-hover: rgba(99, 102, 241, .42);
+  --nv-player-accent: #5b4df5;
+  --nv-player-accent-soft: rgba(91, 77, 245, .10);
+  --nv-player-accent-soft-hover: rgba(91, 77, 245, .18);
+  --nv-player-accent-border: rgba(91, 77, 245, .32);
+  --nv-player-shadow: 0 24px 60px rgba(15, 23, 42, .18), 0 0 0 1px rgba(15, 23, 42, .06);
 }
 
 .group\/player :where(button, input, select, textarea, [role='button'], [role='menuitem'], [role='slider']):focus-visible {
@@ -157,6 +180,20 @@
 .group\/player :where(.nv-player-chrome, [role='menu'], [role='dialog']) {
   --nv-motion-fast: 120ms;
   --nv-motion-normal: 180ms;
+}
+
+@keyframes nv-danmaku-scroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(calc(-100% - 100vw), 0, 0);
+  }
+}
+
+.danmaku-item {
+  will-change: transform;
+  animation: nv-danmaku-scroll 10s linear forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

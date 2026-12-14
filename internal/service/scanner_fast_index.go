@@ -172,7 +172,8 @@ func (c *scanDirCache) findNFOForMedia(mediaPath string) string {
 	if orig, ok := snap.lowerToOrigin[strings.ToLower(baseName+".nfo")]; ok {
 		return vfsJoin(dir, orig)
 	}
-	if snap.firstNFO != "" {
+	// 多视频共享目录禁止随意取首个 NFO，避免作品间元数据交叉污染
+	if snap.videoCount <= 1 && snap.firstNFO != "" {
 		return vfsJoin(dir, snap.firstNFO)
 	}
 	return ""

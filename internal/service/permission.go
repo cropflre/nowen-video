@@ -107,6 +107,16 @@ func (s *PermissionService) UpdateUserPermission(userID, allowedLibraries, maxRa
 
 // CheckLibraryAccess 检查用户是否有权限访问某个媒体库
 func (s *PermissionService) CheckLibraryAccess(userID, libraryID string) bool {
+	if s.db != nil {
+		policy, err := NewChildCatalog(s.db).Policy(userID)
+		if err != nil {
+			return false
+		}
+		if policy.Libraries == nil {
+			return !policy.ChildMode
+		}
+		return slices.Contains(policy.Libraries, libraryID)
+	}
 	perm, err := s.GetUserPermission(userID)
 	if err != nil {
 		return false // Permission lookup failures cannot grant access
@@ -132,6 +142,13 @@ func libraryIDs(raw string) []string {
 
 // GetAllowedLibraryIDs returns the allowed IDs and whether access is limited.
 func (s *PermissionService) GetAllowedLibraryIDs(userID string) (ids []string, restricted bool) {
+	if s.db != nil {
+		policy, err := NewChildCatalog(s.db).Policy(userID)
+		if err != nil {
+			return nil, true
+		}
+		return policy.Libraries, policy.ChildMode || policy.Libraries != nil
+	}
 	perm, err := s.GetUserPermission(userID)
 	if err != nil {
 		return nil, true

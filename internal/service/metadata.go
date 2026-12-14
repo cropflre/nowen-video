@@ -27,8 +27,10 @@ import (
 type MetadataService struct {
 	mediaRepo       *repository.MediaRepo
 	seriesRepo      *repository.SeriesRepo
+	libraryRepo     *repository.LibraryRepo
 	personRepo      *repository.PersonRepo      // 演员信息仓储
 	mediaPersonRepo *repository.MediaPersonRepo // 媒体-演员关联仓储
+	javCommit       *JavCommitService           // 专用番号库统一预览/提交服务
 	cfg             *config.Config
 	logger          *zap.SugaredLogger
 	client          *http.Client
@@ -316,6 +318,12 @@ func (s *MetadataService) SetProviderChain(chain *ProviderChain) {
 	s.providerChain = chain
 }
 
+// SetJavRouting 注入库仓储与番号提交服务，确保专用番号库与普通影视刮削严格分流
+func (s *MetadataService) SetJavRouting(libRepo *repository.LibraryRepo, javCommit *JavCommitService) {
+	s.libraryRepo = libRepo
+	s.javCommit = javCommit
+}
+
 // SetTheTVDBService 设置 TheTVDB 服务（延迟注入）
 func (s *MetadataService) SetTheTVDBService(thetvdb *TheTVDBService) {
 	s.thetvdb = thetvdb
@@ -506,6 +514,34 @@ type TMDbCrewMember struct {
 
 // ==================== 核心方法 ====================
 
+// Library settings decide the metadata source, including for old NFO imports.
+// A missing library must not fall back to an external title search.
+func (s *MetadataService) usesCodeMatching(libraryID string) (bool, error) {
+	if s.libraryRepo == nil {
+		return false, nil
+	}
+	lib, err := s.libraryRepo.FindByID(libraryID)
+	if err != nil || lib == nil {
+		return false, ErrLibraryNotFound
+	}
+	return lib.IsJavLibrary(), nil
+}
+
+func (s *MetadataService) mediaForTitleMatch(mediaID string) (*model.Media, error) {
+	media, err := s.mediaRepo.FindByID(mediaID)
+	if err != nil {
+		return nil, ErrMediaNotFound
+	}
+	byCode, err := s.usesCodeMatching(media.LibraryID)
+	if err != nil {
+		return nil, err
+	}
+	if byCode {
+		return nil, fmt.Errorf("该媒体库使用番号匹配，请在影片详情中修改番号")
+	}
+	return media, nil
+}
+
 // ScrapeMedia 为单个媒体项刮削元数据
 // ScrapeMedia 刮削单个媒体的元数据（默认全部替换档，保留既有调用方行为）。
 func (s *MetadataService) ScrapeMedia(mediaID string) error {
@@ -519,6 +555,35 @@ func (s *MetadataService) ScrapeMediaWithMode(mediaID string, mode ScrapeMode) e
 	media, err := s.mediaRepo.FindByID(mediaID)
 	if err != nil {
 		return ErrMediaNotFound
+	}
+
+	byCode, err := s.usesCodeMatching(media.LibraryID)
+	if err != nil {
+		return err
+	}
+	if byCode {
+		if s.javCommit == nil {
+			return newJavError(JavErrDisabled, "", "番号刮削服务未初始化", nil)
+		}
+		preview, pErr := s.javCommit.Preview(context.Background(), JavPreviewRequest{
+			MediaID:     media.ID,
+			Mode:        string(mode),
+			BypassCache: mode == ScrapeModeReplace,
+		})
+		if pErr != nil {
+			return pErr
+		}
+		if preview.ErrorCode != "" || preview.Candidate == nil {
+			return newJavError(preview.ErrorCode, "", preview.ErrorMessage, nil)
+		}
+		_, applyErr := s.javCommit.Apply(context.Background(), JavApplyRequest{
+			MediaID:          media.ID,
+			PreviewID:        preview.PreviewID,
+			ExpectedRevision: preview.BaseRevision,
+			Mode:             string(mode),
+			SyncAssets:       true,
+		})
+		return applyErr
 	}
 
 	s.logger.Infof("开始刮削元数据: %s", media.Title)
@@ -707,6 +772,9 @@ func (s *MetadataService) ScrapeMediaWithMode(mediaID string, mode ScrapeMode) e
 
 // ScrapeLibrary 为整个媒体库刮削元数据（P3: 并发刮削池 + 失败重试窗口）
 func (s *MetadataService) ScrapeLibrary(libraryID string, mediaList []model.Media) (int, int) {
+	if byCode, err := s.usesCodeMatching(libraryID); err != nil || byCode {
+		return 0, 0
+	}
 	if s.cfg.Secrets.TMDbAPIKey == "" && s.providerChain == nil {
 		s.logger.Warn("TMDb API Key未配置且无可用数据源，跳过元数据刮削")
 		return 0, 0
@@ -2895,9 +2963,9 @@ func (s *MetadataService) MatchSeriesWithTMDb(seriesID string, tmdbID int) error
 
 // MatchMediaWithTMDb 手动关联TMDb结果到指定媒体
 func (s *MetadataService) MatchMediaWithTMDb(mediaID string, tmdbID int) error {
-	media, err := s.mediaRepo.FindByID(mediaID)
+	media, err := s.mediaForTitleMatch(mediaID)
 	if err != nil {
-		return ErrMediaNotFound
+		return err
 	}
 
 	if s.cfg.Secrets.TMDbAPIKey == "" {
@@ -2972,9 +3040,9 @@ func (s *MetadataService) ValidateDoubanCookie() (bool, string, error) {
 
 // MatchMediaWithDouban 手动关联豆瓣结果到指定媒体
 func (s *MetadataService) MatchMediaWithDouban(mediaID string, doubanID string) error {
-	media, err := s.mediaRepo.FindByID(mediaID)
+	media, err := s.mediaForTitleMatch(mediaID)
 	if err != nil {
-		return ErrMediaNotFound
+		return err
 	}
 
 	// 获取豆瓣详情
@@ -3098,9 +3166,9 @@ func (s *MetadataService) GetBangumiSubjectDetail(subjectID int) (*BangumiSubjec
 
 // MatchMediaWithBangumi 手动关联 Bangumi 结果到指定媒体
 func (s *MetadataService) MatchMediaWithBangumi(mediaID string, bangumiID int) error {
-	media, err := s.mediaRepo.FindByID(mediaID)
+	media, err := s.mediaForTitleMatch(mediaID)
 	if err != nil {
-		return ErrMediaNotFound
+		return err
 	}
 	return s.bangumi.MatchMediaWithBangumi(media, bangumiID)
 }

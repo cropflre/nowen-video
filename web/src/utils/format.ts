@@ -63,3 +63,8 @@ export function formatTime(seconds: number): string {
   if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
   return `${m}:${s.toString().padStart(2, '0')}`
 }
+
+/** 画质标签在对应刮削器写入时处理，浏览时保留用户的分类和标签。 */
+export function parseMediaGenres(raw?: string | null): string[] {
+  return raw?.split(',').map((value) => value.trim()).filter(Boolean) ?? []
+}

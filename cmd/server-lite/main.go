@@ -150,6 +150,10 @@ func main() {
 	}
 	transcodeCancel()
 
+	if services.JavQueue != nil {
+		services.JavQueue.Stop()
+	}
+
 	sugar.Info("nowen-video 已优雅关闭")
 }
 

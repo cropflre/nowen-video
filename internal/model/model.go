@@ -137,7 +137,10 @@ type Library struct {
 	MinFileSize       int    `json:"min_file_size" gorm:"default:3"`               // 排除小于此大小(MB)的视频文件
 	EnableFileFilter  bool   `json:"enable_file_filter" gorm:"default:true"`       // 启用文件过滤
 	MetadataLang      string `json:"metadata_lang" gorm:"type:text;default:zh-CN"` // 媒体元数据下载语言
-	AllowAdultContent bool   `json:"allow_adult_content" gorm:"default:false"`     // 允许成人内容
+	AllowAdultContent bool   `json:"allow_adult_content" gorm:"default:false"`     // 允许成人内容（兼容字段）
+	ContentMode       string `json:"content_mode" gorm:"type:text;default:'standard'"` // standard / jav
+	IsPrivate         bool   `json:"is_private" gorm:"default:false"`              // 私密库：默认仅管理员与显式授权非儿童账号可见
+	AdultOnlineScrape bool   `json:"adult_online_scrape" gorm:"default:true"`      // 番号库是否启用联网按番号补全（false=仅本地NFO）
 	AutoDownloadSub   bool   `json:"auto_download_sub" gorm:"default:false"`       // 自动下载字幕
 	// 扫描行为设置
 	AutoScrapeMetadata bool `json:"auto_scrape_metadata" gorm:"default:true"` // 扫描后自动刮削元数据
@@ -156,6 +159,22 @@ type Library struct {
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`
+}
+
+// IsJavLibrary 返回是否为专用番号媒体库（不单凭 allow_adult_content 误判普通库）
+func (l *Library) IsJavLibrary() bool {
+	if l == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(l.ContentMode), "jav")
+}
+
+// IsPrivateLibrary 返回该库是否受私密库隔离保护
+func (l *Library) IsPrivateLibrary() bool {
+	if l == nil {
+		return false
+	}
+	return l.IsPrivate || l.IsJavLibrary()
 }
 
 // AllPaths 返回媒体库的全部媒体文件夹路径（主路径 + ExtraPaths）
@@ -347,9 +366,10 @@ type Media struct {
 	VersionTag   string `json:"version_tag" gorm:"type:text"`         // 版本标识（"4K", "Director's Cut" 等）
 	VersionGroup string `json:"version_group" gorm:"index;type:text"` // 同一内容的不同版本共享此 ID
 	// 刮削状态追踪（P3）
-	ScrapeStatus   string     `json:"scrape_status" gorm:"type:text;default:pending"` // pending / scraped / failed / manual
-	ScrapeAttempts int        `json:"scrape_attempts"`                                // 刮削尝试次数
-	LastScrapeAt   *time.Time `json:"last_scrape_at"`                                 // 最后一次刮削时间
+	ScrapeStatus     string     `json:"scrape_status" gorm:"type:text;default:pending"` // pending / scraped / failed / manual
+	ScrapeAttempts   int        `json:"scrape_attempts"`                                // 刮削尝试次数
+	LastScrapeAt     *time.Time `json:"last_scrape_at"`                                 // 最后一次刮削时间
+	MetadataRevision int        `json:"metadata_revision" gorm:"default:0"`             // 元数据修订号（乐观锁/撤销基准）
 	// 电影系列合集
 	CollectionID string `json:"collection_id" gorm:"index;type:text"` // 所属电影合集 ID
 	// 重复媒体检测
@@ -407,8 +427,10 @@ type Person struct {
 	ID         string `json:"id" gorm:"primaryKey;type:text"`
 	Name       string `json:"name" gorm:"index;type:text;not null"`
 	OrigName   string `json:"orig_name" gorm:"type:text"`
-	ProfileURL string `json:"profile_url" gorm:"type:text"` // 头像路径
-	TMDbID     int    `json:"tmdb_id" gorm:"index"`
+	ProfileURL  string `json:"profile_url" gorm:"type:text"` // 头像路径
+	TMDbID      int    `json:"tmdb_id" gorm:"index"`
+	Aliases     string `json:"aliases" gorm:"type:text;default:''"`      // 演员别名（JSON 数组）
+	ExternalIDs string `json:"external_ids" gorm:"type:text;default:''"` // 外部数据源人物 ID（JSON map）
 	// 时间戳
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -880,6 +902,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&Bookmark{},
 		&Comment{},
 		&DanmakuComment{},
+		&JavDanmakuRebuild{},
 		&ContentRating{},
 		&UserPermission{},
 		&FamilyViewingDay{},
@@ -920,6 +943,21 @@ func AutoMigrate(db *gorm.DB) error {
 		// V7: AI 用量记录与故障转移日志
 		&AIUsageRecord{},
 		&AIFailoverLog{},
+		// AV / JAV 番号刮削与作品库
+		&JavWork{},
+		&JavWorkFile{},
+		&JavChangeLog{},
+		&JavScrapeJob{},
+		&JavScrapeItem{},
+		&JavAssetTask{},
+		&JavIdempotencyRecord{},
+		&JavActorProfile{},
+		&JavUserTag{},
+		&JavWorkUserTag{},
+		&JavWorkPreference{},
+		&JavEntityPreference{},
+		&JavSeriesTranslation{},
+		&JavStudioAlias{},
 	); err != nil {
 		return err
 	}
@@ -927,6 +965,9 @@ func AutoMigrate(db *gorm.DB) error {
 	// SQLite 列补全安全网：GORM AutoMigrate 在 SQLite 上有时无法正确添加新列
 	// （尤其是从旧版数据库升级时），这里手动检查并补全关键缺失列
 	ensureSQLiteColumns(db)
+
+	// 幂等清理非 4K 本地媒体上残留的刮削 4K 标签
+	CleanupMismatched4KGenres(db)
 
 	return nil
 }
@@ -975,6 +1016,19 @@ func ensureSQLiteColumns(db *gorm.DB) {
 			{Column: "release_date", DDL: "ALTER TABLE `media` ADD COLUMN `release_date` text DEFAULT ''"},
 			{Column: "logo_path", DDL: "ALTER TABLE `media` ADD COLUMN `logo_path` text DEFAULT ''"},
 			{Column: "locked_fields", DDL: "ALTER TABLE `media` ADD COLUMN `locked_fields` text DEFAULT ''"},
+			{Column: "metadata_revision", DDL: "ALTER TABLE `media` ADD COLUMN `metadata_revision` integer DEFAULT 0"},
+		},
+		"libraries": {
+			{Column: "content_mode", DDL: "ALTER TABLE `libraries` ADD COLUMN `content_mode` text DEFAULT 'standard'"},
+			{Column: "is_private", DDL: "ALTER TABLE `libraries` ADD COLUMN `is_private` numeric DEFAULT 0"},
+			{Column: "adult_online_scrape", DDL: "ALTER TABLE `libraries` ADD COLUMN `adult_online_scrape` numeric DEFAULT 1"},
+		},
+		"jav_works": {
+			{Column: "is_uncensored", DDL: "ALTER TABLE `jav_works` ADD COLUMN `is_uncensored` numeric DEFAULT 0"},
+		},
+		"people": {
+			{Column: "aliases", DDL: "ALTER TABLE `people` ADD COLUMN `aliases` text DEFAULT ''"},
+			{Column: "external_ids", DDL: "ALTER TABLE `people` ADD COLUMN `external_ids` text DEFAULT ''"},
 		},
 		"users": {
 			{Column: "child_mode", DDL: "ALTER TABLE `users` ADD COLUMN `child_mode` numeric DEFAULT 0"},

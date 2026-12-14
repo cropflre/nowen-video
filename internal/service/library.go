@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/nowen-video/nowen-video/internal/config"
 	"github.com/nowen-video/nowen-video/internal/model"
@@ -17,6 +16,9 @@ import (
 
 // LibraryService 媒体库服务
 type LibraryService struct {
+	directoryJobs   sync.Map // one short-lived preview or result per library
+	directoryWrites sync.Map // serialize directory operations with library edits and removals
+
 	repo                   *repository.LibraryRepo
 	mediaRepo              *repository.MediaRepo
 	seriesRepo             *repository.SeriesRepo
@@ -34,6 +36,7 @@ type LibraryService struct {
 	seriesService          *SeriesService          // 剧集合集服务（用于扫描后自动合并）
 	collectionService      *CollectionService      // 电影系列合集服务（用于扫描后自动匹配）
 	scanPostProcess        *ScanPostProcessService // AI 自动整理：虚拟归类与命名（扫描后同步执行）
+	javQueue               *JavQueueService        // 番号库异步补全队列（与普通影视刮削严格隔离）
 	logger                 *zap.SugaredLogger
 	scanning               sync.Map            // 记录正在扫描的媒体库ID
 	scanStates             sync.Map            // 持久化当前扫描阶段：libraryID -> *ScanPhaseData
@@ -85,6 +88,9 @@ func (s *LibraryService) SetWSHub(hub *WSHub) {
 // SetFileWatcher 设置文件监听服务（延迟注入）
 func (s *LibraryService) SetFileWatcher(fw *FileWatcherService) {
 	s.fileWatcher = fw
+	if fw != nil {
+		fw.scanLock = &s.scanning
+	}
 }
 
 // SetSeriesService 设置剧集合集服务（延迟注入，用于扫描后自动合并重复剧集）
@@ -100,6 +106,11 @@ func (s *LibraryService) SetCollectionService(cs *CollectionService) {
 // SetScanPostProcessService 设置扫描后处理服务（延迟注入，用于扫描后同步执行 AI 自动整理）
 func (s *LibraryService) SetScanPostProcessService(spp *ScanPostProcessService) {
 	s.scanPostProcess = spp
+}
+
+// SetJavQueueService 注入番号库异步补全队列
+func (s *LibraryService) SetJavQueueService(q *JavQueueService) {
+	s.javQueue = q
 }
 
 // CleanOrphanedData 清理孤立数据：删除 library_id 指向已不存在的媒体库的 Media 和 Series 记录
@@ -182,6 +193,10 @@ func (s *LibraryService) Create(name, path, libType string) (*model.Library, err
 // CreateWithPaths 创建媒体库（支持多个路径）
 // paths[0] 作为主路径写入 Path，其余写入 ExtraPaths
 func (s *LibraryService) CreateWithPaths(name string, paths []string, libType string) (*model.Library, error) {
+	return s.CreateConfigured(name, paths, libType, nil)
+}
+
+func (s *LibraryService) CreateConfigured(name string, paths []string, libType string, configure func(*model.Library)) (*model.Library, error) {
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("至少需要一个媒体文件夹路径")
 	}
@@ -190,7 +205,13 @@ func (s *LibraryService) CreateWithPaths(name string, paths []string, libType st
 		Type: libType,
 	}
 	lib.SetAllPaths(paths)
-	if err := s.repo.Create(lib); err != nil {
+	var err error
+	if configure == nil {
+		err = s.repo.Create(lib)
+	} else {
+		err = s.repo.CreateConfigured(lib, configure)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if len(paths) > 1 {
@@ -307,7 +328,10 @@ func (s *LibraryService) Scan(id string) error {
 	}
 
 	// 防止重复扫描
-	if _, scanning := s.scanning.LoadOrStore(id, true); scanning {
+	if task, scanning := s.scanning.LoadOrStore(id, true); scanning {
+		if _, ok := task.(*directoryJob); ok {
+			return ErrDirectoryBusy
+		}
 		return ErrScanInProgress
 	}
 
@@ -320,10 +344,17 @@ func (s *LibraryService) Scan(id string) error {
 			return
 		}
 
+		// 先清理已不在当前媒体库目录下的历史残留媒体与关联缓存（如更换媒体库目录后的旧片记录）
+		if purged, purgeErr := s.PurgeOutOfRootMedia(lib); purgeErr != nil {
+			s.logger.Warnf("媒体库 %s 清理越界旧媒体失败: %v", lib.Name, purgeErr)
+		} else if purged > 0 {
+			s.logger.Infof("媒体库 %s 扫描前已清理 %d 条旧目录残留媒体记录及关联缓存", lib.Name, purged)
+		}
+
 		// 用户可感知的主阶段固定为：1. 入库进度 → 2. AI 整理进度 → 3. 元数据刮削进度。
 		// 合并/匹配等收尾任务不单独占主进度阶段，避免刷新后进度条顺序混乱。
 		stepTotal := 3
-		needAIOrganize := s.scanPostProcess != nil && lib.AutoOrganizeMode != model.AutoOrganizeOff
+		needAIOrganize := !lib.IsJavLibrary() && s.scanPostProcess != nil && lib.AutoOrganizeMode != model.AutoOrganizeOff
 		stepCurrent := 0
 
 		// 广播阶段事件的辅助函数
@@ -368,9 +399,9 @@ func (s *LibraryService) Scan(id string) error {
 			return
 		}
 
-		now := time.Now()
-		lib.LastScan = &now
-		s.repo.Update(lib)
+		if err := s.repo.MarkScanned(id); err != nil {
+			s.logger.Warnf("记录扫描时间失败: %v", err)
+		}
 
 		s.logger.Infof("媒体库 %s 文件扫描完成，新增 %d 个媒体", lib.Name, count)
 		updatePhaseProgress("scanning", count, count, fmt.Sprintf("入库完成: 新增 %d 个媒体", count))
@@ -394,9 +425,20 @@ func (s *LibraryService) Scan(id string) error {
 			updatePhaseProgress("ai_organizing", 1, 1, fmt.Sprintf("媒体库 %s 已跳过 AI 整理", lib.Name))
 		}
 
-		// 第三步：自动刮削元数据（如果媒体库开启了自动刮削）
-		broadcastPhase("scraping", fmt.Sprintf("正在刮削元数据: %s", lib.Name))
-		if lib.AutoScrapeMetadata {
+		// 第三步：自动刮削元数据（按库模式严格分流：番号库绝不走通用影视源或云端 AI）
+		if lib.IsJavLibrary() {
+			if s.javQueue != nil {
+				updatePhaseProgress("scraping", 1, 1, fmt.Sprintf("媒体库 %s 已入库，后台按番号补全中", lib.Name))
+				if job, qErr := s.javQueue.EnqueueLibraryScan(id, "scan"); qErr != nil {
+					s.logger.Warnf("番号库 %s 后台补全入队失败: %v", lib.Name, qErr)
+				} else if job != nil {
+					s.logger.Infof("番号库 %s 已入库，后台补全任务已创建 job_id=%s total=%d", lib.Name, job.ID, job.Total)
+				}
+			} else {
+				updatePhaseProgress("scraping", 1, 1, fmt.Sprintf("媒体库 %s 已入库", lib.Name))
+			}
+		} else if lib.AutoScrapeMetadata {
+			broadcastPhase("scraping", fmt.Sprintf("正在刮削元数据: %s", lib.Name))
 			if lib.Type == "tvshow" || lib.Type == "mixed" {
 				// 剧集库/混合库：优先刮削合集元数据，然后同步到各集
 				seriesSuccess, seriesFailed := s.metadata.ScrapeAllSeries(id)
@@ -446,7 +488,7 @@ func (s *LibraryService) Scan(id string) error {
 		}
 
 		// 收尾：自动匹配电影系列合集（在刮削完成后执行，确保标题已更新）
-		if s.collectionService != nil && lib.Type != "tvshow" {
+		if s.collectionService != nil && lib.Type != "tvshow" && !lib.IsJavLibrary() {
 			collCount, err := s.collectionService.AutoMatchCollections()
 			if err != nil {
 				s.logger.Warnf("媒体库 %s 自动匹配合集失败: %v", lib.Name, err)
@@ -493,6 +535,11 @@ func (s *LibraryService) Scan(id string) error {
 // Delete 删除媒体库
 // Delete 删除媒体库（级联清理关联的媒体和剧集合集数据）
 func (s *LibraryService) Delete(id string) error {
+	if _, busy := s.directoryWrites.LoadOrStore(id, true); busy {
+		return ErrDirectoryBusy
+	}
+	defer s.directoryWrites.Delete(id)
+
 	// 先获取媒体库信息（用于日志和事件通知）
 	lib, err := s.repo.FindByID(id)
 	if err != nil {
@@ -611,9 +658,158 @@ func (s *LibraryService) Delete(id string) error {
 	return nil
 }
 
-// Update 更新媒体库信息
+// Update 更新媒体库信息；当媒体库目录变更时，自动清理旧目录残留媒体、观看历史、收藏、推荐快照与磁盘缓存
 func (s *LibraryService) Update(lib *model.Library) error {
-	return s.repo.Update(lib)
+	if _, busy := s.directoryWrites.LoadOrStore(lib.ID, true); busy {
+		return ErrDirectoryBusy
+	}
+	defer s.directoryWrites.Delete(lib.ID)
+
+	var oldPaths []string
+	if oldLib, err := s.repo.FindByID(lib.ID); err == nil && oldLib != nil {
+		oldPaths = oldLib.AllPaths()
+	}
+
+	if err := s.repo.Update(lib); err != nil {
+		return err
+	}
+
+	newPaths := lib.AllPaths()
+	pathsChanged := len(oldPaths) != len(newPaths)
+	if !pathsChanged {
+		for i := range newPaths {
+			if filepath.Clean(oldPaths[i]) != filepath.Clean(newPaths[i]) {
+				pathsChanged = true
+				break
+			}
+		}
+	}
+
+	if pathsChanged {
+		// 同步文件监听：取消旧目录监听，重新注册新目录监听
+		if s.fileWatcher != nil {
+			for _, p := range oldPaths {
+				s.fileWatcher.UnwatchLibrary(p)
+			}
+			if lib.EnableFileWatch {
+				s.fileWatcher.WatchLibrary(lib)
+			}
+		}
+
+		if purged, err := s.PurgeOutOfRootMedia(lib); err != nil {
+			s.logger.Warnf("媒体库 %s 目录变更后清理旧数据失败: %v", lib.Name, err)
+		} else if purged > 0 {
+			s.logger.Infof("媒体库 %s 目录已更换，已清理 %d 条旧目录媒体及关联缓存", lib.Name, purged)
+		}
+
+		if s.wsHub != nil {
+			s.wsHub.BroadcastEvent(EventLibraryUpdated, &LibraryChangedData{
+				LibraryID:   lib.ID,
+				LibraryName: lib.Name,
+				Action:      "updated",
+				Message:     fmt.Sprintf("媒体库「%s」目录已更新并清理旧缓存", lib.Name),
+			})
+		}
+	}
+
+	return nil
+}
+
+// PurgeOutOfRootMedia 清理指定媒体库中所有文件路径已不在当前根目录（及 AI 整理输出目录）下的旧媒体与剧集记录，
+// 并级联清理对应的观看历史、收藏、演职员关联、推荐快照、JAV 作品关联与磁盘图片缓存（绝不触碰任何源视频文件）。
+func (s *LibraryService) PurgeOutOfRootMedia(lib *model.Library) (int, error) {
+	if lib == nil || s.mediaRepo == nil {
+		return 0, nil
+	}
+	mediaList, err := s.mediaRepo.ListByLibraryID(lib.ID)
+	if err != nil {
+		return 0, err
+	}
+
+	var staleMediaIDs []string
+	for _, m := range mediaList {
+		if !isPathWithinLibraryRoots(lib, m.FilePath) {
+			staleMediaIDs = append(staleMediaIDs, m.ID)
+		}
+	}
+
+	var staleSeriesIDs []string
+	if s.seriesRepo != nil {
+		if seriesList, sErr := s.seriesRepo.ListByLibraryID(lib.ID); sErr == nil {
+			for _, se := range seriesList {
+				if se.FolderPath != "" && !isPathWithinLibraryRoots(lib, se.FolderPath) {
+					staleSeriesIDs = append(staleSeriesIDs, se.ID)
+				}
+			}
+		}
+	}
+
+	if len(staleMediaIDs) == 0 && len(staleSeriesIDs) == 0 {
+		return 0, nil
+	}
+
+	// 1. 推荐快照全量失效（防止首页"今天可以看"继续展示旧目录影片）
+	if s.recommendCacheRepo != nil {
+		if _, err := s.recommendCacheRepo.InvalidateAll(); err != nil {
+			s.logger.Warnf("清理推荐缓存失败: %v", err)
+		}
+	}
+
+	// 2. 批量清理探测缓存与播放统计
+	if len(staleMediaIDs) > 0 {
+		if s.mediaProbeRepo != nil {
+			_, _ = s.mediaProbeRepo.DeleteByMediaIDs(staleMediaIDs)
+		}
+		if s.playbackStatsRepo != nil {
+			_, _ = s.playbackStatsRepo.DeleteByMediaIDs(staleMediaIDs)
+		}
+	}
+
+	// 3. 逐条清理关联的观看历史、收藏、演职员、扫描归类与媒体记录本身
+	for _, mid := range staleMediaIDs {
+		if s.favRepo != nil {
+			_ = s.favRepo.DeleteByMediaID(mid)
+		}
+		if s.historyRepo != nil {
+			_ = s.historyRepo.DeleteByMediaID(mid)
+		}
+		if s.mediaPersonRepo != nil {
+			_ = s.mediaPersonRepo.DeleteByMediaID(mid)
+		}
+		if s.scanClassificationRepo != nil {
+			_ = s.scanClassificationRepo.DeleteByMediaID(mid)
+		}
+		_ = s.mediaRepo.DeleteByID(mid)
+	}
+
+	// 4. 清理 JAV 作品关联及变成空壳的作品记录
+	if len(staleMediaIDs) > 0 && s.javQueue != nil && s.javQueue.db != nil {
+		_ = s.javQueue.db.Where("media_id IN ?", staleMediaIDs).Delete(&model.JavWorkFile{}).Error
+		_ = s.javQueue.db.Where("library_id = ? AND NOT EXISTS (SELECT 1 FROM jav_work_files wf WHERE wf.work_id = jav_works.id)", lib.ID).
+			Delete(&model.JavWork{}).Error
+	}
+
+	// 5. 清理已越界的剧集合集及其演职员关联
+	for _, sid := range staleSeriesIDs {
+		if s.mediaPersonRepo != nil {
+			_ = s.mediaPersonRepo.DeleteBySeriesID(sid)
+		}
+		if s.seriesRepo != nil {
+			_ = s.seriesRepo.Delete(sid)
+		}
+	}
+
+	// 6. 清理因此变空的电影合集
+	if s.movieCollectionRepo != nil {
+		_, _ = s.movieCollectionRepo.CleanupEmptyCollections()
+	}
+
+	// 7. 后台清理旧媒体的磁盘海报/背景图/缩略图/转码缓存
+	mediaIDsCopy := append([]string(nil), staleMediaIDs...)
+	seriesIDsCopy := append([]string(nil), staleSeriesIDs...)
+	go s.cleanScrapedCacheFiles(mediaIDsCopy, seriesIDsCopy, lib.Name)
+
+	return len(staleMediaIDs), nil
 }
 
 // DeleteMedia 删除单个媒体记录（仅从数据库移除，不删除文件）
@@ -794,7 +990,10 @@ func (s *LibraryService) Reindex(id string) error {
 	}
 
 	// 防止重复操作
-	if _, scanning := s.scanning.LoadOrStore(id, true); scanning {
+	if task, scanning := s.scanning.LoadOrStore(id, true); scanning {
+		if _, ok := task.(*directoryJob); ok {
+			return ErrDirectoryBusy
+		}
 		return ErrScanInProgress
 	}
 
@@ -807,10 +1006,17 @@ func (s *LibraryService) Reindex(id string) error {
 			return
 		}
 
+		// 先清理已不在当前媒体库目录下的历史残留媒体与关联缓存（如更换媒体库目录后的旧片记录）
+		if purged, purgeErr := s.PurgeOutOfRootMedia(lib); purgeErr != nil {
+			s.logger.Warnf("媒体库 %s 清理越界旧媒体失败: %v", lib.Name, purgeErr)
+		} else if purged > 0 {
+			s.logger.Infof("媒体库 %s 扫描前已清理 %d 条旧目录残留媒体记录及关联缓存", lib.Name, purged)
+		}
+
 		// 用户可感知的主阶段固定为：1. 入库进度 → 2. AI 整理进度 → 3. 元数据刮削进度。
 		// 重建索引的清理、合并、匹配等属于收尾任务，不单独占主进度阶段。
 		stepTotal := 3
-		needAIOrganize := s.scanPostProcess != nil && lib.AutoOrganizeMode != model.AutoOrganizeOff
+		needAIOrganize := !lib.IsJavLibrary() && s.scanPostProcess != nil && lib.AutoOrganizeMode != model.AutoOrganizeOff
 		stepCurrent := 0
 
 		broadcastPhase := func(phase, message string) {
@@ -862,9 +1068,9 @@ func (s *LibraryService) Reindex(id string) error {
 			return
 		}
 
-		now := time.Now()
-		lib.LastScan = &now
-		s.repo.Update(lib)
+		if err := s.repo.MarkScanned(id); err != nil {
+			s.logger.Warnf("记录扫描时间失败: %v", err)
+		}
 
 		s.logger.Infof("媒体库 %s 文件扫描完成，共 %d 个媒体，继续执行重建后处理", lib.Name, count)
 		updatePhaseProgress("scanning", count, count, fmt.Sprintf("入库完成: 共 %d 个媒体", count))
@@ -891,9 +1097,16 @@ func (s *LibraryService) Reindex(id string) error {
 			updatePhaseProgress("ai_organizing", 1, 1, fmt.Sprintf("媒体库 %s 已跳过 AI 整理", lib.Name))
 		}
 
-		// 第三步：自动刮削元数据（如果媒体库开启了自动刮削）
-		broadcastPhase("scraping", fmt.Sprintf("正在刮削元数据: %s", lib.Name))
-		if lib.AutoScrapeMetadata {
+		// 第三步：自动刮削元数据（按库模式严格分流）
+		if lib.IsJavLibrary() {
+			if s.javQueue != nil {
+				updatePhaseProgress("scraping", 1, 1, fmt.Sprintf("媒体库 %s 重建索引完成，后台按番号补全中", lib.Name))
+				if _, qErr := s.javQueue.EnqueueLibraryScan(id, "reindex"); qErr != nil {
+					s.logger.Warnf("番号库 %s 重建索引后台补全入队失败: %v", lib.Name, qErr)
+				}
+			}
+		} else if lib.AutoScrapeMetadata {
+			broadcastPhase("scraping", fmt.Sprintf("正在刮削元数据: %s", lib.Name))
 			if lib.Type == "tvshow" || lib.Type == "mixed" {
 				seriesSuccess, seriesFailed := s.metadata.ScrapeAllSeries(id)
 				if seriesSuccess > 0 || seriesFailed > 0 {
@@ -940,7 +1153,7 @@ func (s *LibraryService) Reindex(id string) error {
 		}
 
 		// 重建索引后自动匹配电影系列合集
-		if s.collectionService != nil && lib.Type != "tvshow" {
+		if s.collectionService != nil && lib.Type != "tvshow" && !lib.IsJavLibrary() {
 			collCount, err := s.collectionService.AutoMatchCollections()
 			if err != nil {
 				s.logger.Warnf("媒体库 %s 重建索引后自动匹配合集失败: %v", lib.Name, err)

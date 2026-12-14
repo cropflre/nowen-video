@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { Fragment, lazy, Suspense, useEffect } from 'react'
+import { Fragment, lazy, Suspense, useEffect, type ComponentType } from 'react'
 import { useAuthStore } from '@/stores/auth'
 import { useServerProfileStore } from '@/stores/serverProfile'
 import { ToastProvider } from '@/components/Toast'
@@ -14,33 +14,55 @@ import CapabilityAdminGuard from '@/components/CapabilityAdminGuard'
 import PlaybackHistoryBridge from '@/components/PlaybackHistoryBridge'
 import LoginPage from '@/pages/LoginPage'
 import ForceChangePasswordPage from '@/pages/ForceChangePasswordPage'
+import HomePage from '@/pages/HomePage'
+import BrowsePage from '@/pages/BrowsePage'
+import FavoritesPage from '@/pages/FavoritesPage'
+import MyPage from '@/pages/MyPage'
 import { DesktopEventBinder, DesktopHighlightComputeAgent, DesktopServerPicker, UpdateBanner } from '@/desktop'
 
-// 懒加载页面组件 — 按需加载，减少首屏 JS 体积
-const HomePage = lazy(() => import('@/pages/HomePage'))
-const LibraryPage = lazy(() => import('@/pages/LibraryPage'))
-const MediaDetailPage = lazy(() => import('@/pages/MediaDetailPage'))
-const PlayerPage = lazy(() => import('@/pages/PlayerPage'))
-const SearchPage = lazy(() => import('@/pages/SearchPage'))
-const MyPage = lazy(() => import('@/pages/MyPage'))
-const FavoritesPage = lazy(() => import('@/pages/FavoritesPage'))
-const HistoryPage = lazy(() => import('@/pages/HistoryPage'))
-const PlaylistsPage = lazy(() => import('@/pages/PlaylistsPage'))
-const AdminPage = lazy(() => import('@/pages/AdminPage'))
-const SeriesDetailPage = lazy(() => import('@/pages/SeriesDetailPage'))
-const ProfilePage = lazy(() => import('@/pages/ProfilePage'))
-const StatsPage = lazy(() => import('@/pages/StatsPage'))
-const FileManagerPage = lazy(() => import('@/pages/FileManagerPage'))
-const PreprocessPage = lazy(() => import('@/pages/PreprocessPage'))
-const SubtitlePreprocessPage = lazy(() => import('@/pages/SubtitlePreprocessPage'))
-const PreprocessLayout = lazy(() => import('@/pages/PreprocessLayout'))
-const BrowsePage = lazy(() => import('@/pages/BrowsePage'))
-const PersonDetailPage = lazy(() => import('@/pages/PersonDetailPage'))
-const CollectionsPage = lazy(() => import('@/pages/CollectionsPage'))
-const CollectionDetailPage = lazy(() => import('@/pages/CollectionDetailPage'))
-const DeviceApprovalPage = lazy(() => import('@/pages/DeviceApprovalPage'))
-const CloudflareLogin = lazy(() => import('@/cloudflare/CloudflareLogin'))
-const CloudflareLibrary = lazy(() => import('@/cloudflare/CloudflareLibrary'))
+const CHUNK_RELOAD_AT_KEY = 'nowen-chunk-reload-at'
+
+function lazyWithRetry<T extends ComponentType<any>>(importer: () => Promise<{ default: T }>) {
+  return lazy(async () => {
+    try {
+      return await importer()
+    } catch (error) {
+      try {
+        const last = Number(sessionStorage.getItem(CHUNK_RELOAD_AT_KEY) || 0)
+        if (Date.now() - last > 10_000) {
+          sessionStorage.setItem(CHUNK_RELOAD_AT_KEY, String(Date.now()))
+          window.location.reload()
+          return await new Promise<never>(() => {})
+        }
+      } catch {
+        // 隐私模式下忽略 sessionStorage 读写异常
+      }
+      throw error
+    }
+  })
+}
+
+// 懒加载次级页面组件（含过期分包自动刷新兜底）
+const LibraryPage = lazyWithRetry(() => import('@/pages/LibraryPage'))
+const MediaDetailPage = lazyWithRetry(() => import('@/pages/MediaDetailPage'))
+const PlayerPage = lazyWithRetry(() => import('@/pages/PlayerPage'))
+const SearchPage = lazyWithRetry(() => import('@/pages/SearchPage'))
+const AdminPage = lazyWithRetry(() => import('@/pages/AdminPage'))
+const SeriesDetailPage = lazyWithRetry(() => import('@/pages/SeriesDetailPage'))
+const ProfilePage = lazyWithRetry(() => import('@/pages/ProfilePage'))
+const StatsPage = lazyWithRetry(() => import('@/pages/StatsPage'))
+const FileManagerPage = lazyWithRetry(() => import('@/pages/FileManagerPage'))
+const PreprocessPage = lazyWithRetry(() => import('@/pages/PreprocessPage'))
+const SubtitlePreprocessPage = lazyWithRetry(() => import('@/pages/SubtitlePreprocessPage'))
+const PreprocessLayout = lazyWithRetry(() => import('@/pages/PreprocessLayout'))
+const PersonDetailPage = lazyWithRetry(() => import('@/pages/PersonDetailPage'))
+const CollectionsPage = lazyWithRetry(() => import('@/pages/CollectionsPage'))
+const CollectionDetailPage = lazyWithRetry(() => import('@/pages/CollectionDetailPage'))
+const DeviceApprovalPage = lazyWithRetry(() => import('@/pages/DeviceApprovalPage'))
+const CloudflareLogin = lazyWithRetry(() => import('@/cloudflare/CloudflareLogin'))
+const CloudflareLibrary = lazyWithRetry(() => import('@/cloudflare/CloudflareLibrary'))
+const HistoryPage = lazyWithRetry(() => import('@/pages/HistoryPage'))
+const PlaylistsPage = lazyWithRetry(() => import('@/pages/PlaylistsPage'))
 const demoMode = import.meta.env.MODE === 'demo'
 const cloudflareMode = import.meta.env.MODE === 'cloudflare'
 
@@ -91,9 +113,17 @@ function ForceChangePasswordRoute() {
   return <ForceChangePasswordPage />
 }
 
-function AdminRoute() {
+function AdminGuard({ children }: { children: React.ReactNode }) {
   const user = useAuthStore((state) => state.user)
-  return user?.role === 'admin' && !user.child_mode ? <AdminPage /> : <Navigate to="/" replace />
+  return user?.role === 'admin' && !user.child_mode ? <>{children}</> : <Navigate to="/" replace />
+}
+
+function AdminRoute() {
+  return (
+    <AdminGuard>
+      <AdminPage />
+    </AdminGuard>
+  )
 }
 
 function DeviceApprovalRoute() {
@@ -120,7 +150,6 @@ export default function App() {
         />
         <BrowserRouter
           future={{
-            v7_startTransition: true,
             v7_relativeSplatPath: true,
           }}
         >
@@ -179,7 +208,7 @@ export default function App() {
                     <Route path="stats" element={cloudflareMode ? <Navigate to="/my" replace /> : <StatsPage />} />
 
                     <Route path="admin" element={<AdminRoute />} />
-                    <Route path="files" element={cloudflareMode ? <Navigate to="/manage-library" replace /> : demoMode ? <Navigate to="/" replace /> : <FileManagerPage />} />
+                    <Route path="files" element={cloudflareMode ? <Navigate to="/manage-library" replace /> : demoMode ? <Navigate to="/" replace /> : <AdminGuard><FileManagerPage /></AdminGuard>} />
                     <Route path="scrape" element={<Navigate to="/files?tab=scrape" replace />} />
 
                     <Route

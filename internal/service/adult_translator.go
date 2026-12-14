@@ -6,6 +6,7 @@ package service
 import (
 	"bytes"
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -284,7 +285,7 @@ func (s *AdultScraperService) translateByYoudao(text, targetLang string) (string
 		input = string(runes[:10]) + fmt.Sprintf("%d", len(runes)) + string(runes[len(runes)-10:])
 	}
 	signRaw := appKey + input + salt + curtime + appSecret
-	h := md5.Sum([]byte(signRaw))
+	h := sha256.Sum256([]byte(signRaw))
 	sign := hex.EncodeToString(h[:])
 
 	form := url.Values{}
@@ -337,19 +338,24 @@ func (s *AdultScraperService) httpClientForTranslate() *http.Client {
 	return &http.Client{Timeout: 10 * time.Second}
 }
 
-// isChineseText 判断文本是否主要为中文（包含中文字符超过 30% 即视为中文）
+// isChineseText 判断文本是否主要为中文（排除含平假名/片假名的日文，避免把日文标题误判为中文跳过翻译）
 func isChineseText(s string) bool {
 	if s == "" {
 		return false
 	}
 	runes := []rune(s)
 	cnCount := 0
+	kanaCount := 0
 	for _, r := range runes {
+		if (r >= 0x3040 && r <= 0x309F) || (r >= 0x30A0 && r <= 0x30FF) {
+			kanaCount++
+			continue
+		}
 		if (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF) {
 			cnCount++
 		}
 	}
-	if len(runes) == 0 {
+	if len(runes) == 0 || kanaCount > 0 {
 		return false
 	}
 	return float64(cnCount)/float64(len(runes)) > 0.3

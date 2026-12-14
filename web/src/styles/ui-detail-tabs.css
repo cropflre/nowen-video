@@ -37,6 +37,10 @@
   background: var(--nv-bg-elevated);
   box-shadow: var(--nv-shadow-elevated);
 }
+.nv-detail-action-menu--wide {
+  width: min(21.5rem, calc(100vw - 24px));
+  padding: 6px;
+}
 .nv-detail-action-menu [role='menuitem'] {
   min-height: 40px;
 }

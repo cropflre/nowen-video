@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { streamApi } from '@/api'
 import type { CollectionWithMedia } from '@/types'
 import { Button, Tag } from '@/components/design-system'
+import { parseMediaGenres } from '@/utils/format'
 
 interface CollectionDetailHeroProps {
   data: CollectionWithMedia
@@ -27,14 +28,10 @@ export default function CollectionDetailHero({ data, movieCount, fileCount, onBa
     // precious hero space, while preserving the first source spelling.
     const genreMap = new Map<string, string>()
     media.forEach((item) => {
-      ;(item.genres || '')
-        .split(',')
-        .map((genre) => genre.trim())
-        .filter(Boolean)
-        .forEach((genre) => {
-          const key = genre.toLocaleLowerCase()
-          if (!genreMap.has(key)) genreMap.set(key, genre)
-        })
+      parseMediaGenres(item.genres).forEach((genre) => {
+        const key = genre.toLocaleLowerCase()
+        if (!genreMap.has(key)) genreMap.set(key, genre)
+      })
     })
     const genres = Array.from(genreMap.values()).sort((a, b) => a.localeCompare(b, 'zh-CN'))
 

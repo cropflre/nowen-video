@@ -31,7 +31,7 @@ export default function CapabilityAdminGuard() {
   const manifest = useServerProfileStore((state) => state.manifest)
 
   const isAdmin = location.pathname === '/admin'
-  const isLite = manifest?.profile === 'lite'
+  const isLite = manifest?.profile === 'lite' || manifest?.profile === 'nowen-video'
 
   useEffect(() => {
     if (!isAdmin || !isLite) {

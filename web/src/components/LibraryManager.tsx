@@ -1,5 +1,7 @@
+import DirectoryToolsButton from '@/components/jav/DirectoryToolsButton'
 import { useRef, useState } from 'react'
 import { adminApi, libraryApi } from '@/api'
+import { useServerProfileStore } from '@/stores/serverProfile'
 import type { Library, CreateLibraryRequest } from '@/types'
 import { getLibraryPaths } from '@/types'
 import type { ScanProgressData, ScrapeProgressData, ScanPhaseData } from '@/hooks/useWebSocket'
@@ -58,6 +60,7 @@ function LibraryManager({
   const [startFailures, setStartFailures] = useState<Record<string, string>>({})
   const [activeMenu, setActiveMenu] = useState<string | null>(null)
   const [scanAllLoading, setScanAllLoading] = useState(false)
+  const onlineBeforeEdit = useRef(false)
   const [editingLibrary, setEditingLibrary] = useState<Library | null>(null)
   const [deletingLibraries, setDeletingLibraries] = useState<Set<string>>(new Set())
   // ref 在 React 状态提交前就能立即生效，用于拦截快速连点造成的重复确认/重复 DELETE。
@@ -295,6 +298,7 @@ function LibraryManager({
                 onCloseMenu={() => setActiveMenu(null)}
                 onEdit={() => {
                   setActiveMenu(null)
+                  onlineBeforeEdit.current = useServerProfileStore.getState().capability('adult_scraper').enabled
                   setEditingLibrary(library)
                 }}
                 onReindex={() => {
@@ -319,22 +323,27 @@ function LibraryManager({
         )}
       </AdminPanel>
 
-      <CreateLibraryModal
-        open={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
-        onCreate={handleCreate}
-      />
-
-      <EditLibraryModal
-        open={!!editingLibrary}
-        library={editingLibrary}
-        onClose={() => setEditingLibrary(null)}
-        onUpdate={(updated) => {
-          invalidateMediaListCaches()
-          setLibraries((current) => current.map((library) => (library.id === updated.id ? updated : library)))
-          toast.success('媒体库已更新')
-        }}
-      />
+      {showCreateModal && (
+        <CreateLibraryModal onClose={() => setShowCreateModal(false)} onCreate={handleCreate} />
+      )}
+      {editingLibrary && (
+        <EditLibraryModal
+          key={editingLibrary.id}
+          library={editingLibrary}
+          onClose={() => setEditingLibrary(null)}
+          onUpdate={(updated) => {
+            invalidateMediaListCaches()
+            setLibraries((current) => current.map((library) => (library.id === updated.id ? updated : library)))
+            toast.success('媒体库已更新')
+            if (updated.content_mode !== 'jav') return
+            const changedPaths = JSON.stringify(getLibraryPaths(updated)) !== JSON.stringify(getLibraryPaths(editingLibrary))
+            const startedOnline = updated.adult_online_scrape && updated.auto_scrape_metadata &&
+              useServerProfileStore.getState().capability('adult_scraper').enabled &&
+              !(onlineBeforeEdit.current && editingLibrary.adult_online_scrape && editingLibrary.auto_scrape_metadata)
+            if (editingLibrary.content_mode !== 'jav' || changedPaths || startedOnline) void handleScan(updated.id)
+          }}
+        />
+      )}
     </>
   )
 }
@@ -390,7 +399,7 @@ function LibraryRow({
           <div className="nv-library-card-copy">
             <h3 className="nv-library-card-title">{library.name}</h3>
             <p className="nv-library-card-meta">
-              {typeConfig.label}{typeof library.media_count === 'number' ? ` · ${library.media_count} 部影片` : ''}
+              {typeConfig.label}{library.content_mode === 'jav' ? ' · 番号匹配 · 私密' : library.is_private ? ' · 私密' : ''}{typeof library.media_count === 'number' ? ` · ${library.media_count} 部影片` : ''}
               {!isScanning && !isDeleting && !failure && (library.last_scan
                 ? ` · 已更新 ${new Date(library.last_scan).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
                 : ' · 尚未更新')}
@@ -404,6 +413,7 @@ function LibraryRow({
             <RefreshCw size={14} aria-hidden="true" className={isScanning ? 'animate-spin' : undefined} />
             更新影片
           </Button>
+          {library.content_mode === 'jav' && <DirectoryToolsButton library={library} iconOnly disabled={isDeleting || isScanning} />}
           <div className="relative">
             <Button variant="ghost" size="sm" iconOnly onClick={onMenu} disabled={isDeleting} aria-label="更多操作" aria-expanded={activeMenu} aria-haspopup="true">
               <MoreHorizontal size={16} aria-hidden="true" />

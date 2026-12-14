@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { streamApi } from '@/api'
+import { javCatalogApi, streamApi } from '@/api'
 import type { MediaPerson } from '@/types'
 import { PersonCard } from '@/ui'
 import { Users } from 'lucide-react'
@@ -10,6 +10,7 @@ import DetailSectionTitle from './DetailSectionTitle'
 interface CastGridProps {
   persons: MediaPerson[]
   initialCount?: number
+  javLibraryId?: string
 }
 
 function useRoleLabel() {
@@ -26,7 +27,7 @@ function useRoleLabel() {
 
 const rolePriority: Record<string, number> = { director: 0, writer: 1, actor: 2 }
 
-export default function CastGrid({ persons }: CastGridProps) {
+export default function CastGrid({ persons, javLibraryId }: CastGridProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const getRoleLabel = useRoleLabel()
@@ -49,8 +50,9 @@ export default function CastGrid({ persons }: CastGridProps) {
   }, [persons])
 
   const handleCardClick = useCallback((person: MediaPerson) => {
-    if (person.person_id) navigate(`/person/${person.person_id}`)
-  }, [navigate])
+    const query = javLibraryId && person.role === 'actor' ? `?jav_library=${encodeURIComponent(javLibraryId)}` : ''
+    if (person.person_id) navigate(`/person/${person.person_id}${query}`)
+  }, [navigate, javLibraryId])
 
   if (sortedPersons.length === 0) {
     return null
@@ -78,9 +80,12 @@ export default function CastGrid({ persons }: CastGridProps) {
               key={mediaPerson.id}
               name={person?.name || t('castGrid.unknown')}
               subtitle={subtitle}
+              fullPortrait={Boolean(javLibraryId && mediaPerson.role === 'actor')}
               imageSrc={import.meta.env.MODE === 'demo'
                 ? person?.profile_url
-                : person?.id ? streamApi.getPersonProfileUrl(person.id) : null}
+                : javLibraryId && mediaPerson.role === 'actor'
+                  ? javCatalogApi.idolAvatarUrl(mediaPerson.person_id, undefined, javLibraryId)
+                  : person?.id ? streamApi.getPersonProfileUrl(person.id) : null}
               onClick={() => handleCardClick(mediaPerson)}
               ariaLabel={`${person?.name || t('castGrid.unknown')} · ${roleLabel}`}
             />

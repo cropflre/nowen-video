@@ -6,8 +6,6 @@ import { useToast } from '@/components/Toast'
 import { useDialog } from '@/components/Dialog'
 import AIAssistant, { AIAssistantButton, AIAssistantPanel } from '@/components/AIAssistant'
 import ScrapeManagerPage from '@/pages/ScrapeManagerPage'
-import AdultScraperSection from '@/components/admin/AdultScraperTab'
-import AdultScraperProSection from '@/components/admin/AdultScraperPro'
 import STRMConfigSection from '@/components/admin/STRMConfigSection'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { bumpPosterVersion } from '@/stores/mediaRefresh'
@@ -32,9 +30,9 @@ import {
 } from '@/components/file-manager'
 import type { TabType, DialogType, FolderDialogType } from '@/components/file-manager'
 
+
 function resolveFileManagerTab(tab: string | null): TabType {
   if (tab === 'scrape') return 'scrape'
-  if (tab === 'adult') return 'adult'
   return 'files'
 }
 
@@ -203,11 +201,13 @@ export default function FileManagerPage() {
     finally { setFolderTreeLoading(false) }
   }, [filterLibrary])
 
-  useEffect(() => { fetchFiles() }, [fetchFiles])
-  useEffect(() => { fetchStats(); fetchLibraries() }, [fetchStats, fetchLibraries])
-  useEffect(() => { fetchFolderTree() }, [fetchFolderTree])
+  useEffect(() => { if (activeTab === 'files') fetchFiles() }, [activeTab, fetchFiles])
+  useEffect(() => { fetchLibraries() }, [fetchLibraries])
+  useEffect(() => { if (activeTab === 'files') fetchStats() }, [activeTab, fetchStats])
+  useEffect(() => { if (activeTab === 'files') fetchFolderTree() }, [activeTab, fetchFolderTree])
 
   useEffect(() => {
+    if (activeTab !== 'files') return
     const handleUpdate = () => { fetchFiles(); fetchStats() }
     const handleGlobalUpdate = () => { fetchFiles(); fetchStats(); fetchFolderTree() }
     const handleScrapeCompleted = () => {
@@ -241,7 +241,7 @@ export default function FileManagerPage() {
       off('folder_renamed', handleGlobalUpdate)
       off('folder_deleted', handleGlobalUpdate)
     }
-  }, [on, off, fetchFiles, fetchStats, fetchFolderTree])
+  }, [activeTab, on, off, fetchFiles, fetchStats, fetchFolderTree])
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => {
@@ -466,13 +466,6 @@ export default function FileManagerPage() {
         <div className="space-y-5">
           <STRMConfigSection />
           <ScrapeManagerPage embedded />
-        </div>
-      )}
-
-      {activeTab === 'adult' && (
-        <div className="space-y-5">
-          <AdultScraperSection />
-          <AdultScraperProSection />
         </div>
       )}
 

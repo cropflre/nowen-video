@@ -60,6 +60,7 @@ func buildRouter(
 		executionRepo,
 		logger,
 	)
+	taskCenterService.SetJavQueue(services.JavQueue)
 	taskActionDispatcher := service.NewTaskActionDispatcher(
 		services.ArtifactMaintenance,
 		services.ScrapeManager,
@@ -67,6 +68,7 @@ func buildRouter(
 		services.WSHub,
 		logger,
 	)
+	taskActionDispatcher.SetJavQueue(services.JavQueue)
 	taskCenterHandler := handler.NewTaskCenterHandler(taskCenterService, taskActionDispatcher, logger)
 	taskCenterHandler.SetAuditService(services.User)
 	legacyRetirementHandler := handler.NewLegacySourceRetirementHandler(

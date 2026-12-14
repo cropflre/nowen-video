@@ -11,6 +11,7 @@ import MediaCard from '@/components/MediaCard'
 import Pagination from '@/components/Pagination'
 import { Button, EmptyState, SearchField, Select, Surface, Tag as SemanticTag } from '@/components/design-system'
 import { MediaArtwork, MediaGrid } from '@/ui'
+import { parseMediaGenres } from '@/utils/format'
 import {
   X,
   Grid3X3,
@@ -361,7 +362,7 @@ export default function BrowsePage() {
     const genres = new Set<string>()
     const countries = new Set<string>()
     const collect = (genreText?: string, countryText?: string) => {
-      if (genreText) genreText.split(',').forEach((value) => { const genre = value.trim(); if (genre) genres.add(genre) })
+      parseMediaGenres(genreText).forEach((genre) => genres.add(genre))
       if (countryText) countryText.split(',').forEach((value) => { const country = value.trim(); if (country) countries.add(country) })
     }
     mixedItems.forEach((item) => {
@@ -652,7 +653,7 @@ function BrowseListItem({ item }: { item: MixedItem }) {
   const country = series?.country || media?.country || ''
   const overview = series?.overview || media?.overview || ''
   const duration = media?.duration || 0
-  const genreList = genres ? genres.split(',').map((genre: string) => genre.trim()).filter(Boolean) : []
+  const genreList = parseMediaGenres(genres)
   const visibleTags = tagsExpanded ? genreList : genreList.slice(0, 3)
   const linkTo = series ? `/series/${series.id}` : media?.series_id ? `/series/${media.series_id}` : `/media/${media?.id}`
   const posterUrl = getItemPosterUrl(item, posterVersion)

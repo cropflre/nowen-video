@@ -95,6 +95,9 @@ export interface Library {
   min_file_size: number
   metadata_lang: string
   allow_adult_content: boolean
+  content_mode?: 'standard' | 'jav'
+  is_private?: boolean
+  adult_online_scrape?: boolean
   auto_download_sub: boolean
   auto_scrape_metadata: boolean
   /**
@@ -144,6 +147,9 @@ export interface LibraryAdvancedSettings {
   min_file_size: number
   metadata_lang: string
   allow_adult_content: boolean
+  content_mode?: 'standard' | 'jav'
+  is_private?: boolean
+  adult_online_scrape?: boolean
   auto_download_sub: boolean
   auto_scrape_metadata: boolean
   /** AI 自动整理模式（默认 ai_assisted） */
@@ -166,6 +172,10 @@ export interface CreateLibraryRequest {
   min_file_size?: number
   metadata_lang?: string
   allow_adult_content?: boolean
+  content_mode?: 'standard' | 'jav'
+  is_private?: boolean
+  confirm_unprivate?: boolean
+  adult_online_scrape?: boolean
   auto_download_sub?: boolean
   auto_scrape_metadata?: boolean
   /** AI 自动整理模式（默认由后端取 ai_assisted） */
@@ -626,6 +636,8 @@ export interface LibraryInfo {
   name: string
   type: string
   path: string
+  content_mode?: 'standard' | 'jav' | string
+  is_private?: boolean
 }
 
 export interface PlaybackStatsInfo {

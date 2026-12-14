@@ -69,6 +69,17 @@ export { batchMoveApi } from './v4'
 // 番号刮削管理
 export { adultScraperApi } from './adultScraper'
 export type { AdultScraperConfig, AdultScraperSource, AdultMetadata, ParseCodeResult, PythonServiceHealth } from './adultScraper'
+export { javAdminApi, javCatalogApi } from './jav'
+export type {
+  JavWorkListItem,
+  JavWorkFileView,
+  JavWorkDetail,
+  JavFacetsResponse,
+  JavSourceDescriptor,
+  JavSourceTestResult,
+  JavPreviewResponse,
+  JavLibraryOverview,
+} from './jav'
 
 // STRM 远程流管理
 export { strmApi } from './strm'

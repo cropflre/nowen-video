@@ -55,7 +55,7 @@ func (r LiteRuntime) Manifest(cfg *config.Config) Manifest {
 			"preprocess":          unavailable("full_only"),
 			"subtitle_preprocess": unavailable("full_only"),
 			"emby_compat":         unavailable("full_only"),
-			"adult_scraper":       unavailable("full_only"),
+			"adult_scraper":       hotConfigurable(cfg.AdultScraper.Enabled, "optional"),
 			"cast":                unavailable("full_only"),
 			"music":               unavailable("full_only"),
 			"photos":              unavailable("full_only"),

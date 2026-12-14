@@ -573,7 +573,7 @@
   white-space: nowrap;
 }
 
-.nv-home-library-copy span {
+.nv-home-library-count {
   margin-top: 3px;
   color: var(--color-text-muted);
   font-family: var(--font-technical);

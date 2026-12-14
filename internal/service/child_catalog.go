@@ -46,7 +46,38 @@ func (s *ChildCatalog) Policy(userID string) (ChildPolicy, error) {
 	}
 	p.Libraries = libraryIDs(permission.AllowedLibraries)
 	if !p.ChildMode {
+		// 普通账号“全部库”默认值（AllowedLibraries==""）绝不能隐式包含私密库或番号库。
+		// 仅当系统存在私密库/番号库且该用户未显式配置允许列表时，收缩为所有非私密库列表；
+		// 若用户已获显式库授权（AllowedLibraries!=""），则遵循显式白名单。
+		if p.Libraries == nil {
+			var privateCount int64
+			if err := s.db.Model(&model.Library{}).
+				Where("is_private = ? OR LOWER(TRIM(content_mode)) = ?", true, "jav").
+				Count(&privateCount).Error; err != nil {
+				return p, err
+			}
+			if privateCount > 0 {
+				publicIDs := []string{}
+				if err := s.db.Model(&model.Library{}).
+					Where("is_private = ? AND LOWER(TRIM(COALESCE(content_mode, 'standard'))) <> ?", false, "jav").
+					Pluck("id", &publicIDs).Error; err != nil {
+					return p, err
+				}
+				p.Libraries = publicIDs
+			}
+		}
 		return p, nil
+	}
+	// 儿童账号硬隔离：无论 AllowedLibraries 是否误勾选，始终剔除私密库、番号库和允许成人内容的库。
+	if len(p.Libraries) > 0 {
+		safeIDs := []string{}
+		if err := s.db.Model(&model.Library{}).
+			Where("id IN ?", p.Libraries).
+			Where("is_private = ? AND LOWER(TRIM(COALESCE(content_mode, 'standard'))) <> ? AND allow_adult_content = ?", false, "jav", false).
+			Pluck("id", &safeIDs).Error; err != nil {
+			return p, err
+		}
+		p.Libraries = safeIDs
 	}
 	max, ok := ratingLevels[permission.MaxRatingLevel]
 	if !ok || max > ratingLevels["PG-13"] {
@@ -241,7 +272,9 @@ func (s *ChildCatalog) Libraries(p ChildPolicy) ([]model.Library, error) {
 	if len(p.Libraries) == 0 {
 		return items, nil
 	}
-	err := s.db.Where("id IN ?", p.Libraries).Find(&items).Error
+	err := s.db.Where("id IN ?", p.Libraries).
+		Where("is_private = ? AND LOWER(TRIM(COALESCE(content_mode, 'standard'))) <> ? AND allow_adult_content = ?", false, "jav", false).
+		Find(&items).Error
 	return items, err
 }
 func (s *ChildCatalog) History(p ChildPolicy, continuing bool, page, size int) ([]model.WatchHistory, int64, error) {

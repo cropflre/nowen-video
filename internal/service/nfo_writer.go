@@ -564,13 +564,10 @@ func buildAdultNFOXML(media *model.Media, meta *AdultMetadata) string {
 		sb.WriteString("  </fanart>\n")
 	}
 
-	// 类型标签
-	for _, g := range meta.Genres {
-		g = strings.TrimSpace(g)
-		if g != "" {
-			writeXMLField(&sb, "genre", g)
-			writeXMLField(&sb, "tag", g)
-		}
+	// 类型标签（4K 标签仅在本地分辨率为 4K 时保留）
+	for _, g := range model.FilterGenresByResolution(meta.Genres, media.Resolution) {
+		writeXMLField(&sb, "genre", g)
+		writeXMLField(&sb, "tag", g)
 	}
 
 	// 演员（Emby 格式）— P1：加入 thumb 支持演员头像展示

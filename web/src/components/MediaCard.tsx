@@ -126,16 +126,6 @@ export default function MediaCard({
           </Button>
         </div>
 
-        {showBadges && eyebrow && (
-          <Tag
-            tone="quality"
-            className="nv-media-card-badge absolute left-2 top-2 z-30 max-w-[calc(100%-4rem)] truncate"
-            title={eyebrow}
-          >
-            {eyebrow}
-          </Tag>
-        )}
-
         {showBadges && !isSeries && media!.resolution && (
           <Tag tone="quality" className="nv-media-card-badge absolute right-2 top-2 z-30">
             {media!.resolution}
@@ -190,6 +180,11 @@ export default function MediaCard({
             </>
           ) : null}
         </div>
+        {eyebrow && (
+          <p className="mt-0.5 truncate text-[11px] text-[var(--nv-text-tertiary)]" title={eyebrow}>
+            {eyebrow}
+          </p>
+        )}
       </div>
     </article>
   )

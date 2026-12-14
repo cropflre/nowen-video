@@ -93,6 +93,11 @@ type Services struct {
 	AICost *AICostService
 	// V7: AI 智能路由器（故障转移 / 用量监控 / 阈值预警）
 	AIRouter *AIRouter
+	// 正式版 AV / JAV 番号刮削与作品库子系统
+	JavAssets  *JavAssetService
+	JavCommit  *JavCommitService
+	JavQueue   *JavQueueService
+	JavCatalog *JavCatalogService
 }
 
 func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap.SugaredLogger) *Services {
@@ -303,7 +308,7 @@ func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap
 		Cast:                NewCastService(repos.Media, cfg, logger),
 		Bookmark:            NewBookmarkService(repos.Bookmark, repos.Media, logger),
 		Comment:             NewCommentService(repos.Comment, repos.Media, logger),
-		Danmaku:             NewDanmakuService(repos.Danmaku, repos.Media, logger),
+		Danmaku:             func() *DanmakuService { d := NewDanmakuService(repos.Danmaku, repos.Media, logger); d.SetCommentRepo(repos.Comment); return d }(),
 		Permission:          NewPermissionService(repos.UserPermission, repos.ContentRating, repos.WatchHistory, logger, repos.DB()),
 		FileWatcher:         fileWatcher,
 		NFO:                 nfoService,

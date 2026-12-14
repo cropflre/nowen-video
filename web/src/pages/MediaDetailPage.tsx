@@ -1,8 +1,9 @@
 import DetailStatusStrip from '@/components/media/DetailStatusStrip'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { adminApi, mediaApi, playlistApi, recommendApi, streamApi, userApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useServerProfileStore } from '@/stores/serverProfile'
 import { useToast } from '@/components/Toast'
 import type {
   FileDetail,
@@ -20,7 +21,9 @@ import {
   CastGrid,
   CollectionCarousel,
   HeroSection,
+  MediaDetailsSection,
   MediaDetailTechOverview,
+  MediaSynopsisSection,
   MediaTechSpecs,
   RecommendationCarousel,
   TrailerModal,
@@ -40,10 +43,15 @@ import { parseDirectMatchId } from '@/utils/parseDirectMatchId'
 import { invalidateMediaListCaches } from '@/utils/invalidateMediaCaches'
 import { ArrowLeft } from 'lucide-react'
 
+import type { JavHeroActions } from '@/components/jav/JavMediaPanel'
+
+const JavMediaPanel = lazy(() => import('@/components/jav/JavMediaPanel'))
+
 export default function MediaDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const user = useAuthStore((state) => state.user)
+  const adultScraperCap = useServerProfileStore((s) => s.capability('adult_scraper'))
   const toast = useToast()
   const { t } = useTranslation()
 
@@ -76,6 +84,7 @@ export default function MediaDetailPage() {
   const [showSubtitleManager, setShowSubtitleManager] = useState(false)
   const [showSubtitleSearch, setShowSubtitleSearch] = useState(false)
   const [showTech, setShowTech] = useState(false)
+  const [javActions, setJavActions] = useState<JavHeroActions | null>(null)
   const [matchQuery, setMatchQuery] = useState('')
   const [matchResults, setMatchResults] = useState<any[]>([])
   const [matchSearching, setMatchSearching] = useState(false)
@@ -112,6 +121,8 @@ export default function MediaDetailPage() {
     if (!id) return
     const abortController = new AbortController()
     setLoading(true)
+    setLibraryInfo(null)
+    setRecommendations([])
     setPersons([])
     setWatchProgress(null)
 
@@ -433,7 +444,9 @@ export default function MediaDetailPage() {
   }
 
   const isAdmin = user?.role === 'admin'
-  const breadcrumbLabel = media.num || media.title
+  const isJavMedia = libraryInfo?.content_mode === 'jav'
+  const canMatchByTitle = Boolean(libraryInfo) && !isJavMedia && !enhancedLoading
+  const breadcrumbLabel = media.title
   const embeddedSubtitleCount = (techSpecs?.streams || []).filter((stream) => stream.codec_type === 'subtitle').length
   const externalSubtitleCount = (() => {
     const raw = media.subtitle_paths?.trim()
@@ -497,11 +510,12 @@ export default function MediaDetailPage() {
         onScrape={handleScrape}
         onAddToPlaylist={handleAddToPlaylist}
         onShowTrailer={media.trailer_url ? () => setShowTrailer(true) : undefined}
-        onManualMatch={handleManualMatch}
-        onUnmatch={() => setShowUnmatchConfirm(true)}
-        onRefreshMetadata={handleRefreshMetadata}
+        onManualMatch={canMatchByTitle ? handleManualMatch : undefined}
+        onUnmatch={canMatchByTitle ? () => setShowUnmatchConfirm(true) : undefined}
+        onRefreshMetadata={canMatchByTitle ? handleRefreshMetadata : undefined}
         onEditMetadata={handleEditMetadata}
         onDelete={() => setShowDeleteConfirm(true)}
+        javActions={isJavMedia ? javActions : null}
       />
 
       <DetailStatusStrip media={media} watchProgress={watchProgress} isAdmin={isAdmin} />
@@ -509,9 +523,31 @@ export default function MediaDetailPage() {
       <div className="nv-detail-content-shell mx-auto w-full max-w-[var(--nv-content-max)] px-[var(--nv-page-gutter)] pb-8 pt-2">
         <div className="nv-detail-body-grid">
           <main className="nv-detail-main-column min-w-0">
+            {(media.original_plot || media.outline) && <MediaSynopsisSection media={media} />}
+            <MediaDetailsSection media={media} persons={persons} showCode={isJavMedia} />
+
+            {isJavMedia && adultScraperCap.available && (
+              <section id="jav-work" className="nv-detail-content-section">
+                <Suspense fallback={null}>
+                  <JavMediaPanel
+                    key={media.id}
+                    mediaId={media.id}
+                    libraryId={media.library_id}
+                    isJavLibrary
+                    onActionsChange={setJavActions}
+                    onRefreshMedia={() => {
+                      setPosterVersion(Date.now())
+                      bumpPosterVersion()
+                      void refreshMediaDetail(media.id)
+                    }}
+                  />
+                </Suspense>
+              </section>
+            )}
+
             {persons.length > 0 && (
               <section id="cast" className="nv-detail-content-section">
-                <CastGrid persons={persons} />
+                <CastGrid persons={persons} javLibraryId={isJavMedia ? media.library_id : undefined} />
               </section>
             )}
 

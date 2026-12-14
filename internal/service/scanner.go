@@ -1149,12 +1149,15 @@ func (s *ScannerService) scanMovieLibrary(library *model.Library) (int, error) {
 	}
 
 	// 清理失效记录：walk 正常完成后，existingPaths 里剩余的路径可能是磁盘已不存在的记录，
-	// 也可能是 AI 整理后指向虚拟化/硬链接输出目录的记录。因此必须先 stat，不能直接删除。
+	// 或者是用户更换媒体库目录后已不在当前根目录（及 AI 整理输出目录）范围内的旧目录记录。
 	staleRemoved := 0
 	if err == nil && existingPaths != nil && len(existingPaths) > 0 {
 		for stalePath := range existingPaths {
-			if _, statErr := s.statLibraryPath(stalePath); !os.IsNotExist(statErr) {
-				continue
+			outOfRoot := !isPathWithinLibraryRoots(library, stalePath)
+			if !outOfRoot {
+				if _, statErr := s.statLibraryPath(stalePath); !os.IsNotExist(statErr) {
+					continue
+				}
 			}
 			if m, findErr := s.mediaRepo.FindByFilePath(stalePath); findErr == nil && m != nil {
 				if delErr := s.mediaRepo.DeleteByID(m.ID); delErr != nil {
@@ -1162,7 +1165,11 @@ func (s *ScannerService) scanMovieLibrary(library *model.Library) (int, error) {
 					continue
 				}
 				staleRemoved++
-				s.logger.Infof("清理失效媒体记录（磁盘已不存在）: %s", stalePath)
+				if outOfRoot {
+					s.logger.Infof("清理失效媒体记录（已移出媒体库目录）: %s", stalePath)
+				} else {
+					s.logger.Infof("清理失效媒体记录（磁盘已不存在）: %s", stalePath)
+				}
 			}
 		}
 	}
@@ -1171,6 +1178,36 @@ func (s *ScannerService) scanMovieLibrary(library *model.Library) (int, error) {
 		library.Name, totalFiles, videoFiles, count, skippedExist, skippedUpdated, staleRemoved)
 
 	return count, err
+}
+
+// isPathWithinLibraryRoots 检查媒体路径是否位于媒体库当前配置的根目录（或 AI 整理输出目录）之下。
+// 当用户更换或移除媒体库目录时，即使旧目录仍在磁盘上，旧目录内的媒体也应被识别为越界记录并清理。
+func isPathWithinLibraryRoots(library *model.Library, targetPath string) bool {
+	if library == nil {
+		return true
+	}
+	roots := library.AllPaths()
+	if len(roots) == 0 {
+		return true
+	}
+	if outDir := strings.TrimSpace(library.OrganizeOutputDir); outDir != "" {
+		roots = append(roots, outDir)
+	}
+	cleanTarget := filepath.Clean(strings.TrimSpace(targetPath))
+	if cleanTarget == "" || cleanTarget == "." {
+		return false
+	}
+	for _, root := range roots {
+		cleanRoot := filepath.Clean(strings.TrimSpace(root))
+		if cleanRoot == "" || cleanRoot == "." {
+			continue
+		}
+		rel, err := filepath.Rel(cleanRoot, cleanTarget)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // ==================== P2: 并行 FFprobe 探测 ====================
@@ -1556,13 +1593,21 @@ func (s *ScannerService) scanMixedLibrary(library *model.Library) (int, error) {
 	if cleanupErr == nil && dbPathSet != nil {
 		staleRemoved := 0
 		for dbPath := range dbPathSet {
-			if _, statErr := s.statLibraryPath(dbPath); os.IsNotExist(statErr) {
-				if m, findErr := s.mediaRepo.FindByFilePath(dbPath); findErr == nil && m != nil {
-					if delErr := s.mediaRepo.DeleteByID(m.ID); delErr != nil {
-						s.logger.Warnf("删除失效媒体记录失败: %s, 错误: %v", dbPath, delErr)
-						continue
-					}
-					staleRemoved++
+			outOfRoot := !isPathWithinLibraryRoots(library, dbPath)
+			if !outOfRoot {
+				if _, statErr := s.statLibraryPath(dbPath); !os.IsNotExist(statErr) {
+					continue
+				}
+			}
+			if m, findErr := s.mediaRepo.FindByFilePath(dbPath); findErr == nil && m != nil {
+				if delErr := s.mediaRepo.DeleteByID(m.ID); delErr != nil {
+					s.logger.Warnf("删除失效媒体记录失败: %s, 错误: %v", dbPath, delErr)
+					continue
+				}
+				staleRemoved++
+				if outOfRoot {
+					s.logger.Infof("清理失效媒体记录（已移出媒体库目录）: %s", dbPath)
+				} else {
 					s.logger.Infof("清理失效媒体记录（磁盘已不存在）: %s", dbPath)
 				}
 			}
@@ -2027,13 +2072,21 @@ func (s *ScannerService) scanTVShowLibrary(library *model.Library) (int, error) 
 	if ppErr == nil && dbPathSet != nil {
 		staleRemoved := 0
 		for dbPath := range dbPathSet {
-			if _, statErr := s.statLibraryPath(dbPath); os.IsNotExist(statErr) {
-				if m, findErr := s.mediaRepo.FindByFilePath(dbPath); findErr == nil && m != nil {
-					if delErr := s.mediaRepo.DeleteByID(m.ID); delErr != nil {
-						s.logger.Warnf("删除失效媒体记录失败: %s, 错误: %v", dbPath, delErr)
-						continue
-					}
-					staleRemoved++
+			outOfRoot := !isPathWithinLibraryRoots(library, dbPath)
+			if !outOfRoot {
+				if _, statErr := s.statLibraryPath(dbPath); !os.IsNotExist(statErr) {
+					continue
+				}
+			}
+			if m, findErr := s.mediaRepo.FindByFilePath(dbPath); findErr == nil && m != nil {
+				if delErr := s.mediaRepo.DeleteByID(m.ID); delErr != nil {
+					s.logger.Warnf("删除失效媒体记录失败: %s, 错误: %v", dbPath, delErr)
+					continue
+				}
+				staleRemoved++
+				if outOfRoot {
+					s.logger.Infof("清理失效媒体记录（已移出媒体库目录）: %s", dbPath)
+				} else {
 					s.logger.Infof("清理失效媒体记录（磁盘已不存在）: %s", dbPath)
 				}
 			}

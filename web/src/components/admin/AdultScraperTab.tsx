@@ -36,6 +36,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import FileBrowser from '@/components/FileBrowser'
+import JavBrowserExtensionPanel from '@/components/jav/JavBrowserExtensionPanel'
 import { Button, Input, Surface, Tag, type TagTone } from '@/components/design-system'
 import { AdminStatus, type AdminStatusTone } from '@/components/admin/AdminPrimitives'
 
@@ -595,6 +596,8 @@ export default function AdultScraperSection() {
             </div>
           </div>
         </Surface>
+
+        <JavBrowserExtensionPanel />
 
         <CollapsibleSection
           open={showAdvanced}

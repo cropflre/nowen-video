@@ -1,11 +1,11 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Clapperboard, Moon, Search, Sun } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import Sidebar from './Sidebar'
 import PageLoader from './PageLoader'
-import { PageContainer } from './design-system'
+import { Button, PageContainer } from './design-system'
 import { NowenAtmosphere, NowenEnergyDock } from './nowen'
 import { durations, easeSmooth } from '@/lib/motion'
 import { AppShell } from '@/ui'
@@ -151,6 +151,45 @@ function MinimalToolbar() {
   )
 }
 
+class RouteErrorBoundary extends Component<
+  { routeKey: string; children: ReactNode },
+  { hasError: boolean; prevKey: string }
+> {
+  state = { hasError: false, prevKey: this.props.routeKey }
+
+  static getDerivedStateFromProps(nextProps: { routeKey: string }, prevState: { hasError: boolean; prevKey: string }) {
+    if (nextProps.routeKey !== prevState.prevKey) {
+      return { hasError: false, prevKey: nextProps.routeKey }
+    }
+    return null
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error: Error) {
+    const msg = error?.message || ''
+    if (/dynamically imported module|Loading chunk|MIME type/i.test(msg)) {
+      window.location.reload()
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
+          <p className="text-sm text-[var(--nv-text-secondary)]">页面资源已更新或加载异常，刷新即可恢复。</p>
+          <Button variant="primary" size="sm" onClick={() => window.location.reload()}>
+            立即刷新
+          </Button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 export default function Layout() {
   const location = useLocation()
   const mainRef = useRef<HTMLElement>(null)
@@ -265,9 +304,11 @@ export default function Layout() {
           className={usesLocalDetailChrome ? 'nv-page-container--detail' : 'nv-page-container--minimal'}
           style={SAFE_INLINE_STYLE}
         >
-          <Suspense fallback={<PageLoader />}>
-            <Outlet />
-          </Suspense>
+          <RouteErrorBoundary routeKey={location.pathname + location.search}>
+            <Suspense fallback={<PageLoader />}>
+              <Outlet />
+            </Suspense>
+          </RouteErrorBoundary>
         </PageContainer>
       </main>
       <NowenEnergyDock />

@@ -447,6 +447,24 @@ type AdultScraperConfig struct {
 	CookieFanza     string `mapstructure:"cookie_fanza"`
 	CookieMGStage   string `mapstructure:"cookie_mgstage"`
 	CookieFC2Hub    string `mapstructure:"cookie_fc2hub"`
+
+	// ==================== 正式版治理：只读保护、网络代理、限速与调度 ====================
+	// 默认 false：禁止直接向媒体源目录写 NFO/图片，所有资产存于应用数据目录。
+	// 仅在管理员显式导出或显式开启侧车写入时才允许写盘。
+	WriteSidecarFiles bool `mapstructure:"write_sidecar_files"`
+	// 可选 HTTP/SOCKS5 代理地址（仅用于已启用的番号数据源域名）
+	ProxyURL string `mapstructure:"proxy_url"`
+	// 全局最大并行任务数（NAS 默认 2）
+	Concurrency int `mapstructure:"concurrency"`
+	// 单次请求超时秒数（默认 15）
+	RequestTimeout int `mapstructure:"request_timeout"`
+	// 暂时性错误最大额外重试次数（默认 2）
+	MaxRetries int `mapstructure:"max_retries"`
+	// 定时调度持久化配置
+	SchedulerEnabled    bool     `mapstructure:"scheduler_enabled"`
+	SchedulerHour       int      `mapstructure:"scheduler_hour"`
+	SchedulerMinute     int      `mapstructure:"scheduler_minute"`
+	SchedulerLibraryIDs []string `mapstructure:"scheduler_library_ids"`
 }
 
 // StorageConfig 存储配置（支持本地、WebDAV、网盘等多种存储后端）
@@ -941,12 +959,22 @@ func setDefaults() {
 	viper.SetDefault("adult_scraper.javdb_url", "")
 	viper.SetDefault("adult_scraper.python_service_url", "")
 	viper.SetDefault("adult_scraper.python_service_api_key", "")
-	viper.SetDefault("adult_scraper.auto_start_python", true)
+	viper.SetDefault("adult_scraper.auto_start_python", false)
 	viper.SetDefault("adult_scraper.python_executable", "")
 	viper.SetDefault("adult_scraper.python_service_dir", "scripts/adult-scraper")
 	viper.SetDefault("adult_scraper.min_request_interval", 1500)
 	viper.SetDefault("adult_scraper.max_request_interval", 3000)
 	viper.SetDefault("adult_scraper.field_priority", map[string][]string{})
+	viper.SetDefault("adult_scraper.write_sidecar_files", false)
+	viper.SetDefault("adult_scraper.proxy_url", "")
+	viper.SetDefault("adult_scraper.concurrency", 2)
+	viper.SetDefault("adult_scraper.request_timeout", 15)
+	viper.SetDefault("adult_scraper.max_retries", 2)
+	viper.SetDefault("adult_scraper.enable_translate", false)
+	viper.SetDefault("adult_scraper.scheduler_enabled", false)
+	viper.SetDefault("adult_scraper.scheduler_hour", 3)
+	viper.SetDefault("adult_scraper.scheduler_minute", 30)
+	viper.SetDefault("adult_scraper.scheduler_library_ids", []string{})
 
 	// ---- 旧版兼容默认值（当使用扁平 key 时） ----
 	viper.SetDefault("port", 8080)
@@ -1360,6 +1388,15 @@ func (c *Config) SaveAdultScraperConfig() error {
 	viper.Set("adult_scraper.cookie_fanza", ac.CookieFanza)
 	viper.Set("adult_scraper.cookie_mgstage", ac.CookieMGStage)
 	viper.Set("adult_scraper.cookie_fc2hub", ac.CookieFC2Hub)
+	viper.Set("adult_scraper.write_sidecar_files", ac.WriteSidecarFiles)
+	viper.Set("adult_scraper.proxy_url", ac.ProxyURL)
+	viper.Set("adult_scraper.concurrency", ac.Concurrency)
+	viper.Set("adult_scraper.request_timeout", ac.RequestTimeout)
+	viper.Set("adult_scraper.max_retries", ac.MaxRetries)
+	viper.Set("adult_scraper.scheduler_enabled", ac.SchedulerEnabled)
+	viper.Set("adult_scraper.scheduler_hour", ac.SchedulerHour)
+	viper.Set("adult_scraper.scheduler_minute", ac.SchedulerMinute)
+	viper.Set("adult_scraper.scheduler_library_ids", ac.SchedulerLibraryIDs)
 
 	return c.saveConfig()
 }

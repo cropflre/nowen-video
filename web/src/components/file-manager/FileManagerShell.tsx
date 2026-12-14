@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { FolderOpen, Globe, History, RefreshCw, ShieldAlert } from 'lucide-react'
+import { FolderOpen, Globe, History, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/design-system'
 import type { TabType } from './constants'
 
@@ -18,7 +18,6 @@ const tabs: Array<{
 }> = [
   { value: 'files', label: '文件列表', icon: <FolderOpen size={15} aria-hidden="true" /> },
   { value: 'scrape', label: '刮削任务', icon: <Globe size={15} aria-hidden="true" /> },
-  { value: 'adult', label: '\u6210\u4eba\u522e\u524a', icon: <ShieldAlert size={15} aria-hidden="true" /> },
 ]
 
 export default function FileManagerShell({

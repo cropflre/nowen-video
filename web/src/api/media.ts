@@ -34,8 +34,8 @@ export const mediaApi = {
   recentAggregated: (limit = 20) =>
     api.get<AggregatedRecentResponse>('/media/recent/aggregated', { params: { limit } }),
 
-  recentMixed: (limit = 20) =>
-    api.get<ListResponse<MixedItem>>('/media/recent/mixed', { params: { limit } }),
+  recentMixed: (limit = 20, catalog?: 'home') =>
+    api.get<ListResponse<MixedItem>>('/media/recent/mixed', { params: { limit, catalog } }),
 
   listMixed: (params: {
     page?: number
@@ -51,8 +51,8 @@ export const mediaApi = {
   }) =>
     api.get<PaginatedResponse<MixedItem> & { movie_count: number; series_count: number }>('/media/mixed', { params }),
 
-  continueWatching: (limit = 10) =>
-    api.get<ListResponse<WatchHistory>>('/media/continue', { params: { limit } }),
+  continueWatching: (limit = 10, catalog?: 'home') =>
+    api.get<ListResponse<WatchHistory>>('/media/continue', { params: { limit, catalog } }),
 
   search: (q: string, page = 1, size = 20) =>
     api.get<PaginatedResponse<Media>>('/search', { params: { q, page, size } }),
@@ -86,6 +86,9 @@ export const mediaApi = {
 
   danmaku: (id: string, limit = 200) =>
     api.get<{ data: DanmakuComment[]; total: number }>(`/media/${id}/danmaku`, { params: { limit } }),
+
+  sendDanmaku: (id: string, payload: { content: string; position: number; color?: string }) =>
+    api.post<{ data: DanmakuComment }>(`/media/${id}/danmaku`, payload),
 }
 
 // ==================== 演员 ====================

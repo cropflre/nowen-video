@@ -14,6 +14,7 @@ import (
 const (
 	TaskKindScan                      = "scan"
 	TaskKindScrape                    = "scrape"
+	TaskKindJavScrape                 = "jav_scrape"
 	TaskKindLegacyArtifactMigration   = "legacy_artifact_migration"
 	TaskKindLegacyProjectionMigration = "legacy_projection_migration"
 	TaskKindArtifactCleanup           = "artifact_cleanup"
@@ -65,7 +66,12 @@ type TaskCenterService struct {
 	library       *LibraryService
 	scrapeRepo    *repository.ScrapeTaskRepo
 	executionRepo *repository.TranscodeExecutionRepo
+	javQueue      *JavQueueService
 	logger        *zap.SugaredLogger
+}
+
+func (s *TaskCenterService) SetJavQueue(q *JavQueueService) {
+	s.javQueue = q
 }
 
 func NewTaskCenterService(
@@ -144,6 +150,17 @@ func (s *TaskCenterService) Snapshot(activeOnly bool, limit int) (*TaskCenterSna
 			task := scrapeToUnifiedTask(&rows[i])
 			if !activeOnly || isTaskActive(task.Status) {
 				tasks = append(tasks, task)
+			}
+		}
+	}
+
+	if s.javQueue != nil {
+		if javJobs, err := s.javQueue.ListJobs("", limit); err == nil {
+			for i := range javJobs {
+				task := javJobToUnifiedTask(&javJobs[i])
+				if !activeOnly || isTaskActive(task.Status) {
+					tasks = append(tasks, task)
+				}
 			}
 		}
 	}

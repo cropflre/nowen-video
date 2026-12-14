@@ -24,6 +24,8 @@ func AutoMigrateLite(db *gorm.DB, enableAI bool) error {
 		&PlaylistItem{},
 		&Bookmark{},
 		&Comment{},
+		&DanmakuComment{},
+		&JavDanmakuRebuild{},
 		&ContentRating{},
 		&UserPermission{},
 		&FamilyViewingDay{},
@@ -45,6 +47,22 @@ func AutoMigrateLite(db *gorm.DB, enableAI bool) error {
 		&VideoHighlight{},
 		&AIAnalysisTask{},
 		&CoverCandidate{},
+
+		// AV / JAV 番号刮削与作品库（正式版核心按需能力持久化表）
+		&JavWork{},
+		&JavWorkFile{},
+		&JavChangeLog{},
+		&JavScrapeJob{},
+		&JavScrapeItem{},
+		&JavAssetTask{},
+		&JavIdempotencyRecord{},
+		&JavActorProfile{},
+		&JavUserTag{},
+		&JavWorkUserTag{},
+		&JavWorkPreference{},
+		&JavEntityPreference{},
+		&JavSeriesTranslation{},
+		&JavStudioAlias{},
 	}
 
 	if enableAI {
@@ -62,5 +80,6 @@ func AutoMigrateLite(db *gorm.DB, enableAI bool) error {
 	// The safety net only adds columns to core tables that already exist. It
 	// never creates tables belonging to disabled optional modules.
 	ensureSQLiteColumns(db)
+	CleanupMismatched4KGenres(db)
 	return nil
 }

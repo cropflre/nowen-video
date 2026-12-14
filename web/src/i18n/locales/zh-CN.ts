@@ -111,6 +111,7 @@ const zhCN: Record<string, string> = {
   'home.recentlyAdded': '最近添加',
   'home.libraries': '我的片库',
   'home.libraryCount': '共 {count} 部',
+  'home.adultLibrary': '成人片库，仅限 18 岁及以上',
   'home.recommended': '为你推荐',
   'home.trending': '热门内容',
 

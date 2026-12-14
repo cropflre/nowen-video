@@ -8,6 +8,7 @@ import { AdminPageHeader } from '@/components/admin/AdminPrimitives'
 import MetadataSettings from '@/components/admin/MetadataSettings'
 import StorageTab from '@/components/admin/StorageTab'
 import UsersTab from '@/components/admin/UsersTab'
+import JavBrowserExtensionPanel from '@/components/jav/JavBrowserExtensionPanel'
 import FamilyInvite from '@/components/FamilyInvite'
 import { useTranslation } from '@/i18n'
 import type { User } from '@/types'
@@ -85,6 +86,7 @@ export default function AdminPage() {
         )}
         {view === 'ai' && (
           <>
+            <JavBrowserExtensionPanel />
             <MetadataSettings />
             <AITab />
           </>

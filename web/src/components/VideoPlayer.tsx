@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback, useState } from 'react'
+import { useRef, useEffect, useCallback, useState, useMemo } from 'react'
 import Hls from 'hls.js'
 import { shouldIgnorePlaybackShortcut, timelineKeyPosition } from '@/utils/playbackShortcuts'
 import { usePlayerStore } from '@/stores/player'
@@ -136,6 +136,101 @@ export default function VideoPlayer({
 
   const [danmakuItems, setDanmakuItems] = useState<DanmakuComment[]>([])
   const [danmakuEnabled, setDanmakuEnabled] = useState(true)
+  const [showDanmakuMenu, setShowDanmakuMenu] = useState(false)
+  const [danmakuDraft, setDanmakuDraft] = useState('')
+  const [danmakuQuery, setDanmakuQuery] = useState('')
+  const [danmakuSending, setDanmakuSending] = useState(false)
+  const [danmakuError, setDanmakuError] = useState('')
+  const danmakuListRef = useRef<HTMLDivElement>(null)
+
+  const danmakuHasMagnet = (text: string) =>
+    /(?:magnet:\?|xt=urn:btih:|\bbtih:[0-9a-z]{20,40}\b|ed2k:\/\/|thunder:\/\/)/i.test(text) ||
+    /(?:^|[\s:：/|(\[【,;，；])[0-9a-f]{40}(?:$|[\s/|)\]】.,;，。；])/i.test(text)
+
+  const danmakuSourceLabel = (source?: string) => {
+    switch ((source || '').toLowerCase()) {
+      case 'javdb':
+        return 'JavDB'
+      case 'comment':
+        return '站内评论'
+      case 'local':
+        return '实时'
+      default:
+        return '弹幕'
+    }
+  }
+
+  const danmakuLane = (id: string) => {
+    let h = 0
+    for (let i = 0; i < id.length; i += 1) {
+      h = ((h << 5) - h + id.charCodeAt(i)) | 0
+    }
+    return Math.abs(h) % 7
+  }
+
+  const sortedDanmakuItems = useMemo(
+    () =>
+      [...danmakuItems]
+        .filter((item) => item.content && !danmakuHasMagnet(item.content))
+        .sort((a, b) => (a.position || 0) - (b.position || 0)),
+    [danmakuItems],
+  )
+
+  const filteredDanmakuItems = useMemo(() => {
+    const q = danmakuQuery.trim().toLowerCase()
+    if (!q) return sortedDanmakuItems
+    return sortedDanmakuItems.filter((item) => {
+      const content = item.content.toLowerCase()
+      const author = (item.author || '').toLowerCase()
+      const posSec = Math.max(0, Math.floor(item.position || 0))
+      const mm = Math.floor(posSec / 60)
+      const ss = posSec % 60
+      const hh = Math.floor(mm / 60)
+      const timeLabel = hh > 0
+        ? `${hh}:${String(mm % 60).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
+        : `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
+      return content.includes(q) || author.includes(q) || timeLabel.includes(q)
+    })
+  }, [sortedDanmakuItems, danmakuQuery])
+
+  const scrollDanmakuToCurrent = useCallback(() => {
+    const container = danmakuListRef.current
+    if (!container || filteredDanmakuItems.length === 0) return
+    let targetIdx = filteredDanmakuItems.findIndex((item) => item.position >= currentTime - 2)
+    if (targetIdx < 0) targetIdx = filteredDanmakuItems.length - 1
+    const targetEl = container.querySelector<HTMLElement>(`[data-danmaku-idx="${targetIdx}"]`)
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [filteredDanmakuItems, currentTime])
+
+  const handleSendDanmaku = async () => {
+    const content = danmakuDraft.trim()
+    if (!content || danmakuSending) return
+    if (danmakuHasMagnet(content)) {
+      setDanmakuError('包含磁力链接的评论将自动忽略，不作为弹幕发送')
+      return
+    }
+    setDanmakuSending(true)
+    setDanmakuError('')
+    try {
+      const res = await mediaApi.sendDanmaku(mediaId, {
+        content,
+        position: Math.max(0, Math.floor(currentTime)),
+      })
+      const created = res.data?.data
+      if (created) {
+        setDanmakuItems((prev) => [...prev, created])
+        setDanmakuEnabled(true)
+      }
+      setDanmakuDraft('')
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error || '发送弹幕失败'
+      setDanmakuError(msg)
+    } finally {
+      setDanmakuSending(false)
+    }
+  }
 
   const [showSpeedMenu, setShowSpeedMenu] = useState(false)
   const [playbackRate, setPlaybackRate] = useState(1)
@@ -147,7 +242,9 @@ export default function VideoPlayer({
   const [nextCountdown, setNextCountdown] = useState<number | null>(null)
   const nextCountdownTimerRef = useRef<number>(0)
   const activeDanmaku = danmakuEnabled
-    ? danmakuItems.filter((item) => currentTime >= item.position && currentTime < item.position + 8).slice(0, 10)
+    ? danmakuItems
+        .filter((item) => !danmakuHasMagnet(item.content) && currentTime >= item.position && currentTime < item.position + 10)
+        .slice(0, 12)
     : []
   const activeSubtitleCues = activeSubtitle
     ? subtitleCues.filter(cue => currentTime >= cue.startTime && currentTime < cue.endTime)
@@ -292,7 +389,7 @@ export default function VideoPlayer({
 
   useEffect(() => {
     if (!mediaId) return
-    mediaApi.danmaku(mediaId, 200)
+    mediaApi.danmaku(mediaId, 500)
       .then((res) => setDanmakuItems((res.data.data || []).filter((item) => item.content)))
       .catch(() => setDanmakuItems([]))
   }, [mediaId])
@@ -944,14 +1041,16 @@ export default function VideoPlayer({
     setShowTranslateMenu(false)
     setShowContentSearch(false)
     setShowAudioMenu(false)
+    setShowDanmakuMenu(false)
   }
 
-  const openExclusive = (menu: 'speed' | 'subtitle' | 'cast' | 'audio' | 'quality') => {
+  const openExclusive = (menu: 'speed' | 'subtitle' | 'cast' | 'audio' | 'quality' | 'danmaku') => {
     setShowSpeedMenu(menu === 'speed' ? !showSpeedMenu : false)
     setShowSubtitleMenu(menu === 'subtitle' ? !showSubtitleMenu : false)
     setShowCastPanel(menu === 'cast' ? !showCastPanel : false)
     setShowAudioMenu(menu === 'audio' ? !showAudioMenu : false)
     setShowQuality(menu === 'quality' ? !showQuality : false)
+    setShowDanmakuMenu(menu === 'danmaku' ? !showDanmakuMenu : false)
     if (menu !== 'subtitle') setShowTranslateMenu(false)
     setShowContentSearch(false)
   }
@@ -963,7 +1062,7 @@ export default function VideoPlayer({
   )
 
 
-  const menuOpen = showQuality || showSubtitleMenu || showCastPanel || showSpeedMenu || showContentSearch || showAudioMenu
+  const menuOpen = showQuality || showSubtitleMenu || showCastPanel || showSpeedMenu || showContentSearch || showAudioMenu || showDanmakuMenu
   const controlsVisible = showControls || menuOpen || !isPlaying
 
   return (
@@ -1013,22 +1112,25 @@ export default function VideoPlayer({
       )}
 
       {activeDanmaku.length > 0 && (
-        <div className="pointer-events-none absolute left-0 right-0 top-12 z-10 h-[42%] overflow-hidden">
-          {activeDanmaku.map((item, index) => (
-            <div
-              key={item.id}
-              className="danmaku-item absolute left-full whitespace-nowrap rounded-full px-3 py-1 text-sm font-semibold shadow-lg"
-              style={{
-                top: `${(index % 7) * 14}%`,
-                color: item.color || 'var(--nv-player-text-primary)',
-                background: 'color-mix(in srgb, var(--nv-player-canvas) 68%, transparent)',
-                textShadow: '0 1px 2px rgba(0,0,0,.9)',
-                animationDelay: `${(index % 3) * .35}s`,
-              }}
-            >
-              {item.content}
-            </div>
-          ))}
+        <div className="pointer-events-none absolute left-0 right-0 top-12 z-10 h-[44%] overflow-hidden" data-testid="player-danmaku-overlay">
+          {activeDanmaku.map((item) => {
+            const lane = danmakuLane(item.id || item.content)
+            return (
+              <div
+                key={item.id}
+                className="danmaku-item absolute left-full whitespace-nowrap rounded-full px-3 py-1 text-sm font-semibold shadow-lg"
+                style={{
+                  top: `${lane * 14}%`,
+                  color: item.color || 'var(--nv-player-text-primary)',
+                  background: 'color-mix(in srgb, var(--nv-player-canvas) 68%, transparent)',
+                  textShadow: '0 1px 2px rgba(0,0,0,.9)',
+                  animationPlayState: isPlaying ? 'running' : 'paused',
+                }}
+              >
+                {item.content}
+              </div>
+            )
+          })}
         </div>
       )}
 
@@ -1227,11 +1329,198 @@ export default function VideoPlayer({
             )}
           </div>
 
-          {danmakuItems.length > 0 && (
-            <button type="button" onClick={() => setDanmakuEnabled(!danmakuEnabled)} className={clsx(PLAYER_CONTROL_CLASS, danmakuEnabled && 'border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-accent)]')} title={danmakuEnabled ? '关闭短评弹幕' : '开启短评弹幕'} aria-pressed={danmakuEnabled}>
-              <MessageCircle size={18} aria-hidden="true" />
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => openExclusive('danmaku')}
+              className={clsx(
+                PLAYER_CONTROL_CLASS,
+                'gap-1 px-2',
+                danmakuEnabled && danmakuItems.length > 0 && 'border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-accent)]',
+              )}
+              title={danmakuEnabled ? `弹幕总数（${sortedDanmakuItems.length} 条）` : '评论弹幕已关闭'}
+              aria-expanded={showDanmakuMenu}
+            >
+              <MessageCircle size={17} aria-hidden="true" />
+              {sortedDanmakuItems.length > 0 && (
+                <span className="text-[11px] font-semibold tabular-nums">{sortedDanmakuItems.length}</span>
+              )}
             </button>
-          )}
+            {showDanmakuMenu && (
+              <div
+                className={clsx(PLAYER_MENU_CLASS, 'w-[min(368px,calc(100vw-24px))] space-y-2.5 p-3')}
+                role="menu"
+                onClick={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-xs font-semibold text-[var(--nv-player-text-primary)]">
+                      全部弹幕（{danmakuQuery.trim() ? `${filteredDanmakuItems.length} / ${sortedDanmakuItems.length}` : sortedDanmakuItems.length} 条）
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {sortedDanmakuItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={scrollDanmakuToCurrent}
+                        className="rounded-full border border-[var(--nv-player-border)] bg-[var(--nv-player-control-bg)] px-2 py-0.5 text-[11px] text-[var(--nv-player-text-secondary)] transition-colors hover:border-[var(--nv-player-accent-border)] hover:text-[var(--nv-player-text-primary)]"
+                        title={`定位到当前进度 ${formatTime(currentTime)}`}
+                      >
+                        定位 {formatTime(currentTime)}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDanmakuEnabled((v) => !v)}
+                      className={clsx(
+                        'rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors',
+                        danmakuEnabled
+                          ? 'bg-[var(--nv-player-accent)] text-white'
+                          : 'bg-[var(--nv-player-control-bg)] text-[var(--nv-player-text-muted)]',
+                      )}
+                    >
+                      {danmakuEnabled ? '已开启' : '已关闭'}
+                    </button>
+                  </div>
+                </div>
+
+                {sortedDanmakuItems.length > 0 && (
+                  <div className="relative">
+                    <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--nv-player-text-faint)]" aria-hidden="true" />
+                    <input
+                      type="text"
+                      value={danmakuQuery}
+                      onChange={(e) => setDanmakuQuery(e.target.value)}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      placeholder="搜索弹幕内容、作者或时间点..."
+                      className="w-full rounded-lg border border-[var(--nv-player-border)] bg-[var(--nv-player-control-bg)] py-1.5 pl-8 pr-7 text-xs text-[var(--nv-player-text-primary)] placeholder:text-[var(--nv-player-text-faint)] focus:border-[var(--nv-player-accent)] focus:outline-none"
+                    />
+                    {danmakuQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setDanmakuQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-[var(--nv-player-text-faint)] hover:text-[var(--nv-player-text-primary)]"
+                        aria-label="清空弹幕搜索"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div
+                  ref={danmakuListRef}
+                  className="max-h-[min(270px,38vh)] space-y-1 overflow-y-auto pr-1"
+                  data-testid="player-danmaku-list"
+                >
+                  {filteredDanmakuItems.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-[var(--nv-player-border)] px-3 py-5 text-center text-xs text-[var(--nv-player-text-faint)]">
+                      {sortedDanmakuItems.length === 0
+                        ? '暂无可播放弹幕，在影片详情页发表评论或用扩展导入短评后将自动加载。'
+                        : '未找到匹配的弹幕内容'}
+                    </div>
+                  ) : (
+                    filteredDanmakuItems.map((item, idx) => {
+                      const pos = Math.max(0, item.position || 0)
+                      const isActive = currentTime >= pos && currentTime < pos + 10
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-danmaku-idx={idx}
+                          onClick={async () => {
+                            if (!await prepareChildViewing(mediaId)) return
+                            const target = Math.max(0, pos - 0.5)
+                            if (mode === 'remux' || mode === 'smart_remux') {
+                              remuxSeek(target)
+                            } else if (videoRef.current) {
+                              videoRef.current.currentTime = target
+                              if (videoRef.current.paused) void videoRef.current.play().catch(() => {})
+                            }
+                            setDanmakuEnabled(true)
+                          }}
+                          className={clsx(
+                            'group flex w-full items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors',
+                            isActive
+                              ? 'border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)]'
+                              : 'border-transparent hover:border-[var(--nv-player-border)] hover:bg-[var(--nv-player-surface-hover)]',
+                          )}
+                          title={`点击跳转到 ${formatTime(pos)}`}
+                        >
+                          <span
+                            className={clsx(
+                              'mt-0.5 shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums',
+                              isActive
+                                ? 'bg-[var(--nv-player-accent)] text-white'
+                                : 'bg-[var(--nv-player-control-bg)] text-[var(--nv-player-text-secondary)] group-hover:text-[var(--nv-player-text-primary)]',
+                            )}
+                          >
+                            {formatTime(pos)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start gap-1.5">
+                              <span
+                                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: item.color || '#ffffff' }}
+                                aria-hidden="true"
+                              />
+                              <p className="line-clamp-2 break-words text-xs leading-relaxed text-[var(--nv-player-text-primary)]">
+                                {item.content}
+                              </p>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 pl-3 text-[10px] text-[var(--nv-player-text-faint)]">
+                              <span>{danmakuSourceLabel(item.source)}</span>
+                              {item.author && <span className="truncate max-w-[110px]">· {item.author}</span>}
+                              {item.rating > 0 && <span>· ★ {item.rating.toFixed(item.rating % 1 === 0 ? 0 : 1)}</span>}
+                              {isActive && <span className="font-medium text-[var(--nv-player-accent)]">· 正在播放</span>}
+                            </div>
+                          </div>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+
+                <div className="space-y-1.5 border-t border-[var(--nv-player-border-subtle)] pt-2">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={danmakuDraft}
+                      onChange={(e) => {
+                        setDanmakuDraft(e.target.value)
+                        if (danmakuError) setDanmakuError('')
+                      }}
+                      onKeyDown={(e) => {
+                        e.stopPropagation()
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void handleSendDanmaku()
+                        }
+                      }}
+                      placeholder={`在 ${formatTime(currentTime)} 发一条实时弹幕...`}
+                      className="min-w-0 flex-1 rounded-lg border border-[var(--nv-player-border)] bg-[var(--nv-player-control-bg)] px-2.5 py-1.5 text-xs text-[var(--nv-player-text-primary)] placeholder:text-[var(--nv-player-text-faint)] focus:border-[var(--nv-player-accent)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={danmakuSending || !danmakuDraft.trim()}
+                      onClick={() => void handleSendDanmaku()}
+                      className="shrink-0 rounded-lg bg-[var(--nv-player-accent)] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                    >
+                      发送
+                    </button>
+                  </div>
+                  {danmakuError ? (
+                    <p className="text-[11px] text-[var(--nv-player-danger)]">{danmakuError}</p>
+                  ) : (
+                    <p className="text-[10px] text-[var(--nv-player-text-faint)]">
+                      点击任意弹幕可跳转到对应时间点 · 含磁力链接评论已自动忽略
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
           {!isStrm && (
             <div className="relative">

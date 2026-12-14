@@ -3,47 +3,173 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Nowen Scraper</title>
+    <title>弄文影视助手</title>
     <link rel="stylesheet" href="src/popup.css" />
   </head>
   <body>
     <main>
       <header>
-        <h1>Nowen Scraper</h1>
-        <span id="siteBadge">未读取</span>
+        <div class="brand">
+          <img class="brand-icon" src="icons/icon-48.png" width="32" height="32" alt="" />
+          <div class="brand-copy">
+            <h1>弄文影视助手</h1>
+            <span class="sub">JavBoss 风格 · 零服务端翻墙</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <span id="siteBadge">未读取</span>
+          <button id="openSettings" type="button" class="btn-secondary" aria-controls="settingsView">设置</button>
+        </div>
       </header>
 
-      <label>
-        服务地址
-        <input id="serverUrl" type="url" placeholder="http://127.0.0.1:8080" />
-      </label>
 
-      <section class="login-grid">
-        <label>
-          用户名
-          <input id="username" autocomplete="username" />
-        </label>
-        <label>
-          密码
-          <input id="password" type="password" autocomplete="current-password" />
-        </label>
-        <button id="loginBtn" type="button">登录</button>
-      </section>
+      <div id="settingsView" class="view" hidden>
+        <div class="view-heading">
+          <h2 id="settingsHeading" tabindex="-1">设置</h2>
+          <button id="backToWork" type="button" class="btn-secondary">返回刮削</button>
+        </div>
+        <section class="card" aria-label="连接设置">
+          <div class="card-title">连接设置</div>
+          <label>
+            Nowen 服务地址（支持局域网 / NAS / HTTPS）
+            <input id="serverUrl" type="url" placeholder="http://127.0.0.1:28888" />
+          </label>
 
-      <label>
-        视频文件路径
-        <input id="videoPath" placeholder="D:\\Media\\SSIS-001.mp4" />
-      </label>
-      <section id="mediaStatus" class="media-status idle">未检查刮削状态。</section>
+          <label>
+            <span class="label-row">
+              <span>浏览器扩展 API 令牌（推荐）</span>
+              <a id="openTokenPageLink" href="#" class="token-help-link">去后台一键生成 ↗</a>
+            </span>
+            <div class="inline-row">
+              <input id="apiToken" type="password" placeholder="粘贴 nvext_... 令牌" autocomplete="off" />
+              <button id="testConnBtn" type="button" class="btn-secondary">测试连接</button>
+            </div>
+          </label>
 
-      <div class="actions">
-        <button id="extractBtn" type="button">读取当前页</button>
-        <button id="importBtn" type="button">写入 NFO/图片</button>
+          <details class="alt-login">
+            <summary>或使用管理员账号密码登录</summary>
+            <div class="login-grid">
+              <label>
+                账号
+                <input id="username" autocomplete="username" />
+              </label>
+              <label>
+                密码
+                <input id="password" type="password" autocomplete="current-password" />
+              </label>
+              <button id="loginBtn" type="button" class="btn-secondary">登录</button>
+            </div>
+          </details>
+
+          <div class="toggles">
+            <label class="toggle-item">
+              <input id="enableInPageBadge" type="checkbox" checked />
+              <span>列表与详情页显示「已拥有」绿标</span>
+            </label>
+            <label class="toggle-item">
+              <input id="enableInlineImages" type="checkbox" checked />
+              <span>浏览器直传封面与头像（免服务端翻墙）</span>
+            </label>
+          </div>
+
+          <section id="connStatus" role="status" class="media-status idle">尚未测试连接。</section>
+        </section>
+        <details class="card advanced-settings">
+          <summary>镜像站点配置</summary>
+          <p class="connection-summary">按来源填镜像域名，每行一个。保存后刷新镜像页；仅申请所填站点的权限。</p>
+          <div id="mirrorFields" class="mirror-fields"></div>
+          <button id="saveMirrors" type="button" class="btn-secondary">保存镜像配置</button>
+          <p id="mirrorStatus" class="connection-summary" role="status"></p>
+        </details>
+        <details class="card advanced-settings">
+          <summary>高级：单次回填令牌</summary>
+          <label>
+            回填令牌（仅本次弹窗，不保存）
+            <input id="importToken" type="password" autocomplete="off" placeholder="后台生成的短期令牌（可选）" />
+          </label>
+        </details>
+        <pre id="settingsStatus" class="action-status" role="status"></pre>
       </div>
 
-      <section id="summary" class="summary empty">还没有读取页面。</section>
-      <pre id="status"></pre>
+      <div id="workView" class="view">
+        <p id="connectionSummary" class="connection-summary" role="status">未配置连接，点击右上角「设置」。</p>
+        <section class="card">
+          <div class="card-header-row">
+            <div class="card-title">页面抓取与回填</div>
+            <select id="writeMode" class="compact-select" aria-label="写入模式">
+              <option value="fill-missing">仅补全空字段</option>
+              <option value="replace">覆盖未锁定字段</option>
+            </select>
+          </div>
+
+          <div class="actions actions-top">
+            <button id="extractBtn" type="button">读取当前页（支持代理镜像站）</button>
+          </div>
+
+          <section id="summary" class="summary empty">
+            打开 JavDB / JavBus / Minnano-AV / AV-Wiki / 中文维基（或其代理镜像页）后点击「读取当前页」。
+          </section>
+
+          <div id="workTargetBox" class="target-box">
+            <div class="media-picker">
+              <label for="mediaPickerToggle">目标库内视频</label>
+              <button id="mediaPickerToggle" class="btn-secondary media-picker-toggle" type="button"
+                aria-expanded="false" aria-controls="mediaPickerPanel">
+                <span id="mediaPickerLabel">选择库内视频</span><span aria-hidden="true">⌄</span>
+              </button>
+              <div id="mediaPickerPanel" class="media-picker-panel" hidden>
+                <input id="mediaSearch" type="search" aria-label="搜索库内视频" placeholder="搜索番号或片名" autocomplete="off" />
+                <div id="mediaResults" class="media-picker-results" role="group" aria-label="匹配视频列表"></div>
+                <div id="mediaPickerStatus" class="connection-summary" role="status"></div>
+                <button id="mediaLoadMore" class="btn-secondary" type="button" hidden>加载更多</button>
+              </div>
+            </div>
+            <section id="mediaStatus" class="media-status idle">未检查库内收录状态。</section>
+            <div class="actions">
+              <button id="previewBtn" type="button" class="btn-secondary">预览差异</button>
+              <button id="importBtn" type="button">回填影片到 Nowen</button>
+            </div>
+            <details id="danmakuRebuild" class="danmaku-rebuild">
+              <summary>JavDB 弹幕管理</summary>
+              <p class="connection-summary">普通回填只补充或更新；重建只替换当前影片的 JavDB 弹幕，不动站内评论和手发弹幕。</p>
+              <button id="danmakuRebuildPreview" type="button" class="btn-secondary">预览重建 JavDB 弹幕</button>
+              <div id="danmakuRebuildPlan" class="danmaku-rebuild-plan" hidden>
+                <div id="danmakuRebuildCounts"></div>
+                <label id="danmakuPartialLabel" class="toggle-item" hidden>
+                  <input id="danmakuPartial" type="checkbox" />
+                  <span>抓取可能不完整；我确认移除本次没抓到的旧短评</span>
+                </label>
+                <div class="actions">
+                  <button id="danmakuRebuildCancel" type="button" class="btn-secondary">取消</button>
+                  <button id="danmakuRebuildApply" type="button">确认重建</button>
+                </div>
+              </div>
+              <button id="danmakuRebuildUndo" type="button" class="btn-secondary" hidden>撤销上次重建</button>
+              <p id="danmakuRebuildStatus" class="connection-summary" role="status"></p>
+            </details>
+          </div>
+
+          <div id="idolTargetBox" class="target-box hidden">
+            <label>
+              匹配库内目标女优（留空则按姓名/别名自动匹配）
+              <input id="idolSearch" placeholder="输入女优姓名/中文名筛选" />
+            </label>
+            <label>
+              目标库内女优
+              <select id="idolSelect">
+                <option value="">自动按姓名 / 别名匹配</option>
+              </select>
+            </label>
+            <div class="actions actions-top">
+              <button id="importIdolBtn" type="button">一键回填女优档案与头像</button>
+            </div>
+          </div>
+        </section>
+
+        <pre id="status" class="action-status" role="status"></pre>
+      </div>
     </main>
+    <script src="src/mirrors.js"></script>
     <script src="src/popup.js"></script>
   </body>
 </html>

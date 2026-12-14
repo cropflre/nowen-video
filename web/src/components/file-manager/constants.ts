@@ -2,7 +2,7 @@ import type { Media, Library, FileManagerStats } from '@/types'
 
 // 数据源选项
 export const SOURCE_OPTIONS = [
-  { value: '', label: '自动 (TMDb)' },
+  { value: '', label: '跟随媒体库' },
   { value: 'tmdb', label: 'TMDb' },
   { value: 'bangumi', label: 'Bangumi' },
   { value: 'ai', label: 'AI增强' },
@@ -45,7 +45,7 @@ export function formatFileSize(bytes: number): string {
 }
 
 // Tab 类型
-export type TabType = 'files' | 'scrape' | 'adult'
+export type TabType = 'files' | 'scrape'
 
 // 对话框类型
 export type DialogType = 'none' | 'import' | 'batchImport' | 'scanDir' | 'edit' | 'detail' | 'rename' | 'logs'

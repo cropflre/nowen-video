@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Media, MediaPerson } from '@/types'
-import { Button, EmptyState, Tag } from '@/components/design-system'
+import { Button, EmptyState } from '@/components/design-system'
 import { ChevronDown, ChevronUp, ExternalLink, FileText, Info, Tags } from 'lucide-react'
 import clsx from 'clsx'
 import { useTranslation } from '@/i18n'
-import { formatDuration, getDisplayDurationSeconds } from '@/utils/format'
+import { formatDuration, getDisplayDurationSeconds, parseMediaGenres } from '@/utils/format'
 import DetailSectionTitle from './DetailSectionTitle'
 
 function DetailItem({ label, children }: { label: string; children: ReactNode }) {
@@ -121,21 +121,16 @@ export function MediaSynopsisSection({ media }: { media: Media }) {
  * 影片详情段：分类 chips 与紧凑定义列表。类型（genres）已移到 Hero 元信息行；
  * 演员卡片只在演职人员段出现一次，这里不再重复演员 rail。
  */
-export function MediaDetailsSection({ media, persons }: { media: Media; persons: MediaPerson[] }) {
+export function MediaDetailsSection({ media, persons, showCode = false }: { media: Media; persons: MediaPerson[]; showCode?: boolean }) {
   const { t } = useTranslation()
   // 展示用片长与 Hero 共用同一值：文件实际时长优先，缺失时用刮削片长换算。
   const displaySeconds = getDisplayDurationSeconds(media.duration, media.runtime)
 
   const directors = persons.filter((person) => person.role === 'director')
 
-  const extractedNum = (() => {
-    if (media.num) return media.num
-    const match = media.title?.match(/\b([A-Z]{2,6})-?(\d{2,5})\b/i)
-    return match ? `${match[1].toUpperCase()}-${match[2]}` : ''
-  })()
-
-  const tagList = (media.tags || '').split(',').map((value) => value.trim()).filter(Boolean)
-  const genreList = (media.genres || '').split(',').map((value) => value.trim()).filter(Boolean)
+  const extractedNum = showCode ? media.num : undefined
+  const tagList = parseMediaGenres(media.tags)
+  const genreList = parseMediaGenres(media.genres)
 
   const hasMetaTable = !!(
     extractedNum || media.maker || media.publisher || media.label || media.studio || media.release_date ||
@@ -144,18 +139,11 @@ export function MediaDetailsSection({ media, persons }: { media: Media; persons:
   )
   const hasClassifications = (tagList.length > 0 && tagList.join(',') !== genreList.join(','))
 
-  if (!(extractedNum || media.mpaa) && !hasClassifications && !hasMetaTable) return null
+  if (!hasClassifications && !hasMetaTable) return null
 
   return (
     <section id="details" className="nv-detail-content-section">
       <div className="nv-media-info divide-y divide-[var(--nv-border-subtle)] border-y border-[var(--nv-border-subtle)]">
-        {(extractedNum || media.mpaa) && (
-          <div className="nv-media-info-badges flex flex-wrap items-center gap-1.5 py-3" aria-label="媒体标识">
-            {extractedNum && <Tag>{extractedNum}</Tag>}
-            {media.mpaa && <Tag>{media.mpaa}</Tag>}
-          </div>
-        )}
-
         {hasClassifications && (
           <section className="nv-media-info-classifications grid gap-5 py-5 sm:py-6">
             {tagList.length > 0 && tagList.join(',') !== genreList.join(',') && (

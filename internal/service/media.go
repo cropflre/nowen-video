@@ -661,10 +661,12 @@ type FileDetail struct {
 
 // LibraryInfo 媒体库简要信息
 type LibraryInfo struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Type string `json:"type"`
-	Path string `json:"path"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Path        string `json:"path"`
+	ContentMode string `json:"content_mode,omitempty"`
+	IsPrivate   bool   `json:"is_private,omitempty"`
 }
 
 // PlaybackStatsInfo 播放统计信息
@@ -716,10 +718,12 @@ func (s *MediaService) GetDetailEnhanced(id string) (*MediaDetailEnhanced, error
 	if media.LibraryID != "" && s.libRepo != nil {
 		if lib, err := s.libRepo.FindByID(media.LibraryID); err == nil {
 			result.Library = &LibraryInfo{
-				ID:   lib.ID,
-				Name: lib.Name,
-				Type: lib.Type,
-				Path: lib.Path,
+				ID:          lib.ID,
+				Name:        lib.Name,
+				Type:        lib.Type,
+				Path:        lib.Path,
+				ContentMode: lib.ContentMode,
+				IsPrivate:   lib.IsPrivate,
 			}
 		}
 	}

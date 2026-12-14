@@ -242,6 +242,9 @@
 }
 
 .nv-library-manager .nv-admin-section-title { font-size: 16px; }
+.nv-library-manager.nv-admin-panel {
+  overflow: visible;
+}
 .nv-library-manager .nv-admin-panel-body { padding: 0; }
 
 .nv-library-list {
@@ -250,6 +253,7 @@
 }
 
 .nv-library-card {
+  position: relative;
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--color-glass-border);
@@ -268,6 +272,11 @@
   transform: translateY(-3px);
   border-color: var(--nv-border-hover);
   box-shadow: var(--color-shadow-hover);
+}
+
+.nv-library-card:has([aria-expanded='true']) {
+  z-index: 30;
+  transform: none;
 }
 
 .nv-library-card-main,

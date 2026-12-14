@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/nowen-video/nowen-video/internal/repository"
 	"github.com/nowen-video/nowen-video/internal/service"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
 // WebSocket升级器
@@ -25,6 +28,7 @@ type WSHandler struct {
 	auth   *service.AuthService
 	users  *service.UserService
 	hub    *service.WSHub
+	db     *gorm.DB
 	logger *zap.SugaredLogger
 }
 
@@ -61,26 +65,50 @@ func (h *WSHandler) HandleWebSocket(c *gin.Context) {
 	}
 
 	var visible func([]byte) bool
-	if catalog := requestCatalog(c); catalog != nil {
-		// Global broadcasts can include filenames and scrape titles. Deliver
-		// only events attributable to a visible library or media item.
+	if initial.Role != "admin" {
+		initialCatalog := requestCatalog(c)
+		// 非管理员绝不接收成人/番号刮削管理事件；并且每次派发动态重检库授权，确保撤权后即时失效。
 		visible = func(message []byte) bool {
-			var event struct {
-				Data struct {
-					LibraryID string `json:"library_id"`
-					MediaID   string `json:"media_id"`
-				} `json:"data"`
+			var envelope struct {
+				Type string          `json:"type"`
+				Data json.RawMessage `json:"data"`
 			}
-			if json.Unmarshal(message, &event) != nil {
+			if json.Unmarshal(message, &envelope) != nil {
 				return false
 			}
-			if event.Data.LibraryID != "" && !slices.Contains(catalog.LibraryIDs, event.Data.LibraryID) {
+			eventType := strings.ToLower(strings.TrimSpace(envelope.Type))
+			if strings.HasPrefix(eventType, "adult_") || strings.HasPrefix(eventType, "jav_") {
 				return false
 			}
-			if event.Data.MediaID != "" {
-				return catalog.CanViewMedia(event.Data.MediaID)
+			activeCatalog := initialCatalog
+			if h.db != nil {
+				policy, err := service.NewChildCatalog(h.db).Policy(uid)
+				if err != nil || policy.ChildMode {
+					return false
+				}
+				if policy.Libraries != nil {
+					activeCatalog = repository.NewLibraryCatalog(h.db, policy.Libraries)
+				} else {
+					activeCatalog = nil
+				}
 			}
-			return event.Data.LibraryID != ""
+			if activeCatalog == nil {
+				return true
+			}
+			var payload struct {
+				LibraryID string `json:"library_id"`
+				MediaID   string `json:"media_id"`
+			}
+			if json.Unmarshal(envelope.Data, &payload) != nil {
+				return false
+			}
+			if payload.LibraryID != "" && !slices.Contains(activeCatalog.LibraryIDs, payload.LibraryID) {
+				return false
+			}
+			if payload.MediaID != "" {
+				return activeCatalog.CanViewMedia(payload.MediaID)
+			}
+			return payload.LibraryID != ""
 		}
 	}
 	h.hub.RegisterClient(conn, uid, authorize, visible)

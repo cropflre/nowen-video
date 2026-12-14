@@ -55,6 +55,8 @@ type Handlers struct {
 	Storage *StorageHandler
 	// 番号刮削管理
 	AdultScraper *AdultScraperHandler
+	// 正式版 AV / JAV 管理与作品浏览处理器
+	Jav *JavHandler
 	// 智能扫描重命名
 	SmartRename *SmartRenameHandler
 	// 扫描后处理：虚拟归类与命名映射（仅 DB 层）

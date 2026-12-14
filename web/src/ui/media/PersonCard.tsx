@@ -6,6 +6,7 @@ import { MediaArtwork } from './MediaArtwork'
 export interface PersonCardProps {
   name: string
   subtitle?: string
+  fullPortrait?: boolean
   imageSrc?: string | null
   badge?: ReactNode
   onClick?: () => void
@@ -17,6 +18,7 @@ export function PersonCard({
   name,
   subtitle,
   imageSrc,
+  fullPortrait,
   badge,
   onClick,
   className,
@@ -33,10 +35,10 @@ export function PersonCard({
       <MediaArtwork
         src={imageVersion}
         alt={name}
-        ratio="square"
+        ratio={fullPortrait ? 'poster' : 'square'}
         fallback={<User size={28} strokeWidth={1.4} aria-hidden="true" />}
         className="nv-person-card-artwork transition-[transform,box-shadow,border-color] duration-200 group-hover:-translate-y-[3px] group-hover:border-[var(--nv-border-hover)] group-hover:shadow-[var(--nv-shadow-card-hover)]"
-        imageClassName="transition-[filter] duration-200 group-hover:brightness-[.88]"
+        imageClassName={clsx('transition-[filter] duration-200 group-hover:brightness-[.88]', fullPortrait && '!object-contain')}
       >
         {badge && <div className="absolute left-1.5 top-1.5 z-10 max-w-[calc(100%-12px)]">{badge}</div>}
       </MediaArtwork>

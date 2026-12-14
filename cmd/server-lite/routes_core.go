@@ -210,6 +210,12 @@ func registerCoreAPI(
 	api.POST("/media/:id/comments", guardByMediaID, handlers.Comment.Create)
 	api.DELETE("/comments/:id", handlers.Comment.Delete)
 
+	// 评论弹幕播放与实时发送（自动融合站内评论与扩展导入短评，自动忽略磁力链接评论）
+	if handlers.Danmaku != nil {
+		api.GET("/media/:id/danmaku", guardByMediaID, handlers.Danmaku.ListByMedia)
+		api.POST("/media/:id/danmaku", guardByMediaID, handlers.Danmaku.Create)
+	}
+
 	api.POST("/stats/playback", handlers.Stats.RecordPlayback)
 	api.GET("/stats/me", handlers.Stats.GetUserStats)
 
@@ -218,4 +224,25 @@ func registerCoreAPI(
 	api.GET("/collections/search", handlers.Collection.SearchCollections)
 	api.GET("/collections/:id", handlers.Collection.GetCollectionDetail)
 	api.GET("/collections/:id/poster", handlers.Collection.Poster)
+
+	// ==================== AV / JAV 番号作品库浏览与受保护资源 API ====================
+	// 挂载在受保护 /api 路由组（JWT + ChildAccessGate），儿童账号白名单默认拒绝，
+	// 非管理员由服务端按授权库过滤后再计数与分页，不可见对象返回 404。
+	if handlers.Jav != nil {
+		api.GET("/jav/works", handlers.Jav.ListWorks)
+		api.GET("/jav/works/:id", handlers.Jav.GetWorkDetail)
+		api.PUT("/jav/works/:id/preference", handlers.Jav.SetWorkPreference)
+		api.PUT("/jav/works/:id/user-tags", handlers.Jav.SetWorkUserTags)
+		api.GET("/jav/by-media/:mediaId", handlers.Jav.GetWorkByMedia)
+		api.GET("/jav/facets", handlers.Jav.GetFacets)
+		api.GET("/jav/idols", handlers.Jav.ListIdols)
+		api.GET("/jav/idols/:id/avatar", handlers.Jav.ServeIdolAvatar)
+		api.GET("/jav/studios", handlers.Jav.ListStudios)
+		api.GET("/jav/series", handlers.Jav.ListSeries)
+		api.GET("/jav/prefixes", handlers.Jav.ListPrefixes)
+		api.GET("/jav/tags", handlers.Jav.ListTagFacets)
+		api.POST("/jav/user-tags", handlers.Jav.CreateUserTag)
+		api.PUT("/jav/entity-preference", handlers.Jav.SetEntityPreference)
+		api.GET("/jav/assets/:workId/:kind", handlers.Jav.ServeWorkAsset)
+	}
 }
