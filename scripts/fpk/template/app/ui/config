@@ -5,7 +5,7 @@
       "icon": "images/icon_{0}.png",
       "type": "url",
       "protocol": "",
-      "port": "8080",
+      "port": "28088",
       "url": "/",
       "allUsers": false
     }

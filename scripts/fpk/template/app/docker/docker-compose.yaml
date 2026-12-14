@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     user: "0:0"
     ports:
-      - "8080:8080"
+      - "28088:8080"
     volumes:
       - "/var/apps/nowen-video/shares/nowen-video/data:/data"
       - "/var/apps/nowen-video/shares/nowen-video/cache:/cache"

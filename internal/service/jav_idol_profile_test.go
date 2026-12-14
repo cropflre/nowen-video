@@ -1,10 +1,7 @@
 package service
 
 import (
-	"bytes"
-	"compress/gzip"
 	"net/http"
-	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -126,28 +123,16 @@ func TestCleanWikiValueAndAliases(t *testing.T) {
 }
 
 func TestOfflineIdolIndexLookupAndBackfill(t *testing.T) {
-	var fixture bytes.Buffer
-	zw := gzip.NewWriter(&fixture)
-	if _, err := zw.Write([]byte(`[{"name":"架空テスト","roman_name":"fictional test","chinese_name":"虚构测试","aliases":["虚构测试"],"birth_date":"2004-05-10","height_cm":170,"bust":100,"waist":55,"hips":90}]`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	old := offlineIdolsGZ
-	offlineIdolsGZ = fixture.Bytes()
-	offlineIdolOnce = sync.Once{}
-	t.Cleanup(func() { offlineIdolsGZ = old; offlineIdolOnce = sync.Once{}; offlineIdolIndex = nil })
-	p1 := lookupIdolProfileOffline("架空テスト")
-	if p1 == nil || p1.ChineseName != "虚构测试" || p1.HeightCM != 170 || p1.RomanName != "fictional test" {
+	p1 := lookupIdolProfileOffline("瀬戸環奈")
+	if p1 == nil || p1.ChineseName != "濑户环奈" || p1.Cup != "J" || p1.HeightCM != 170 || p1.RomanName != "kanna seto" {
 		t.Fatalf("unexpected offline lookup by jp name: %+v", p1)
 	}
-	p2 := lookupIdolProfileOffline("虚构测试")
-	if p2 == nil || p2.JapaneseName != "架空テスト" {
+	p2 := lookupIdolProfileOffline("濑户环奈")
+	if p2 == nil || p2.JapaneseName != "瀬戸環奈" {
 		t.Fatalf("unexpected offline lookup by zh name: %+v", p2)
 	}
-	p3 := lookupIdolProfileOffline("fictional test")
-	if p3 == nil {
+	p3 := lookupIdolProfileOffline("kanna seto")
+	if p3 == nil || p3.Cup != "J" {
 		t.Fatalf("unexpected offline lookup by roman name: %+v", p3)
 	}
 
@@ -160,7 +145,7 @@ func TestOfflineIdolIndexLookupAndBackfill(t *testing.T) {
 	}
 	_ = db.Create(&model.Library{ID: "lib-1", Name: "JAV", Path: "/jav", Type: "movie", ContentMode: "jav"}).Error
 	_ = db.Create(&model.Media{ID: "m-1", LibraryID: "lib-1", Title: "SONE-720", FilePath: "/jav/SONE-720.mp4"}).Error
-	_ = db.Create(&model.Person{ID: "per-1", Name: "架空テスト"}).Error
+	_ = db.Create(&model.Person{ID: "per-1", Name: "瀬戸環奈"}).Error
 	_ = db.Create(&model.MediaPerson{MediaID: "m-1", PersonID: "per-1", Role: "actor"}).Error
 
 	BackfillOfflineIdolProfiles(db)
@@ -169,7 +154,7 @@ func TestOfflineIdolIndexLookupAndBackfill(t *testing.T) {
 	if err := db.First(&prof, "person_id = ?", "per-1").Error; err != nil {
 		t.Fatalf("expected backfilled profile: %v", err)
 	}
-	if prof.ChineseName != "虚构测试" || prof.HeightCM != 170 || prof.BirthDate != "2004-05-10" {
+	if prof.ChineseName != "濑户环奈" || prof.Cup != "J" || prof.HeightCM != 170 || prof.BirthDate != "2004-05-10" {
 		t.Fatalf("unexpected backfilled profile values: %+v", prof)
 	}
 }

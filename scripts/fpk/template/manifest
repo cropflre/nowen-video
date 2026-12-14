@@ -8,3 +8,5 @@ maintainer            = Nowen
 distributor           = Nowen
 desktop_uidir         = ui
 desktop_applaunchname = nowen-video.Application
+service_port          = 28088
+checkport             = true

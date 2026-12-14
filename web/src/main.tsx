@@ -80,6 +80,21 @@ if (import.meta.env.MODE !== 'demo' && import.meta.env.MODE !== 'cloudflare' && 
   else void registerProductionServiceWorker()
 }
 
+const CHUNK_RELOAD_AT_KEY = 'nowen-chunk-reload-at'
+
+// 构建或版本升级后，旧标签页引用过期分包时触发一次自动刷新以获取最新资源清单
+window.addEventListener('vite:preloadError', () => {
+  try {
+    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_AT_KEY) || 0)
+    if (Date.now() - last > 10_000) {
+      sessionStorage.setItem(CHUNK_RELOAD_AT_KEY, String(Date.now()))
+      window.location.reload()
+    }
+  } catch {
+    window.location.reload()
+  }
+})
+
 installSubtitleTrackActivationGuard()
 
 initTheme()

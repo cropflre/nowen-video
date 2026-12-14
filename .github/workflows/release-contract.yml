@@ -99,10 +99,15 @@ jobs:
           grep -Fx "version               = $FPK_VERSION" package.manifest
           grep -Fx 'display_name          = 弄文影视' package.manifest
           grep -Fx 'platform              = all' package.manifest
+          service_port=$(awk -F ' *= *' '$1 == "service_port" { print $2 }' package.manifest)
+          test "$service_port" = 28088
+          grep -Fx 'checkport             = true' package.manifest
           tar -xOf "$PACKAGE" app.tgz > app-payload.tgz
-          tar -xOzf app-payload.tgz ui/config | jq -e '.[".url"]["nowen-video.Application"].title == "弄文影视"'
+          tar -xOzf app-payload.tgz ui/config | jq -e --arg port "$service_port" \
+            '.[".url"]["nowen-video.Application"] | .title == "弄文影视" and .port == $port'
           tar -xOzf app-payload.tgz docker/docker-compose.yaml > compose.yaml
           grep -Fx "    image: ${DOCKERHUB_REPO}:${FPK_IMAGE_TAG}" compose.yaml
+          grep -Fx "      - \"${service_port}:8080\"" compose.yaml
           if grep -Eq '^[[:space:]]*platform:' compose.yaml; then
             echo 'Compose must let Docker select the host architecture.' >&2
             exit 1
