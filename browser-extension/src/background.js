@@ -1,3 +1,5 @@
+importScripts("batch-backfill.js");
+
 const MAX_INLINE_IMAGE_BYTES = 6 * 1024 * 1024;
 
 const normalizeServerUrl = (value) => (value || "http://127.0.0.1:28888").replace(/\/+$/, "");
@@ -92,7 +94,41 @@ const collectInlineWorkAssets = async (metadata) => {
   return result;
 };
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+// Old servers signal ownership from their catalog; verify a real library entry before showing it on LTX.
+const normalizeLtxLookup = (value) => {
+  const code = String(value || "").normalize("NFKC").trim().toUpperCase();
+  const fc2 = /^FC2[-_ ]*(?:PPV[-_ ]*)?(\d{5,8})$/.exec(code);
+  if (fc2) return "FC2-PPV-" + fc2[1].replace(/^0+(?=\d)/, "");
+  const normal = /^([A-Z]{2,10}|\d{3}[A-Z]{2,6})[-_ ]?(\d{2,6})$/.exec(code);
+  if (normal) return normal[1] + "-" + normal[2].replace(/^0+(?=\d)/, "");
+  return /^\d{6}[-_]\d{2,3}$/.test(code) ? code.replace("_", "-") : "";
+};
+
+const verifyLegacyLtxOwned = async (serverUrl, token, codes, entries) => {
+  const confirmed = {};
+  const candidates = codes.filter((code) => entries[code]?.owned === true);
+  const verify = async (code) => {
+    const key = normalizeLtxLookup(code);
+    if (!key) return;
+    const response = await fetch(serverUrl + "/api/admin/adult-scraper/browser/status?q=" + encodeURIComponent(code) + "&page_size=50", {
+      headers: authHeaders(token), signal: AbortSignal.timeout(6000),
+    });
+    if (!response.ok) throw new Error("片库连接验证失败");
+    const body = await response.json();
+    if (!Array.isArray(body?.data)) throw new Error("服务端未返回库内影片");
+    // A catalog hit alone, an unrelated title or a number substring is never sufficient.
+    const match = body.data.find((item) => typeof item.media_id === "string" && item.media_id &&
+      typeof item.file_path === "string" && item.file_path && normalizeLtxLookup(item.num) === key);
+    if (match) confirmed[code] = { owned: true };
+  };
+  // Requests go only to the configured Nowen server and are limited to confirmed catalog candidates.
+  for (let index = 0; index < candidates.length; index += 4) {
+    await Promise.all(candidates.slice(index, index + 4).map(verify));
+  }
+  return confirmed;
+};
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "NOWEN_PING") {
     (async () => {
       try {
@@ -159,17 +195,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           sendResponse({ ok: true, enabled: enableInPageBadge && Boolean(token), owned: {} });
           return;
         }
+        const ltx = sender.origin === "https://ltxlib.dpdns.org";
         const res = await fetch(`${serverUrl}/api/admin/adult-scraper/browser/owned-batch`, {
           method: "POST",
           headers: authHeaders(token, { "Content-Type": "application/json" }),
-          body: JSON.stringify({ codes }),
+          body: JSON.stringify(ltx ? { codes, live_only: true } : { codes }),
         });
         if (!res.ok) {
           sendResponse({ ok: false, owned: {}, status: res.status });
           return;
         }
         const body = await res.json().catch(() => ({}));
-        sendResponse({ ok: true, enabled: true, owned: body?.data?.owned || {} });
+        const entries = body?.data?.owned || {};
+        const owned = !ltx ? entries : body?.data?.live_only === true
+          ? Object.fromEntries(codes.filter((code) => entries[code]?.owned === true).map((code) => [code, { owned: true }]))
+          : await verifyLegacyLtxOwned(serverUrl, token, codes, entries);
+        sendResponse({ ok: true, enabled: true, owned });
       } catch (err) {
         sendResponse({ ok: false, owned: {}, error: err?.message || String(err) });
       }

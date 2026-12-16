@@ -387,13 +387,27 @@ func (s *AdultScraperService) getEffectiveHTTPClient() *http.Client {
 	if timeoutSec <= 0 {
 		timeoutSec = 15
 	}
+	proxyMode := s.cfg.GetNetworkProxyMode()
 	proxyStr := strings.TrimSpace(s.cfg.AdultScraper.ProxyURL)
+	useEnvProxy := true
 	if proxyStr == "" {
-		proxyStr = strings.TrimSpace(s.cfg.Secrets.TMDbNetworkProxy)
+		switch proxyMode {
+		case "none":
+			useEnvProxy = false
+		case "auto":
+			useEnvProxy = true
+		default:
+			proxyStr = strings.TrimSpace(s.cfg.GetTMDbNetworkProxy())
+			useEnvProxy = proxyMode != "manual"
+		}
 	}
 	proxyCacheKey := proxyStr
 	if proxyCacheKey == "" {
-		proxyCacheKey = "__env__"
+		if useEnvProxy {
+			proxyCacheKey = "__env__"
+		} else {
+			proxyCacheKey = "__direct__"
+		}
 	}
 
 	s.httpMu.Lock()
@@ -407,12 +421,13 @@ func (s *AdultScraperService) getEffectiveHTTPClient() *http.Client {
 		MaxIdleConns:        16,
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     60 * time.Second,
-		Proxy:               http.ProxyFromEnvironment,
 	}
 	if proxyStr != "" {
-		if pu, err := url.Parse(proxyStr); err == nil && (pu.Scheme == "http" || pu.Scheme == "https" || pu.Scheme == "socks5") {
+		if pu, err := url.Parse(proxyStr); err == nil && (pu.Scheme == "http" || pu.Scheme == "https" || pu.Scheme == "socks5" || pu.Scheme == "socks5h") {
 			transport.Proxy = http.ProxyURL(pu)
 		}
+	} else if useEnvProxy {
+		transport.Proxy = http.ProxyFromEnvironment
 	}
 
 	client := &http.Client{

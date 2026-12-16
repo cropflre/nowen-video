@@ -26,6 +26,7 @@ func NewLiteHandlers(services *service.Services, repos *repository.Repositories,
 		logger,
 	)
 	javHandler.SetDanmakuService(danmakuSvc)
+	javHandler.SetSettingRepo(repos.SystemSetting)
 
 	return &Handlers{
 		Auth:    &AuthHandler{authService: services.Auth, serverName: cfg.Emby.ServerName, logger: logger},

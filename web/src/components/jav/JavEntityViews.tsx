@@ -1,5 +1,5 @@
 import JavIdolPortrait from './JavIdolPortrait'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   javAdminApi,
@@ -9,6 +9,7 @@ import {
   type JavStudioSummary,
 } from '@/api/jav'
 import { useAuthStore } from '@/stores/auth'
+import { useJavTranslatePrefsStore } from '@/stores/javTranslatePrefs'
 import { useToast } from '@/components/Toast'
 import {
   Button,
@@ -971,6 +972,13 @@ export function JavSeriesView({ libraryId, onSelectSeries, onSelectStudio }: Jav
   const [editSeries, setEditSeries] = useState<JavSeriesSummary | null>(null)
   const [zhName, setZhName] = useState('')
   const [busy, setBusy] = useState(false)
+  const translatePrefs = useJavTranslatePrefsStore((state) => state.prefs)
+  const loadTranslatePrefs = useJavTranslatePrefsStore((state) => state.load)
+  const autoTranslatedSeriesRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    void loadTranslatePrefs()
+  }, [loadTranslatePrefs])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -991,6 +999,31 @@ export function JavSeriesView({ libraryId, onSelectSeries, onSelectStudio }: Jav
   useEffect(() => {
     load()
   }, [load])
+
+  useEffect(() => {
+    if (!isAdmin || loading) return
+    if (!translatePrefs.series_enabled || !translatePrefs.series_auto) return
+    const missingNames = items
+      .filter((sr) => !sr.chinese_name?.trim() && sr.name?.trim() && !autoTranslatedSeriesRef.current.has(sr.name))
+      .slice(0, 24)
+      .map((sr) => sr.name)
+    if (missingNames.length === 0) return
+    missingNames.forEach((name) => autoTranslatedSeriesRef.current.add(name))
+    let cancelled = false
+    void javAdminApi
+      .translateSeriesNow(missingNames)
+      .then((res) => {
+        const translated = res.data?.data?.translated
+        if (cancelled || !translated || Object.keys(translated).length === 0) return
+        setItems((prev) =>
+          prev.map((sr) => (translated[sr.name] ? { ...sr, chinese_name: translated[sr.name] } : sr)),
+        )
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isAdmin, loading, items, translatePrefs.series_enabled, translatePrefs.series_auto])
 
   const handleToggleFav = async (sr: JavSeriesSummary) => {
     try {
@@ -1101,9 +1134,9 @@ export function JavSeriesView({ libraryId, onSelectSeries, onSelectStudio }: Jav
                   onClick={() => onSelectSeries(sr.name)}
                   className="block w-full truncate text-left text-xs font-semibold text-[var(--nv-text-primary)] hover:text-[var(--nv-action-primary)]"
                 >
-                  {sr.chinese_name || sr.name}
+                  {(translatePrefs.series_enabled && sr.chinese_name) || sr.name}
                 </button>
-                {sr.chinese_name && sr.chinese_name !== sr.name && (
+                {translatePrefs.series_enabled && sr.chinese_name && sr.chinese_name !== sr.name && (
                   <div className="truncate text-[10px] text-[var(--nv-text-tertiary)]">{sr.name}</div>
                 )}
                 {sr.studio_name && (

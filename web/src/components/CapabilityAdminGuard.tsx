@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useServerProfileStore } from '@/stores/serverProfile'
+import { useSettingsModalStore } from '@/stores/settingsModal'
 
 const HIDDEN_ATTRIBUTE = 'data-nowen-capability-hidden'
 
@@ -29,8 +30,10 @@ function restoreCapabilityHiddenControls() {
 export default function CapabilityAdminGuard() {
   const location = useLocation()
   const manifest = useServerProfileStore((state) => state.manifest)
+  const settingsOpen = useSettingsModalStore((state) => state.open)
+  const settingsSection = useSettingsModalStore((state) => state.section)
 
-  const isAdmin = location.pathname === '/admin'
+  const isAdmin = location.pathname === '/admin' || settingsOpen
   const isLite = manifest?.profile === 'lite' || manifest?.profile === 'nowen-video'
 
   useEffect(() => {
@@ -42,7 +45,7 @@ export default function CapabilityAdminGuard() {
     const apply = () => hideUnsupportedPreprocessSetting()
     apply()
 
-    const root = document.querySelector('.nv-app-body') || document.body
+    const root = document.body
     const observer = new MutationObserver(apply)
     observer.observe(root, { childList: true, subtree: true })
 
@@ -50,7 +53,7 @@ export default function CapabilityAdminGuard() {
       observer.disconnect()
       restoreCapabilityHiddenControls()
     }
-  }, [isAdmin, isLite, location.hash])
+  }, [isAdmin, isLite, location.hash, settingsOpen, settingsSection])
 
   return null
 }

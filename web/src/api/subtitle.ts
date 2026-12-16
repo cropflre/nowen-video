@@ -69,10 +69,10 @@ export const subtitleApi = {
 // ==================== 字幕在线搜索 ====================
 export const subtitleSearchApi = {
   // 搜索字幕。query 非空时表示用户手动输入的明确关键词，后端会绕过自动 hash/文件名搜索。
-  search: (mediaId: string, params: { language?: string; title?: string; year?: number; type?: string; query?: string }) =>
-    api.get<{ data: import('@/types').SubtitleSearchResult[] }>(`/subtitle/${mediaId}/search`, { params }),
+  search: (mediaId: string, params: { language?: string; title?: string; year?: number; type?: string; query?: string }, signal?: AbortSignal) =>
+    api.get<{ data: import('@/types').SubtitleSearchResult[] }>(`/subtitle/${mediaId}/search`, { params, signal }),
 
   // 下载字幕
-  download: (mediaId: string, fileId: string) =>
-    api.post<{ message: string; data: import('@/types').SubtitleDownloadResult }>(`/subtitle/${mediaId}/download`, { file_id: fileId }),
+  download: (mediaId: string, fileId: string, options?: { automatic: boolean; signal: AbortSignal }) =>
+    api.post<{ message: string; data: import('@/types').SubtitleDownloadResult }>(`/subtitle/${mediaId}/download`, { file_id: fileId, automatic: options?.automatic }, { signal: options?.signal }),
 }

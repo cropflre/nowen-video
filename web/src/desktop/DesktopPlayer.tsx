@@ -1,3 +1,7 @@
+import { useAutoSubtitle } from '@/hooks/useAutoSubtitle'
+import { useAuthStore } from '@/stores/auth'
+import { usePlayerPreferences } from '@/stores/playerPreferences'
+import { subtitleApi } from '@/api'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import {
   AudioLines,
@@ -23,6 +27,7 @@ import { usePlayerStore } from '@/stores/player'
 
 interface Props {
   streamUrl: string
+  mediaId?: string
   sessionId?: string
   title?: string
   playOptions?: PlayOptions
@@ -60,6 +65,7 @@ const PICKER_PANEL_CLASS = 'absolute bottom-[4.75rem] right-4 z-20 max-h-[min(58
 function DesktopPlayerInner(
   {
     streamUrl,
+    mediaId,
     sessionId = 'main-player',
     title,
     playOptions,
@@ -72,6 +78,9 @@ function DesktopPlayerInner(
   }: Props,
   ref: React.Ref<DesktopPlayerHandle>,
 ) {
+  const { preferences: prefs } = usePlayerPreferences()
+  const subtitlesOff = useAuthStore(state => state.user?.viewing_preferences?.subtitle_language === 'off')
+  const [manualSubtitle, setManualSubtitle] = useState(false)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const syncSurfaceRef = useRef<(() => void) | null>(null)
   const autoEnteredFullscreenRef = useRef(false)
@@ -145,6 +154,16 @@ function DesktopPlayerInner(
     [mediaInfo.tracks],
   )
 
+  const autoSubtitle = useAutoSubtitle(mediaId, ready && !!videoInfo?.duration && !manualSubtitle, true)
+  useEffect(() => {
+    if (!ready || manualSubtitle) return
+    if (subtitlesOff) void setProperty('sid', 'no')
+    else if (autoSubtitle) {
+      void command('sub-add', [subtitleApi.getExternalUrl(autoSubtitle.path), 'select', autoSubtitle.filename, autoSubtitle.language])
+        .then(scheduleMediaInfoRefresh)
+    }
+  }, [autoSubtitle, ready, manualSubtitle, subtitlesOff, setProperty, command, scheduleMediaInfoRefresh])
+
   useImperativeHandle(ref, (): DesktopPlayerHandle => ({
     async play() {
       await setProperty('pause', 'no')
@@ -170,6 +189,7 @@ function DesktopPlayerInner(
       setMuted(value)
     },
     async setSubtitle(sid) {
+      setManualSubtitle(true)
       await setProperty('sid', String(sid))
       scheduleMediaInfoRefresh()
     },
@@ -235,7 +255,13 @@ function DesktopPlayerInner(
   }, [sessionId])
 
   useEffect(() => {
-    if (!desktop.isDesktop) return
+    if (!desktop.isDesktop || !prefs.mpvOnTop || !ready) return
+    void desktop.windowSetAlwaysOnTop(true)
+    return () => { void desktop.windowSetAlwaysOnTop(false) }
+  }, [prefs.mpvOnTop, ready])
+
+  useEffect(() => {
+    if (!desktop.isDesktop || !prefs.mpvFullscreen) return
     let active = true
 
     ;(async () => {
@@ -261,7 +287,7 @@ function DesktopPlayerInner(
         usePlayerStore.getState().setFullscreen(false)
       }
     }
-  }, [])
+  }, [prefs.mpvFullscreen])
 
   useEffect(() => {
     if (!ready || !surfaceRef.current || !desktop.isDesktop) return
@@ -436,6 +462,7 @@ function DesktopPlayerInner(
   }, [command, resetHideTimer])
 
   const selectTrack = useCallback(async (kind: 'audio' | 'subtitle', trackId: number | 'no') => {
+    if (kind === 'subtitle') setManualSubtitle(true)
     await setProperty(kind === 'audio' ? 'aid' : 'sid', String(trackId))
     scheduleMediaInfoRefresh()
     setPicker(null)

@@ -145,12 +145,12 @@ export default function JavSourceSettings() {
 
       {advTab === 'network' && (
         <div className="space-y-4 text-xs">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[var(--nv-text-secondary)]">HTTP/SOCKS5 代理（仅发往启用源）</label>
+              <label className="mb-1 block text-[var(--nv-text-secondary)]">独立代理覆盖（留空跟随「网络与代理」）</label>
               <Input
                 defaultValue={config.proxy_url}
-                placeholder="http://127.0.0.1:7890"
+                placeholder="留空跟随全局代理"
                 onBlur={(e) => saveConfigPatch({ proxy_url: e.target.value })}
               />
             </div>

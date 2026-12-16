@@ -16,15 +16,15 @@
 //   仅在「成功」分支调用，失败/取消不调用。
 // ------------------------------------------------------------
 
-import { invalidatePageCachePrefix } from '@/hooks/usePageCache'
+import { invalidatePageCachePrefix, revalidatePageCachePrefix } from '@/utils/pageCache'
 
 /**
  * 失效所有可能展示该媒体/剧集的列表页缓存。
  * 下次进入对应页面时会自动重新拉取最新数据。
  */
 export function invalidateMediaListCaches() {
-  // 首页（最近添加 / 推荐 / 继续观看）
-  invalidatePageCachePrefix('home:')
+  // 翻译设置弹窗打开时首页仍挂载，保留当前内容并立即刷新推荐和片单。
+  revalidatePageCachePrefix('home:')
   // 浏览页（按分类/筛选）
   invalidatePageCachePrefix('browse:')
   // 合集页

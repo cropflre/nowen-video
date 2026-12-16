@@ -1,3 +1,6 @@
+import ShortcutHint from './player/ShortcutHint'
+import { usePlayerPreferences } from '@/stores/playerPreferences'
+import { playerAction } from '@/utils/playerPreferences'
 import { useAuthStore } from '@/stores/auth'
 import { shouldIgnorePlaybackShortcut, timelineKeyPosition } from '@/utils/playbackShortcuts'
 /**
@@ -65,13 +68,14 @@ export default function WebCodecsPlayerShell({
   onFallback,
 }: WebCodecsPlayerShellProps) {
   const playerRef = useRef<WebCodecsPlayerHandle>(null)
+  const { preferences: prefs } = usePlayerPreferences()
   const containerRef = useRef<HTMLDivElement>(null)
   const controlsTimerRef = useRef<number>(0)
 
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(knownDuration || 0)
-  const [volume, setVolume] = useState(1)
+  const [volume, setVolume] = useState(prefs.webVolume / 100)
   const [muted, setMuted] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [showControls, setShowControls] = useState(true)
@@ -207,41 +211,22 @@ export default function WebCodecsPlayerShell({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (shouldIgnorePlaybackShortcut(e)) return
-      if (e.target instanceof HTMLInputElement) return
-      switch (e.code) {
-        case 'Space':
-          e.preventDefault()
-          togglePlay()
-          break
-        case 'ArrowLeft':
-          e.preventDefault()
-          seek(-10)
-          break
-        case 'ArrowRight':
-          e.preventDefault()
-          seek(10)
-          break
-        case 'ArrowUp':
-          e.preventDefault()
-          handleVolumeChange(Math.min(1, volume + 0.1))
-          break
-        case 'ArrowDown':
-          e.preventDefault()
-          handleVolumeChange(Math.max(0, volume - 0.1))
-          break
-        case 'KeyM':
-          e.preventDefault()
-          toggleMute()
-          break
-        case 'KeyF':
-          e.preventDefault()
-          toggleFullscreen()
-          break
+      const action = playerAction(e, prefs.bindings)
+      if (!action) return
+      e.preventDefault()
+      switch (action) {
+        case 'play': togglePlay(); break
+        case 'rewind': seek(-prefs.seekStep); break
+        case 'forward': seek(prefs.seekStep); break
+        case 'louder': handleVolumeChange(Math.min(1, volume + 0.1)); break
+        case 'quieter': handleVolumeChange(Math.max(0, volume - 0.1)); break
+        case 'mute': toggleMute(); break
+        case 'fullscreen': toggleFullscreen(); break
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, seek, handleVolumeChange, toggleMute, toggleFullscreen, volume])
+  }, [togglePlay, seek, handleVolumeChange, toggleMute, toggleFullscreen, volume, prefs])
 
   return (
     <div
@@ -266,6 +251,7 @@ export default function WebCodecsPlayerShell({
         />
       </div>
 
+      <ShortcutHint playing={isPlaying} />
       {nextCountdown !== null && nextTitle && (
         <div className="absolute bottom-24 right-4 z-40 w-[min(22rem,calc(100vw-2rem))] rounded-[var(--nv-player-radius-panel)] border border-[var(--nv-player-border)] bg-[var(--nv-player-surface)] p-4 shadow-[var(--nv-player-shadow)] backdrop-blur-xl">
           <p className="text-xs text-[var(--nv-player-text-tertiary)]">即将播放</p>
@@ -309,7 +295,7 @@ export default function WebCodecsPlayerShell({
               {title}
             </h2>
             <div className="nv-player-mode flex shrink-0 items-center gap-1">
-              <Tag tone="brand" className="text-[10px]"><Cpu size={10} aria-hidden="true" /> WebCodecs 硬解</Tag>
+              {prefs.showMode && <Tag tone="brand" className="text-[10px]"><Cpu size={10} aria-hidden="true" /> WebCodecs 硬解</Tag>}
               {playbackRate !== 1 && <Tag tone="quality" className="text-[10px]">{playbackRate}x</Tag>}
             </div>
           </div>
@@ -319,7 +305,7 @@ export default function WebCodecsPlayerShell({
           className="progress-bar group/progress"
           onClick={handleProgressClick}
           onKeyDown={(event) => {
-            const target = timelineKeyPosition(event.key, currentTime, displayDuration)
+            const target = timelineKeyPosition(event.key, currentTime, displayDuration, prefs.seekStep)
             if (target === null) return
             event.preventDefault()
             playerRef.current?.seek(target)
@@ -346,10 +332,10 @@ export default function WebCodecsPlayerShell({
           <button type="button" onClick={togglePlay} className={CONTROL_CLASS} aria-label={isPlaying ? '暂停' : '播放'}>
             {isPlaying ? <Pause size={22} aria-hidden="true" /> : <Play size={22} aria-hidden="true" />}
           </button>
-          <button type="button" onClick={() => seek(-10)} className={CONTROL_CLASS} aria-label="后退 10 秒">
+          <button type="button" onClick={() => seek(-prefs.seekStep)} className={CONTROL_CLASS} aria-label={`后退 ${prefs.seekStep} 秒`}>
             <SkipBack size={18} aria-hidden="true" />
           </button>
-          <button type="button" onClick={() => seek(10)} className={CONTROL_CLASS} aria-label="前进 10 秒">
+          <button type="button" onClick={() => seek(prefs.seekStep)} className={CONTROL_CLASS} aria-label={`前进 ${prefs.seekStep} 秒`}>
             <SkipForward size={18} aria-hidden="true" />
           </button>
 

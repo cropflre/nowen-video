@@ -780,6 +780,8 @@ export interface TMDbImageInfo {
 }
 
 // ==================== 系统全局设置 ====================
+export type NetworkProxyMode = 'auto' | 'manual' | 'none'
+
 export interface SystemSettings {
   enable_gpu_transcode: boolean
   gpu_fallback_cpu: boolean
@@ -789,6 +791,12 @@ export interface SystemSettings {
   auto_preprocess_on_scan: boolean   // 扫描后自动触发预处理
   auto_transcode_on_play: boolean    // 播放时自动触发转码
   prefer_direct_play: boolean        // 优先直接播放（禁用自动转码）
+  allow_lan_access?: boolean         // 允许局域网设备访问
+  network_proxy_mode?: NetworkProxyMode // 全局代理模式
+  lan_addresses?: string[]           // 局域网访问地址列表
+  server_port?: number               // 服务监听端口
+  env_proxy_detected?: string        // 检测到的环境变量代理
+  is_local_request?: boolean         // 当前请求是否来自本机回环地址
 }
 
 // ==================== 豆瓣数据源 ====================

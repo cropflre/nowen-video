@@ -1,3 +1,7 @@
+import { useAutoSubtitle } from '@/hooks/useAutoSubtitle'
+import ShortcutHint from './player/ShortcutHint'
+import { usePlayerPreferences } from '@/stores/playerPreferences'
+import { playerAction } from '@/utils/playerPreferences'
 import { useRef, useEffect, useCallback, useState, useMemo } from 'react'
 import Hls from 'hls.js'
 import { shouldIgnorePlaybackShortcut, timelineKeyPosition } from '@/utils/playbackShortcuts'
@@ -26,22 +30,35 @@ import {
   Languages,
   Search,
   MessageCircle,
+  Palette,
 } from 'lucide-react'
 import clsx from 'clsx'
 import CastPanel from './CastPanel'
 import PlaybackFailure from './player/PlaybackFailure'
+import CaptionStyleEditor from './player/CaptionStyleEditor'
 import { prepareChildViewing } from '@/hooks/useChildViewing'
 import SubtitleSearchPanel from './SubtitleSearchPanel'
 import SubtitleContentSearch from './SubtitleContentSearch'
 import { Tag } from '@/components/design-system'
 import { subtitleMatchesLanguage } from '@/utils/viewing'
 import { parseWebVtt, type ParsedSubtitleCue } from '@/utils/webVtt'
+import {
+  DANMAKU_STYLE_STORAGE_KEY,
+  DEFAULT_DANMAKU_APPEARANCE,
+  DEFAULT_SUBTITLE_APPEARANCE,
+  SUBTITLE_STYLE_STORAGE_KEY,
+  hexToRgba,
+  loadCaptionAppearance,
+  saveCaptionAppearance,
+  type CaptionAppearance,
+} from '@/utils/playerCaptionStyle'
 
 interface VideoPlayerProps {
   src: string
   mode?: 'direct' | 'hls' | 'remux' | 'smart_remux'
   mediaId: string
   title?: string
+  modeLabel?: string
   startPosition?: number
   onRetry?: () => void
   onBack?: () => void
@@ -66,6 +83,7 @@ export default function VideoPlayer({
   mode = 'hls',
   mediaId,
   title,
+  modeLabel,
   startPosition = 0,
   onRetry,
   onBack,
@@ -81,6 +99,7 @@ export default function VideoPlayer({
   const subtitleLanguage = useAuthStore((state) => state.user?.viewing_preferences?.subtitle_language || 'auto')
   const videoRef = useRef<HTMLVideoElement>(null)
   const hlsRef = useRef<Hls | null>(null)
+  const { preferences: prefs } = usePlayerPreferences()
   const containerRef = useRef<HTMLDivElement>(null)
   const controlsTimerRef = useRef<number>(0)
   const progressReportRef = useRef<number>(0)
@@ -119,6 +138,10 @@ export default function VideoPlayer({
   const [subtitleCues, setSubtitleCues] = useState<ParsedSubtitleCue[]>([])
   const subtitleLoadControllerRef = useRef<AbortController | null>(null)
   const userDisabledSubtitleRef = useRef(subtitleLanguage === 'off')
+  const [autoReady, setAutoReady] = useState(false)
+  const [started, setStarted] = useState(false)
+  const initialVolume = useRef<number | null>(prefs.webVolume / 100)
+  const [manualSubtitle, setManualSubtitle] = useState(false)
   const subtitlePreferenceRef = useRef(subtitleLanguage)
   const [showCastPanel, setShowCastPanel] = useState(false)
 
@@ -141,7 +164,25 @@ export default function VideoPlayer({
   const [danmakuQuery, setDanmakuQuery] = useState('')
   const [danmakuSending, setDanmakuSending] = useState(false)
   const [danmakuError, setDanmakuError] = useState('')
+  const [showDanmakuStyle, setShowDanmakuStyle] = useState(false)
+  const [showSubtitleStyle, setShowSubtitleStyle] = useState(false)
+  const [danmakuAppearance, setDanmakuAppearance] = useState<CaptionAppearance>(() =>
+    loadCaptionAppearance(DANMAKU_STYLE_STORAGE_KEY, DEFAULT_DANMAKU_APPEARANCE),
+  )
+  const [subtitleAppearance, setSubtitleAppearance] = useState<CaptionAppearance>(() =>
+    loadCaptionAppearance(SUBTITLE_STYLE_STORAGE_KEY, DEFAULT_SUBTITLE_APPEARANCE),
+  )
   const danmakuListRef = useRef<HTMLDivElement>(null)
+
+  const updateDanmakuAppearance = useCallback((next: CaptionAppearance) => {
+    setDanmakuAppearance(next)
+    saveCaptionAppearance(DANMAKU_STYLE_STORAGE_KEY, next)
+  }, [])
+
+  const updateSubtitleAppearance = useCallback((next: CaptionAppearance) => {
+    setSubtitleAppearance(next)
+    saveCaptionAppearance(SUBTITLE_STYLE_STORAGE_KEY, next)
+  }, [])
 
   const danmakuHasMagnet = (text: string) =>
     /(?:magnet:\?|xt=urn:btih:|\bbtih:[0-9a-z]{20,40}\b|ed2k:\/\/|thunder:\/\/)/i.test(text) ||
@@ -362,29 +403,32 @@ export default function VideoPlayer({
 
   useEffect(() => {
     if (!mediaId) return
-    subtitleApi.getTracks(mediaId).then((res) => {
+    let active = true
+    const tracks = subtitleApi.getTracks(mediaId).then((res) => {
       const data = res.data.data
-      if (data) {
-        setEmbeddedSubs(data.embedded || [])
-        setExternalSubs(data.external || [])
-      }
-    }).catch(() => {})
+      if (!active || !data) return false
+      setEmbeddedSubs(data.embedded || [])
+      setExternalSubs(data.external || [])
+      return true
+    }).catch(() => false)
 
-    subtitleApi.getAIStatus(mediaId).then((res) => {
+    const ai = subtitleApi.getAIStatus(mediaId).then((res) => {
       const data = res.data.data
-      if (data && data.status !== 'none') {
+      if (active && data && data.status !== 'none') {
         setAiSubtitleStatus(data)
         if (data.status === 'extracting' || data.status === 'transcribing' || data.status === 'converting') setAiGenerating(true)
       }
     }).catch(() => {})
 
-    subtitleApi.listTranslated(mediaId).then((res) => {
-      if (Array.isArray(res.data.data)) setTranslatedSubs(res.data.data)
+    const translations = subtitleApi.listTranslated(mediaId).then((res) => {
+      if (active && Array.isArray(res.data.data)) setTranslatedSubs(res.data.data)
     }).catch(() => {})
+    void Promise.all([tracks, ai, translations]).then(([ok]) => { if (active && ok) setAutoReady(true) })
 
     subtitlePreprocessApi.getMediaStatus(mediaId).then((res) => {
-      if (res.data.data) setSubtitlePreprocessStatus(res.data.data)
+      if (active && res.data.data) setSubtitlePreprocessStatus(res.data.data)
     }).catch(() => {})
+    return () => { active = false }
   }, [mediaId])
 
   useEffect(() => {
@@ -394,7 +438,8 @@ export default function VideoPlayer({
       .catch(() => setDanmakuItems([]))
   }, [mediaId])
 
-  const loadSubtitle = useCallback((type: string, id: string) => {
+  const loadSubtitle = useCallback((type: string, id: string, manual = true) => {
+    if (manual) setManualSubtitle(true)
     const video = videoRef.current
     if (!video) return
     subtitleLoadControllerRef.current?.abort()
@@ -483,48 +528,45 @@ export default function VideoPlayer({
     subtitlePreferenceRef.current = subtitleLanguage
     // Account preferences may arrive after the player has mounted. Clear the
     // previous request and track before applying the newly loaded language.
-    loadSubtitle('off', '')
+    setManualSubtitle(false)
+    loadSubtitle('off', '', false)
     userDisabledSubtitleRef.current = subtitleLanguage === 'off'
   }, [subtitleLanguage, loadSubtitle])
 
-  const autoSelectSubtitle = useCallback(() => {
-    if (subtitleLanguage === 'off') { loadSubtitle('off', ''); return }
-    if (subtitleLanguage !== 'auto') {
-      const external = externalSubs.find((track) => subtitleMatchesLanguage(`${track.language} ${track.filename}`, subtitleLanguage))
-      if (external) { loadSubtitle('external', external.path); return }
-      const embedded = embeddedSubs.find((track) => !track.bitmap && subtitleMatchesLanguage(`${track.language} ${track.title}`, subtitleLanguage))
-      if (embedded) { loadSubtitle('embedded', String(embedded.index)); return }
-      const translated = translatedSubs.find((track) => subtitleMatchesLanguage(track.language, subtitleLanguage))
-      if (translated) loadSubtitle('translated', translated.language)
-      return
-    }
-    if (externalSubs.length > 0) {
-      loadSubtitle('external', externalSubs[0].path)
-      return
-    }
-    const firstPlayableEmbedded = embeddedSubs.find(subtitle => !subtitle.bitmap)
-    if (firstPlayableEmbedded) {
-      loadSubtitle('embedded', String(firstPlayableEmbedded.index))
-      return
-    }
-    if (aiSubtitleStatus?.status === 'completed') {
-      loadSubtitle('ai', '')
-      return
-    }
-    if (translatedSubs.length > 0) loadSubtitle('translated', translatedSubs[0].language)
-  }, [externalSubs, embeddedSubs, aiSubtitleStatus, translatedSubs, loadSubtitle, subtitleLanguage])
+  const localSubtitle = useMemo(() => {
+    if (subtitleLanguage === 'off') return
+    const matches = (name: string) => subtitleLanguage === 'auto' || subtitleMatchesLanguage(name, subtitleLanguage)
+    const external = externalSubs.find(track => matches(track.language + ' ' + track.filename))
+    if (external) return { type: 'external', id: external.path }
+    const embedded = embeddedSubs.find(track => !track.bitmap && matches(track.language + ' ' + track.title))
+    if (embedded) return { type: 'embedded', id: String(embedded.index) }
+    if (subtitleLanguage === 'auto' && aiSubtitleStatus?.status === 'completed') return { type: 'ai', id: '' }
+    const translated = translatedSubs.find(track => matches(track.language))
+    if (translated) return { type: 'translated', id: translated.language }
+  }, [externalSubs, embeddedSubs, aiSubtitleStatus?.status, translatedSubs, subtitleLanguage])
 
   useEffect(() => {
-    if (!mediaId || activeSubtitle || userDisabledSubtitleRef.current) return
-    if (externalSubs.length > 0 || embeddedSubs.some(subtitle => !subtitle.bitmap) || aiSubtitleStatus?.status === 'completed' || translatedSubs.length > 0) {
-      autoSelectSubtitle()
-    }
-  }, [mediaId, activeSubtitle, externalSubs, embeddedSubs, aiSubtitleStatus, translatedSubs, autoSelectSubtitle])
+    if (!mediaId || activeSubtitle || manualSubtitle || userDisabledSubtitleRef.current || !localSubtitle) return
+    loadSubtitle(localSubtitle.type, localSubtitle.id, false)
+  }, [mediaId, activeSubtitle, manualSubtitle, localSubtitle, loadSubtitle])
+
+  const downloaded = useAutoSubtitle(mediaId, started && autoReady && !isStrm && !manualSubtitle
+    && !activeSubtitle && !localSubtitle && !showSubtitleSearch)
+  useEffect(() => {
+    if (!downloaded || manualSubtitle || userDisabledSubtitleRef.current) return
+    setExternalSubs(items => items.some(item => item.path === downloaded.path) ? items : [downloaded, ...items])
+  }, [downloaded, manualSubtitle])
 
   useEffect(() => {
     const video = videoRef.current
     if (!video || !src) return
     reset()
+    if (initialVolume.current !== null) {
+      video.volume = initialVolume.current
+      initialVolume.current = null
+    }
+    setVolume(video.volume)
+    setMuted(video.muted)
     setLoadError(null)
     if (hlsRef.current) {
       hlsRef.current.destroy()
@@ -628,7 +670,7 @@ export default function VideoPlayer({
       hlsRef.current?.destroy()
       hlsRef.current = null
     }
-  }, [src, mode, startPosition, reset, onRemuxFallback])
+  }, [src, mode, startPosition, reset, onRemuxFallback, setVolume, setMuted])
 
   const remuxOffsetRef = useRef(0)
 
@@ -790,7 +832,7 @@ export default function VideoPlayer({
   }
 
   const handleProgressKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const target = timelineKeyPosition(event.key, currentTime, displayDuration)
+    const target = timelineKeyPosition(event.key, currentTime, displayDuration, prefs.seekStep)
     if (target === null) return
     event.preventDefault()
     void seekToTimelinePosition(target)
@@ -899,37 +941,29 @@ export default function VideoPlayer({
   useEffect(() => {
     const handleKeydown = (event: KeyboardEvent) => {
       if (shouldIgnorePlaybackShortcut(event)) return
+      if ((event.ctrlKey || event.metaKey) && event.key === 'f') {
+        event.preventDefault()
+        setShowContentSearch(prev => !prev)
+        return
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+      const action = playerAction(event, prefs.bindings)
+      if (action) {
+        event.preventDefault()
+        const video = videoRef.current
+        if (!video) return
+        switch (action) {
+          case 'play': togglePlay(); break
+          case 'rewind': void seek(-prefs.seekStep); break
+          case 'forward': void seek(prefs.seekStep); break
+          case 'louder': video.volume = Math.min(1, video.volume + 0.1); break
+          case 'quieter': video.volume = Math.max(0, video.volume - 0.1); break
+          case 'fullscreen': toggleFullscreen(); break
+          case 'mute': video.muted = !video.muted; break
+        }
+        return
+      }
       switch (event.key) {
-        case ' ':
-        case 'k':
-          event.preventDefault()
-          togglePlay()
-          break
-        case 'ArrowLeft':
-          event.preventDefault()
-          seek(-10)
-          break
-        case 'ArrowRight':
-          event.preventDefault()
-          seek(10)
-          break
-        case 'ArrowUp':
-          event.preventDefault()
-          if (videoRef.current) videoRef.current.volume = Math.min(1, videoRef.current.volume + 0.1)
-          break
-        case 'ArrowDown':
-          event.preventDefault()
-          if (videoRef.current) videoRef.current.volume = Math.max(0, videoRef.current.volume - 0.1)
-          break
-        case 'f':
-          event.preventDefault()
-          if (event.ctrlKey || event.metaKey) setShowContentSearch(prev => !prev)
-          else toggleFullscreen()
-          break
-        case 'm':
-          event.preventDefault()
-          if (videoRef.current) videoRef.current.muted = !videoRef.current.muted
-          break
         case 'Escape':
           if (showContentSearch) setShowContentSearch(false)
           else if (showSubtitleSearch) setShowSubtitleSearch(false)
@@ -968,7 +1002,7 @@ export default function VideoPlayer({
     window.addEventListener('keydown', handleKeydown)
     return () => window.removeEventListener('keydown', handleKeydown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playbackRate, onNext, showContentSearch, showSubtitleSearch])
+  }, [playbackRate, onNext, showContentSearch, showSubtitleSearch, prefs, mediaId, mode, displayDuration, onBack])
 
   const handleTouchStart = useCallback((event: React.TouchEvent) => {
     const touch = event.touches[0]
@@ -1065,9 +1099,22 @@ export default function VideoPlayer({
   const menuOpen = showQuality || showSubtitleMenu || showCastPanel || showSpeedMenu || showContentSearch || showAudioMenu || showDanmakuMenu
   const controlsVisible = showControls || menuOpen || !isPlaying
 
+  const playerCaptionVars = useMemo(
+    () =>
+      ({
+        '--nv-subtitle-color':
+          subtitleAppearance.textColor === 'auto' ? '#ffffff' : subtitleAppearance.textColor,
+        '--nv-subtitle-bg': hexToRgba(subtitleAppearance.bgColor, subtitleAppearance.bgOpacity),
+        '--nv-subtitle-pad-x': subtitleAppearance.bgOpacity > 0.01 ? '12px' : '0px',
+        '--nv-subtitle-pad-y': subtitleAppearance.bgOpacity > 0.01 ? '4px' : '0px',
+      }) as React.CSSProperties,
+    [subtitleAppearance],
+  )
+
   return (
     <div
       ref={containerRef}
+      style={playerCaptionVars}
       className="nv-player-web group/player relative h-full w-full bg-[var(--nv-player-canvas)]"
       onMouseMove={resetControlsTimer}
       onMouseLeave={() => { if (isPlaying) setShowControls(false) }}
@@ -1087,13 +1134,14 @@ export default function VideoPlayer({
         onLoadStart={startBufferingFeedback}
         onWaiting={startBufferingFeedback}
         onCanPlay={stopBufferingFeedback}
-        onPlaying={stopBufferingFeedback}
+        onPlaying={() => { setStarted(true); stopBufferingFeedback() }}
         onPause={stopBufferingFeedback}
         onError={stopBufferingFeedback}
         playsInline
         crossOrigin="anonymous"
       />
 
+      <ShortcutHint playing={isPlaying} />
       {activeSubtitleCues.length > 0 && (
         <div
           className={clsx(
@@ -1115,15 +1163,25 @@ export default function VideoPlayer({
         <div className="pointer-events-none absolute left-0 right-0 top-12 z-10 h-[44%] overflow-hidden" data-testid="player-danmaku-overlay">
           {activeDanmaku.map((item) => {
             const lane = danmakuLane(item.id || item.content)
+            const hasBg = danmakuAppearance.bgOpacity > 0.01
+            const resolvedTextColor =
+              danmakuAppearance.textColor === 'auto'
+                ? item.color || 'var(--nv-player-text-primary)'
+                : danmakuAppearance.textColor
             return (
               <div
                 key={item.id}
-                className="danmaku-item absolute left-full whitespace-nowrap rounded-full px-3 py-1 text-sm font-semibold shadow-lg"
+                className={clsx(
+                  'danmaku-item absolute left-full whitespace-nowrap rounded-full text-sm font-semibold',
+                  hasBg ? 'px-3 py-1 shadow-lg' : 'px-1 py-0.5',
+                )}
                 style={{
                   top: `${lane * 14}%`,
-                  color: item.color || 'var(--nv-player-text-primary)',
-                  background: 'color-mix(in srgb, var(--nv-player-canvas) 68%, transparent)',
-                  textShadow: '0 1px 2px rgba(0,0,0,.9)',
+                  color: resolvedTextColor,
+                  background: hexToRgba(danmakuAppearance.bgColor, danmakuAppearance.bgOpacity),
+                  textShadow: hasBg
+                    ? '0 1px 2px rgba(0,0,0,.9)'
+                    : '0 2px 3px rgba(0,0,0,0.96), 1px 0 1px rgba(0,0,0,0.92), -1px 0 1px rgba(0,0,0,0.92)',
                   animationPlayState: isPlaying ? 'running' : 'paused',
                 }}
               >
@@ -1224,9 +1282,10 @@ export default function VideoPlayer({
               </button>
             )}
             <h2 className="min-w-0 truncate font-display text-base font-medium tracking-tight text-[var(--nv-player-text-primary)] drop-shadow-lg">{title}</h2>
-            {playbackRate !== 1 && (
+            {(modeLabel || playbackRate !== 1) && (
               <div className="nv-player-mode flex shrink-0 items-center gap-1">
-                <Tag tone="quality" className="text-[10px]">{playbackRate}x</Tag>
+                {modeLabel && <span data-testid="player-status-pill"><Tag tone="brand" className="text-xs">{modeLabel}</Tag></span>}
+                {playbackRate !== 1 && <Tag tone="quality" className="text-[10px]">{playbackRate}x</Tag>}
               </div>
             )}
           </div>
@@ -1275,8 +1334,8 @@ export default function VideoPlayer({
 
         <div className="nv-player-dock relative flex items-center text-[var(--nv-player-text-primary)]">
           <button type="button" onClick={togglePlay} className={PLAYER_CONTROL_CLASS} aria-label={isPlaying ? '暂停' : '播放'}>{isPlaying ? <Pause size={22} aria-hidden="true" /> : <Play size={22} aria-hidden="true" />}</button>
-          <button type="button" onClick={() => seek(-10)} className={PLAYER_CONTROL_CLASS} aria-label="后退 10 秒"><SkipBack size={18} aria-hidden="true" /></button>
-          <button type="button" onClick={() => seek(10)} className={PLAYER_CONTROL_CLASS} aria-label="前进 10 秒"><SkipForward size={18} aria-hidden="true" /></button>
+          <button type="button" onClick={() => seek(-prefs.seekStep)} className={PLAYER_CONTROL_CLASS} aria-label={`后退 ${prefs.seekStep} 秒`}><SkipBack size={18} aria-hidden="true" /></button>
+          <button type="button" onClick={() => seek(prefs.seekStep)} className={PLAYER_CONTROL_CLASS} aria-label={`前进 ${prefs.seekStep} 秒`}><SkipForward size={18} aria-hidden="true" /></button>
 
           {onNext && (
             <button type="button" onClick={() => { setNextCountdown(null); onNext() }} className={clsx(PLAYER_CONTROL_CLASS, 'gap-1 px-2')} title={nextTitle ? `下一集: ${nextTitle}` : '下一集'} aria-label="下一集">
@@ -1372,6 +1431,21 @@ export default function VideoPlayer({
                     )}
                     <button
                       type="button"
+                      onClick={() => setShowDanmakuStyle((v) => !v)}
+                      className={clsx(
+                        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors',
+                        showDanmakuStyle
+                          ? 'border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-accent)]'
+                          : 'border-[var(--nv-player-border)] bg-[var(--nv-player-control-bg)] text-[var(--nv-player-text-secondary)] hover:text-[var(--nv-player-text-primary)]',
+                      )}
+                      aria-expanded={showDanmakuStyle}
+                      title="自定义弹幕颜色与背景"
+                    >
+                      <Palette size={11} aria-hidden="true" />
+                      样式
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setDanmakuEnabled((v) => !v)}
                       className={clsx(
                         'rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors',
@@ -1384,6 +1458,16 @@ export default function VideoPlayer({
                     </button>
                   </div>
                 </div>
+
+                {showDanmakuStyle && (
+                  <CaptionStyleEditor
+                    value={danmakuAppearance}
+                    defaultValue={DEFAULT_DANMAKU_APPEARANCE}
+                    allowAutoText
+                    previewText="弹幕样式预览 · 效果实时生效"
+                    onChange={updateDanmakuAppearance}
+                  />
+                )}
 
                 {sortedDanmakuItems.length > 0 && (
                   <div className="relative">
@@ -1528,7 +1612,15 @@ export default function VideoPlayer({
                 <Subtitles size={18} aria-hidden="true" />
               </button>
               {showSubtitleMenu && (
-                <div className={clsx(PLAYER_MENU_CLASS, 'max-h-[min(480px,calc(100vh-120px))] min-w-[270px] overflow-y-auto')} role="menu">
+                <div
+                  className={clsx(
+                    PLAYER_MENU_CLASS,
+                    'max-h-[min(520px,calc(100vh-120px))] overflow-y-auto',
+                    showSubtitleStyle ? 'w-[min(320px,calc(100vw-24px))]' : 'min-w-[270px]',
+                  )}
+                  role="menu"
+                  onWheel={(e) => e.stopPropagation()}
+                >
                   <button type="button" onClick={() => { loadSubtitle('off', ''); setShowSubtitleMenu(false) }} className={menuItemClass(!activeSubtitle)}>关闭字幕</button>
 
                   {embeddedSubs.length > 0 && (
@@ -1646,6 +1738,32 @@ export default function VideoPlayer({
                         </div>
                       )}
                     </>
+                  )}
+
+                  <div className={PLAYER_DIVIDER} />
+                  <button
+                    type="button"
+                    onClick={() => setShowSubtitleStyle((v) => !v)}
+                    className={menuItemClass(showSubtitleStyle)}
+                    aria-expanded={showSubtitleStyle}
+                  >
+                    <Palette size={12} className="text-[var(--nv-player-accent)]" aria-hidden="true" />
+                    <span className="flex-1">字幕颜色与背景...</span>
+                    <ChevronRight
+                      size={12}
+                      className={clsx('transition-transform', showSubtitleStyle && 'rotate-90')}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {showSubtitleStyle && (
+                    <div className="px-2 pb-2" onClick={(e) => e.stopPropagation()}>
+                      <CaptionStyleEditor
+                        value={subtitleAppearance}
+                        defaultValue={DEFAULT_SUBTITLE_APPEARANCE}
+                        previewText="字幕样式预览 · 实时应用到画面"
+                        onChange={updateSubtitleAppearance}
+                      />
+                    </div>
                   )}
 
                   <div className={PLAYER_DIVIDER} />

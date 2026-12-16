@@ -658,6 +658,83 @@ export const javAdminApi = {
     api.post<{ data: { affected: number } }>('/admin/adult-scraper/studios/merge', { source_name, target_name }),
   updateSeriesTranslation: (name: string, chinese_name: string) =>
     api.put('/admin/adult-scraper/series/translation', { name, chinese_name }),
+  getTranslateConfig: () =>
+    api.get<{ data: JavTranslateConfigData }>('/admin/adult-scraper/translate/config'),
+  updateTranslateConfig: (payload: Partial<{
+    title_enabled: boolean
+    title_auto: boolean
+    series_enabled: boolean
+    series_auto: boolean
+    engine: JavTranslateEngineMode
+  }>) => api.put<{ data: JavTranslateConfigData }>('/admin/adult-scraper/translate/config', payload),
+  testTranslate: (payload?: { text?: string; engine?: JavTranslateEngineMode; kind?: 'title' | 'series' }) =>
+    api.post<{ data: JavTranslateTestResult }>('/admin/adult-scraper/translate/test', payload || {}),
+  translateWorksNow: (work_ids: string[], force = false) =>
+    api.post<{ data: { translated: Record<string, string>; succeeded: number; failed: number; engine_used: string } }>(
+      '/admin/adult-scraper/translate/works',
+      { work_ids, force },
+    ),
+  translateSeriesNow: (names: string[], force = false) =>
+    api.post<{ data: { translated: Record<string, string>; succeeded: number; failed: number; engine_used: string } }>(
+      '/admin/adult-scraper/translate/series',
+      { names, force },
+    ),
+  startBatchTranslateWorks: (mode: 'missing' | 'all' = 'missing', library_id?: string) =>
+    api.post<{ data: JavTranslateJobState; message?: string }>('/admin/adult-scraper/translate/batch/works', { mode, library_id }),
+  startBatchTranslateSeries: (mode: 'missing' | 'all' = 'missing') =>
+    api.post<{ data: JavTranslateJobState; message?: string }>('/admin/adult-scraper/translate/batch/series', { mode }),
+  cancelBatchTranslate: (kind: 'works' | 'series' | 'all' = 'all') =>
+    api.post<{ data: { ok: boolean } }>('/admin/adult-scraper/translate/batch/cancel', { kind }),
+}
+
+export type JavTranslateEngineMode = 'auto' | 'free' | 'ai'
+
+export interface JavTranslatePrefs {
+  title_enabled: boolean
+  title_auto: boolean
+  series_enabled: boolean
+  series_auto: boolean
+  engine: JavTranslateEngineMode
+}
+
+export interface JavTranslateJobState {
+  kind: 'works' | 'series'
+  mode: 'missing' | 'all'
+  running: boolean
+  total: number
+  done: number
+  succeeded: number
+  failed: number
+  skipped: number
+  engine_used: string
+  last_error?: string
+  started_at?: string
+  finished_at?: string
+}
+
+export interface JavTranslateConfigData extends JavTranslatePrefs {
+  ai_enabled: boolean
+  ai_provider: string
+  ai_model: string
+  effective_engine: 'ai' | 'free' | 'ai_unavailable'
+  free_providers: string[]
+  stats: {
+    works_total: number
+    works_translated: number
+    works_missing: number
+    series_total: number
+    series_translated: number
+    series_missing: number
+  }
+  title_job?: JavTranslateJobState | null
+  series_job?: JavTranslateJobState | null
+}
+
+export interface JavTranslateTestResult {
+  source: string
+  translated: string
+  engine_used: string
+  elapsed_ms: number
 }
 
 export const javCatalogApi = {
@@ -708,6 +785,8 @@ export const javCatalogApi = {
     api.get<{ data: JavStudioSummary[]; total: number }>('/jav/studios', { params }),
   listSeries: (params: { library_id?: string; q?: string; favorite_only?: boolean }) =>
     api.get<{ data: JavSeriesSummary[]; total: number }>('/jav/series', { params }),
+  getTranslatePrefs: () =>
+    api.get<{ data: JavTranslatePrefs }>('/jav/translate/prefs'),
   listPrefixes: (library_id?: string) =>
     api.get<{ data: JavPrefixSummary[]; total: number }>('/jav/prefixes', { params: { library_id } }),
   listTags: (library_id?: string) =>

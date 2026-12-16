@@ -39,6 +39,8 @@ func buildRouter(
 		"http://localhost:28889",
 		"http://127.0.0.1:28889",
 	}, cfg.App.CORSOrigins...)
+	handler.InitRuntimeNetworkSettings(repos.SystemSetting, cfg)
+	r.Use(middleware.LANAccessGuard())
 	r.Use(middleware.CORS(corsOrigins...))
 	r.Use(middleware.Security())
 	r.Use(middleware.RateLimitWithConfig(middleware.RateLimitConfig{

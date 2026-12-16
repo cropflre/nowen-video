@@ -221,11 +221,22 @@ func TestSaveSubtitleCatSidecarPersistsNextToVideo(t *testing.T) {
 	service := NewSubtitleSearchService("", filepath.Join(dir, "cache"), zap.NewNop().Sugar())
 	content, err := normalizeDownloadedSRT(readSubtitleCatFixture(t, "sample.srt"))
 	require.NoError(t, err)
-	result, err := service.saveSubtitleCatSidecar(videoPath, "remote-zh-CN.srt", "zh-CN", content)
+	result, err := service.saveSubtitleCatSidecar(videoPath, "remote-zh-CN.srt", "zh-CN", content, true)
 	require.NoError(t, err)
 	assert.Equal(t, "Interstellar.2014.chs.subtitlecat.srt", result.FileName)
 	assert.Equal(t, "zh-CN", result.Language)
+	_, err = service.saveSubtitleCatSidecar(videoPath, "different.srt", "zh-CN", []byte("second download"), true)
+	require.NoError(t, err)
 	stored, err := os.ReadFile(result.FilePath)
 	require.NoError(t, err)
 	assert.Equal(t, string(content), string(stored))
+}
+
+func TestWriteNewSubtitleOnSharesWithoutHardLinks(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "movie.chs.subtitlecat.srt")
+	require.NoError(t, writeNewSubtitle(target, []byte("first")))
+	require.NoError(t, writeNewSubtitle(target, []byte("second")))
+	stored, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "first", string(stored))
 }

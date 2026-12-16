@@ -157,6 +157,8 @@ func main() {
 		"http://tauri.localhost",
 		"https://tauri.localhost",
 	}, cfg.App.CORSOrigins...)
+	handler.InitRuntimeNetworkSettings(repos.SystemSetting, cfg)
+	r.Use(middleware.LANAccessGuard())
 	r.Use(middleware.CORS(corsOrigins...))
 	r.Use(middleware.Security())
 	r.Use(middleware.RateLimitWithConfig(middleware.RateLimitConfig{
@@ -311,6 +313,7 @@ func main() {
 
 		// 流媒体（全部挂载媒体权限守卫）
 		api.GET("/stream/:id/info", guardByMediaID, handlers.Stream.MediaInfo)
+		handler.RegisterPlayerHelper(r, api, handlers, repos, services, guardByMediaID)
 		api.GET("/stream/:id/direct", guardByMediaID, handlers.Stream.Direct)
 		api.GET("/stream/:id/remux", guardByMediaID, handlers.Stream.Remux)
 		// 播放进度上报（驱动 Throttling 节流）

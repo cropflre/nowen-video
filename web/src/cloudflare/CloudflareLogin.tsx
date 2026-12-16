@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { Clapperboard } from 'lucide-react'
 import { authApi } from '@/api'
 import { Button, Input } from '@/components/design-system'
 import { NowenAtmosphere, NowenSpotlightCard } from '@/components/nowen'
@@ -44,9 +43,9 @@ export default function CloudflareLogin() {
       <NowenAtmosphere />
       <NowenSpotlightCard as="section" className="relative w-full max-w-md space-y-5 rounded-2xl p-6 sm:p-8">
         <div className="flex items-center gap-3">
-          <Clapperboard size={28} aria-hidden="true" />
+          <img src="/assets/nowen-video.svg" alt="Nowen Video" className="h-8 w-8 rounded-lg object-contain" />
           <div>
-            <p className="text-xs font-semibold text-[var(--nv-text-tertiary)]">NOWEN VIDEO</p>
+            <p className="text-xs font-semibold text-[var(--nv-text-tertiary)]">Nowen Video</p>
             <h1 className="text-xl font-semibold">私人片库</h1>
           </div>
         </div>

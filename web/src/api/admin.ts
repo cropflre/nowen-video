@@ -100,7 +100,7 @@ export const adminApi = {
       '/admin/settings/tmdb/proxy',
     ),
 
-  testTMDbProxy: (apiProxy: string, imageProxy: string, networkProxy: string) =>
+  testTMDbProxy: (apiProxy: string, imageProxy: string, networkProxy: string, proxyMode?: string) =>
     api.post<{ data: {
       api: { ok: boolean; message: string; target: string }
       image: { ok: boolean; message: string; target: string }
@@ -109,6 +109,7 @@ export const adminApi = {
       api_proxy: apiProxy,
       image_proxy: imageProxy,
       network_proxy: networkProxy,
+      ...(proxyMode ? { proxy_mode: proxyMode } : {}),
     }),
 
   // 批量操作

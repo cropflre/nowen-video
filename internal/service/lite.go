@@ -155,6 +155,7 @@ func NewLiteServices(repos *repository.Repositories, cfg *config.Config, logger 
 	adultProxy := NewAdultProxyManager()
 	adultCache := NewAdultMetadataCache(cfg.App.DataDir)
 	adultScraper := NewAdultScraperService(cfg, repos.Media, logger)
+	adultScraper.SetAIService(aiService)
 	adultScraper.SetNFOService(nfoService)
 	adultScraper.SetPersonRepos(repos.Person, repos.MediaPerson)
 	adultScraper.SetCache(adultCache)

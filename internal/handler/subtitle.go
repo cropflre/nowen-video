@@ -120,7 +120,10 @@ func (h *SubtitleHandler) ServeExternal(c *gin.Context) {
 	}
 
 	// 是否返回原始格式（Android 端 ExoPlayer 原生支持 ASS/SRT）
-	rawFormat := c.Query("format") == "raw"
+	h.serveSidecar(c, subPath, c.Query("format") == "raw")
+}
+
+func (h *SubtitleHandler) serveSidecar(c *gin.Context, subPath string, rawFormat bool) {
 
 	// 安全检查：确保是字幕文件
 	ext := service.GetFileExt(subPath)

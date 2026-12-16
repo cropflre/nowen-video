@@ -5,15 +5,15 @@ export function shouldIgnorePlaybackShortcut(event: KeyboardEvent): boolean {
   return event.target instanceof Element && Boolean(event.target.closest('input, textarea, select, button, a[href], [role="button"], [role="textbox"], [contenteditable]:not([contenteditable="false"])'))
 }
 
-export function timelineKeyPosition(key: string, position: number, duration: number): number | null {
+export function timelineKeyPosition(key: string, position: number, duration: number, step = 10): number | null {
   if (!Number.isFinite(duration) || duration <= 0) return null
   switch (key) {
     case 'Home': return 0
     case 'End': return duration
     case 'ArrowLeft':
-    case 'ArrowDown': return Math.max(0, position - 10)
+    case 'ArrowDown': return Math.max(0, position - step)
     case 'ArrowRight':
-    case 'ArrowUp': return Math.min(duration, position + 10)
+    case 'ArrowUp': return Math.min(duration, position + step)
     default: return null
   }
 }

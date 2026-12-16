@@ -3,13 +3,18 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-video/nowen-video/internal/config"
+	"github.com/nowen-video/nowen-video/internal/middleware"
 	"github.com/nowen-video/nowen-video/internal/model"
+	"github.com/nowen-video/nowen-video/internal/repository"
 	"github.com/nowen-video/nowen-video/internal/service"
 )
 
@@ -185,7 +190,76 @@ const (
 	SettingAutoPreprocess   = "auto_preprocess_on_scan" // 扫描后自动触发预处理
 	SettingAutoTranscode    = "auto_transcode_on_play"  // 播放时自动触发转码
 	SettingPreferDirectPlay = "prefer_direct_play"      // 优先直接播放（禁用自动转码）
+	SettingAllowLANAccess   = "allow_lan_access"        // 允许局域网设备访问
+	SettingNetworkProxyMode = "network_proxy_mode"      // 全局代理模式：auto / manual / none
 )
+
+// InitRuntimeNetworkSettings 在服务启动时将持久化网络设置同步到运行时。
+func InitRuntimeNetworkSettings(settingRepo *repository.SystemSettingRepo, cfg *config.Config) {
+	if settingRepo == nil {
+		return
+	}
+	all, err := settingRepo.GetAll()
+	if err != nil {
+		return
+	}
+	middleware.SetLANAccessAllowed(getBoolSetting(all, SettingAllowLANAccess, true))
+	if cfg != nil {
+		mode := strings.ToLower(strings.TrimSpace(getStrSetting(all, SettingNetworkProxyMode, "")))
+		if mode != "" {
+			cfg.SetNetworkProxyMode(mode)
+		}
+	}
+}
+
+func detectEnvironmentProxy() string {
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
+			if parsed, err := url.Parse(raw); err == nil {
+				parsed.User = nil
+				return parsed.String()
+			}
+			return raw
+		}
+	}
+	return ""
+}
+
+func collectLANAccessURLs(port int) []string {
+	if port <= 0 {
+		port = 8080
+	}
+	urls := make([]string, 0, 4)
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return urls
+	}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || ip.IsLoopback() {
+				continue
+			}
+			if ipv4 := ip.To4(); ipv4 != nil {
+				urls = append(urls, fmt.Sprintf("http://%s:%d", ipv4.String(), port))
+			}
+		}
+	}
+	return urls
+}
 
 // GetSystemSettings 获取系统全局设置
 func (h *AdminHandler) GetSystemSettings(c *gin.Context) {
@@ -193,6 +267,19 @@ func (h *AdminHandler) GetSystemSettings(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取系统设置失败"})
 		return
+	}
+
+	defaultProxyMode := "auto"
+	if h.cfg != nil && strings.TrimSpace(h.cfg.GetTMDbNetworkProxy()) != "" {
+		defaultProxyMode = "manual"
+	}
+	proxyMode := strings.ToLower(strings.TrimSpace(getStrSetting(all, SettingNetworkProxyMode, defaultProxyMode)))
+	if proxyMode != "auto" && proxyMode != "manual" && proxyMode != "none" {
+		proxyMode = defaultProxyMode
+	}
+	serverPort := 0
+	if h.cfg != nil {
+		serverPort = h.cfg.App.Port
 	}
 
 	// 返回带默认值的设置
@@ -205,6 +292,12 @@ func (h *AdminHandler) GetSystemSettings(c *gin.Context) {
 		SettingAutoPreprocess:   getBoolSetting(all, SettingAutoPreprocess, false),  // 默认关闭：扫描后不自动预处理
 		SettingAutoTranscode:    getBoolSetting(all, SettingAutoTranscode, false),   // 默认关闭：播放时不自动转码
 		SettingPreferDirectPlay: getBoolSetting(all, SettingPreferDirectPlay, true), // 默认开启：优先直接播放
+		SettingAllowLANAccess:   getBoolSetting(all, SettingAllowLANAccess, true),   // 默认开启：允许局域网设备访问
+		SettingNetworkProxyMode: proxyMode,
+		"lan_addresses":         collectLANAccessURLs(serverPort),
+		"server_port":           serverPort,
+		"env_proxy_detected":    detectEnvironmentProxy(),
+		"is_local_request":      middleware.IsLoopbackRequest(c.Request),
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": settings})
@@ -220,6 +313,8 @@ type UpdateSystemSettingsRequest struct {
 	AutoPreprocess     *bool   `json:"auto_preprocess_on_scan"`
 	AutoTranscode      *bool   `json:"auto_transcode_on_play"`
 	PreferDirectPlay   *bool   `json:"prefer_direct_play"`
+	AllowLANAccess     *bool   `json:"allow_lan_access"`
+	NetworkProxyMode   *string `json:"network_proxy_mode"`
 }
 
 // UpdateSystemSettings 更新系统全局设置
@@ -227,6 +322,11 @@ func (h *AdminHandler) UpdateSystemSettings(c *gin.Context) {
 	var req UpdateSystemSettingsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数无效"})
+		return
+	}
+
+	if req.AllowLANAccess != nil && !*req.AllowLANAccess && !middleware.IsLoopbackRequest(c.Request) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "为防止断开当前会话，请在本机（localhost）访问时再关闭局域网设备访问"})
 		return
 	}
 
@@ -255,6 +355,17 @@ func (h *AdminHandler) UpdateSystemSettings(c *gin.Context) {
 	if req.PreferDirectPlay != nil {
 		kvs[SettingPreferDirectPlay] = boolToStr(*req.PreferDirectPlay)
 	}
+	if req.AllowLANAccess != nil {
+		kvs[SettingAllowLANAccess] = boolToStr(*req.AllowLANAccess)
+	}
+	if req.NetworkProxyMode != nil {
+		mode := strings.ToLower(strings.TrimSpace(*req.NetworkProxyMode))
+		if mode != "auto" && mode != "manual" && mode != "none" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "代理模式仅支持 auto、manual 或 none"})
+			return
+		}
+		kvs[SettingNetworkProxyMode] = mode
+	}
 
 	if len(kvs) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "未提供任何设置项"})
@@ -265,6 +376,13 @@ func (h *AdminHandler) UpdateSystemSettings(c *gin.Context) {
 		h.logger.Errorf("更新系统设置失败: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存设置失败"})
 		return
+	}
+
+	if req.AllowLANAccess != nil {
+		middleware.SetLANAccessAllowed(*req.AllowLANAccess)
+	}
+	if req.NetworkProxyMode != nil && h.cfg != nil {
+		h.cfg.SetNetworkProxyMode(*req.NetworkProxyMode)
 	}
 
 	h.logger.Info("系统设置已更新")

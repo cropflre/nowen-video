@@ -92,6 +92,7 @@ type TestTMDbProxyRequest struct {
 	APIProxy     *string `json:"api_proxy"`
 	ImageProxy   *string `json:"image_proxy"`
 	NetworkProxy *string `json:"network_proxy"`
+	ProxyMode    *string `json:"proxy_mode"`
 }
 
 func (h *AdminHandler) TestTMDbProxy(c *gin.Context) {
@@ -100,6 +101,12 @@ func (h *AdminHandler) TestTMDbProxy(c *gin.Context) {
 	apiProxy := optionalProxy(req.APIProxy, h.cfg.GetTMDbAPIProxy())
 	imageProxy := optionalProxy(req.ImageProxy, h.cfg.GetTMDbImageProxy())
 	networkProxy := optionalProxy(req.NetworkProxy, h.cfg.GetTMDbNetworkProxy())
+	proxyMode := ""
+	if req.ProxyMode != nil {
+		proxyMode = strings.ToLower(strings.TrimSpace(*req.ProxyMode))
+	} else {
+		proxyMode = h.cfg.GetNetworkProxyMode()
+	}
 	var err error
 	if apiProxy, err = validateTMDbProxyURL(apiProxy); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "API 反向代理无效: " + err.Error()})
@@ -109,24 +116,47 @@ func (h *AdminHandler) TestTMDbProxy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "图片反向代理无效: " + err.Error()})
 		return
 	}
-	if networkProxy, err = service.NormalizeTMDbNetworkProxy(networkProxy); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "HTTP/SOCKS 网络代理无效: " + err.Error()})
-		return
+	if proxyMode != "none" && proxyMode != "auto" {
+		if networkProxy, err = service.NormalizeTMDbNetworkProxy(networkProxy); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "HTTP/SOCKS 网络代理无效: " + err.Error()})
+			return
+		}
 	}
-	apiOK, apiMsg, imageOK, imageMsg := h.metadataService.PingTMDbRouting(apiProxy, imageProxy, networkProxy)
-	networkOK := networkProxy == "" || apiOK || imageOK
+	apiOK, apiMsg, imageOK, imageMsg := h.metadataService.PingTMDbRoutingWithMode(apiProxy, imageProxy, networkProxy, proxyMode)
+	networkOK := (proxyMode != "manual" && networkProxy == "") || apiOK || imageOK
 	networkMsg := "未启用网络出口代理，使用直接连接"
-	if networkProxy != "" {
-		if networkOK {
-			networkMsg = "HTTP/SOCKS 网络代理已建立"
+	networkTarget := "官方直连"
+	switch proxyMode {
+	case "auto":
+		envProxy := detectEnvironmentProxy()
+		if envProxy != "" {
+			networkTarget = envProxy
+			if apiOK || imageOK {
+				networkMsg = "已通过系统环境变量代理建立连接"
+			} else {
+				networkMsg = "无法通过系统环境变量代理连接 TMDb"
+			}
 		} else {
-			networkMsg = "无法通过该网络代理连接 TMDb"
+			networkTarget = "系统自动检测（直连）"
+			networkMsg = "未检测到系统环境变量代理，当前使用直连"
+		}
+	case "none":
+		networkTarget = "直连（已禁用代理）"
+		networkMsg = "已禁用代理，强制使用直连"
+	default:
+		if networkProxy != "" {
+			networkTarget = displayProxyURL(networkProxy)
+			if networkOK {
+				networkMsg = "HTTP/SOCKS 网络代理已建立"
+			} else {
+				networkMsg = "无法通过该网络代理连接 TMDb"
+			}
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{
 		"api":     gin.H{"ok": apiOK, "message": apiMsg, "target": fallback(apiProxy, "https://api.themoviedb.org")},
 		"image":   gin.H{"ok": imageOK, "message": imageMsg, "target": fallback(imageProxy, "https://image.tmdb.org")},
-		"network": gin.H{"ok": networkOK, "configured": networkProxy != "", "message": networkMsg, "target": fallback(displayProxyURL(networkProxy), "官方直连")},
+		"network": gin.H{"ok": networkOK, "configured": proxyMode == "manual" && networkProxy != "", "message": networkMsg, "target": networkTarget},
 	}})
 }
 

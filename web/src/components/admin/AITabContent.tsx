@@ -546,7 +546,7 @@ export default function AITab() {
               </Button>
             }
           >
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2">
               <CapabilityStateCard
                 icon={<Settings size={17} />}
                 label="配置状态"

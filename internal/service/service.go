@@ -172,6 +172,7 @@ func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap
 
 	// 创建番号刮削服务（混合架构：Go 原生爬虫 + Python 微服务）
 	adultScraper := NewAdultScraperService(cfg, repos.Media, logger)
+	adultScraper.SetAIService(aiService)
 	// 注入 NFO 服务，使番号刮削成功后自动生成 .nfo 文件
 	// 这样 Emby/Jellyfin/Infuse 等客户端能正确识别番号元数据
 	adultScraper.SetNFOService(nfoService)

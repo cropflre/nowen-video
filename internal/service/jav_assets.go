@@ -379,11 +379,15 @@ func (s *JavAssetService) markAssetFailed(task *model.JavAssetTask, code string,
 }
 
 // applyWorkImagesChecked 写入前复查版本，同步更新 JavWork 与关联未锁定 Media 的 PosterPath/BackdropPath
-func (s *JavAssetService) applyWorkImagesChecked(ctx context.Context, workID string, expectedRev int, coverPath, posterPath, backdropPath string) error {
+func (s *JavAssetService) applyWorkImagesChecked(ctx context.Context, workID string, expectedRev int, coverPath, posterPath, backdropPath string, missingOnly ...bool) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var work model.JavWork
 		if err := tx.First(&work, "id = ?", workID).Error; err != nil {
 			return err
+		}
+		if len(missingOnly) > 0 && missingOnly[0] &&
+			(work.Revision != expectedRev || work.CoverPath != "" || work.PosterPath != "" || work.BackdropPath != "" || browserBatchWorkHasMediaArt(tx, workID)) {
+			return ErrJavRevisionConflict
 		}
 		if expectedRev > 0 && work.Revision > expectedRev {
 			return nil // 已有更新版本，静默放弃旧任务写入

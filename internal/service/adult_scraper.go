@@ -89,6 +89,9 @@ type AdultScraperService struct {
 	// 演员信息仓储（延迟注入，用于将 AV 演员写入 Person 表并关联 MediaPerson）
 	personRepo      *repository.PersonRepo
 	mediaPersonRepo *repository.MediaPersonRepo
+
+	// AI 服务（可选）：开启时优先用于标题/系列精翻，未开启时自动降级到免费翻译接口
+	aiService *AIService
 }
 
 // NewAdultScraperService 创建番号刮削服务
@@ -117,6 +120,19 @@ func (s *AdultScraperService) SetProxyManager(proxy *AdultProxyManager) {
 // SetNFOService 注入 NFO 写入服务（用于刮削成功后生成 .nfo 文件）
 func (s *AdultScraperService) SetNFOService(nfo *NFOService) {
 	s.nfoService = nfo
+}
+
+// SetAIService 注入 AI 服务（可选，未开启时翻译自动降级为免费接口）
+func (s *AdultScraperService) SetAIService(ai *AIService) {
+	s.aiService = ai
+}
+
+// AITranslateInfo 返回当前 AI 翻译可用状态与模型信息。
+func (s *AdultScraperService) AITranslateInfo() (enabled bool, provider string, modelName string) {
+	if s == nil || s.aiService == nil {
+		return false, "", ""
+	}
+	return s.aiService.IsEnabled(), s.aiService.Provider(), s.aiService.Model()
 }
 
 // SetPersonRepos 注入演员信息仓储（用于将 AV 演员写入 Person 表并关联 MediaPerson）

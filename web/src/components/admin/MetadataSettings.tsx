@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, ChevronDown, ChevronUp, ExternalLink, Eye, EyeOff, Film, Key, Loader2, ShieldAlert, Trash2, Wifi, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronDown, ChevronUp, ExternalLink, Eye, EyeOff, Film, Key, Loader2, ShieldAlert, Trash2, Wifi, X } from 'lucide-react'
 import { adminApi } from '@/api'
 import type { DoubanConfigStatus, TMDbConfigStatus } from '@/types'
 import { useTranslation } from '@/i18n'
 import { useDialog } from '@/components/Dialog'
 import { Button, Input, Tag } from '@/components/design-system'
 import { AdminPanel, AdminStatus } from './AdminPrimitives'
-import TMDbProxySettings from './TMDbProxySettings'
 import DoubanCookieImportModal from './DoubanCookieImportModal'
 
 type Feedback = { type: 'success' | 'error' | 'info'; text: string }
@@ -23,7 +22,7 @@ function FeedbackBanner({ feedback }: { feedback: Feedback }) {
   )
 }
 
-export default function MetadataSettings() {
+export default function MetadataSettings({ onOpenNetwork }: { onOpenNetwork?: () => void } = {}) {
   const { t } = useTranslation()
   const dialog = useDialog()
   const [tmdbConfig, setTmdbConfig] = useState<TMDbConfigStatus | null>(null)
@@ -264,18 +263,29 @@ export default function MetadataSettings() {
             </div>
           )}
 
+          {onOpenNetwork && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--nv-radius-control)] border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-surface-soft)] px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--nv-text-secondary)]">
+                <Wifi size={14} className="shrink-0 text-[var(--nv-action-primary)]" />
+                <span>TMDb 反向代理与全局 HTTP / SOCKS5 代理已迁移至「网络与代理」统一管理。</span>
+              </div>
+              <Button type="button" variant="secondary" size="sm" onClick={onOpenNetwork}>
+                前往配置
+                <ArrowRight size={13} />
+              </Button>
+            </div>
+          )}
+
           <div>
             <Button type="button" variant="ghost" size="sm" onClick={() => setShowAdvanced((v) => !v)}>
               {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              高级设置（网络代理与豆瓣 Cookie）
+              豆瓣 Cookie 配置（可选）
             </Button>
           </div>
 
           {showAdvanced && (
             <div className="space-y-5 border-t border-[var(--nv-border-subtle)] pt-4">
-              <TMDbProxySettings config={tmdbConfig} onConfigChange={setTmdbConfig} />
-
-              <div className="space-y-3 border-t border-[var(--nv-border-subtle)] pt-4">
+              <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-sm font-medium text-[var(--nv-text-primary)]">豆瓣 Cookie（可选）</p>

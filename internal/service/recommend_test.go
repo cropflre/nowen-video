@@ -92,6 +92,48 @@ func TestGetRecommendationsRejectsDeletedMediaCache(t *testing.T) {
 	}
 }
 
+func TestGetRecommendationsRefreshesCachedTitles(t *testing.T) {
+	db := setupTestDB(t)
+	repos := repository.NewRepositories(db)
+	series := model.Series{ID: "show", LibraryID: "lib", Title: "最新剧名", FolderPath: "/show"}
+	if err := db.Create(&series).Error; err != nil {
+		t.Fatal(err)
+	}
+	episode := model.Media{ID: "episode", LibraryID: "lib", MediaType: "episode", SeriesID: series.ID, Title: "第一集", FilePath: "/show/1.mp4", Duration: 120}
+	movie := model.Media{ID: "movie", LibraryID: "lib", Title: "原片名", FilePath: "/movie.mp4"}
+	if err := db.Create(&[]model.Media{episode, movie}).Error; err != nil {
+		t.Fatal(err)
+	}
+	cached := []RecommendedMedia{
+		{Media: movie, Score: 8, Reason: "推荐理由"},
+		{Media: episode, Score: 7},
+	}
+	payload, err := json.Marshal(cached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repos.RecommendCache.Set("user", string(payload), 60); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewRecommendService(repos.Media, repos.Series, repos.WatchHistory, repos.Favorite, repos.RecommendCache, zap.NewNop().Sugar())
+	for _, title := range []string{"中文译名", "原片名"} {
+		if err := db.Model(&movie).Update("title", title).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := svc.GetRecommendations("user", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 || got[0].Media.Title != title || got[0].Score != cached[0].Score || got[0].Reason != cached[0].Reason {
+			t.Fatalf("应显示最新片名 %q 并保留推荐顺序、得分和理由，实际=%+v", title, got)
+		}
+		if got[1].Media.Series == nil || got[1].Media.Title != series.Title || got[1].Media.Duration != 0 {
+			t.Fatalf("剧集应保留合集展示信息，实际=%+v", got[1].Media)
+		}
+	}
+}
+
 func TestBuildRatingMatrix_ScoreRules(t *testing.T) {
 	svc := &RecommendService{}
 	now := time.Now()

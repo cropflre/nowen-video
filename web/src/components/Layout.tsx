@@ -1,10 +1,11 @@
 import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Clapperboard, Moon, Search, Sun } from 'lucide-react'
+import { Moon, Search, Sun } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import Sidebar from './Sidebar'
 import PageLoader from './PageLoader'
+import GlobalSettingsModal from './admin/GlobalSettingsModal'
 import { Button, PageContainer } from './design-system'
 import { NowenAtmosphere, NowenEnergyDock } from './nowen'
 import { durations, easeSmooth } from '@/lib/motion'
@@ -108,12 +109,12 @@ function MinimalToolbar() {
       <div className="nv-minimal-toolbar-side">
         <button
           type="button"
-          className="nv-mobile-brand-orb"
+          className="nv-mobile-brand-orb overflow-hidden"
           onClick={() => navigate('/')}
           aria-label="返回首页"
-          title="NOWEN 首页"
+          title="Nowen Video 首页"
         >
-          <Clapperboard size={16} strokeWidth={2.2} aria-hidden="true" />
+          <img src="/assets/nowen-video.svg" alt="Nowen Video" className="h-full w-full object-cover" />
         </button>
         {!isDetailRoute && (
           <span className="nv-toolbar-route-pill">
@@ -312,6 +313,7 @@ export default function Layout() {
         </PageContainer>
       </main>
       <NowenEnergyDock />
+      <GlobalSettingsModal />
     </AppShell>
   )
 }

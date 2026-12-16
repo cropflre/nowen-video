@@ -49,7 +49,6 @@ const PlayerPage = lazyWithRetry(() => import('@/pages/PlayerPage'))
 const SearchPage = lazyWithRetry(() => import('@/pages/SearchPage'))
 const AdminPage = lazyWithRetry(() => import('@/pages/AdminPage'))
 const SeriesDetailPage = lazyWithRetry(() => import('@/pages/SeriesDetailPage'))
-const ProfilePage = lazyWithRetry(() => import('@/pages/ProfilePage'))
 const StatsPage = lazyWithRetry(() => import('@/pages/StatsPage'))
 const FileManagerPage = lazyWithRetry(() => import('@/pages/FileManagerPage'))
 const PreprocessPage = lazyWithRetry(() => import('@/pages/PreprocessPage'))
@@ -204,7 +203,7 @@ export default function App() {
                     <Route path="favorites" element={<FavoritesPage />} />
                     <Route path="history" element={<HistoryPage />} />
                     <Route path="playlists" element={<PlaylistsPage />} />
-                    <Route path="profile" element={demoMode || cloudflareMode ? <Navigate to="/my" replace /> : <ProfilePage />} />
+                    <Route path="profile" element={demoMode || cloudflareMode ? <Navigate to="/my" replace /> : <MyPage openProfile />} />
                     <Route path="stats" element={cloudflareMode ? <Navigate to="/my" replace /> : <StatsPage />} />
 
                     <Route path="admin" element={<AdminRoute />} />

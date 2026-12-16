@@ -302,7 +302,7 @@ func (s *SubtitleSearchService) doOpenSubtitlesSearch(params url.Values) ([]Subt
 
 // Download 下载字幕文件。
 // SubtitleCat 使用 opaque ID 在服务端解析真实 URL；OpenSubtitles 保持原有 file_id 流程。
-func (s *SubtitleSearchService) Download(fileID string, mediaFilePath string) (*SubtitleDownloadResult, error) {
+func (s *SubtitleSearchService) Download(fileID string, mediaFilePath string, automatic bool) (*SubtitleDownloadResult, error) {
 	if strings.HasPrefix(fileID, subtitleCatProviderName+":download:") {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -314,7 +314,10 @@ func (s *SubtitleSearchService) Download(fileID string, mediaFilePath string) (*
 		if err != nil {
 			return nil, fmt.Errorf("SubtitleCat 字幕校验失败: %w", err)
 		}
-		return s.saveSubtitleCatSidecar(mediaFilePath, download.FileName, download.Language, content)
+		return s.saveSubtitleCatSidecar(mediaFilePath, download.FileName, download.Language, content, automatic)
+	}
+	if automatic {
+		return nil, fmt.Errorf("自动下载只支持 SubtitleCat")
 	}
 	return s.downloadOpenSubtitles(fileID, mediaFilePath)
 }
@@ -395,7 +398,25 @@ func (s *SubtitleSearchService) downloadOpenSubtitles(fileID string, mediaFilePa
 	}, nil
 }
 
-func (s *SubtitleSearchService) saveSubtitleCatSidecar(mediaFilePath, sourceName, language string, content []byte) (*SubtitleDownloadResult, error) {
+func writeNewSubtitle(path string, content []byte) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if os.IsExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(content)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
+func (s *SubtitleSearchService) saveSubtitleCatSidecar(mediaFilePath, sourceName, language string, content []byte, automatic bool) (*SubtitleDownloadResult, error) {
 	if strings.TrimSpace(mediaFilePath) == "" || mediaFilePath == "__strm__" {
 		return nil, fmt.Errorf("当前媒体不是可写的本地文件，无法保存外挂字幕")
 	}
@@ -427,11 +448,22 @@ func (s *SubtitleSearchService) saveSubtitleCatSidecar(mediaFilePath, sourceName
 		return nil, fmt.Errorf("关闭字幕临时文件失败: %w", err)
 	}
 	_ = os.Chmod(tmpPath, 0644)
-	_ = os.Remove(subFilePath)
-	if err := os.Rename(tmpPath, subFilePath); err != nil {
-		return nil, fmt.Errorf("保存外挂字幕失败: %w", err)
+	if automatic {
+		// A second player or a manual download may have written the file
+		// during the search. Publish without replacing an existing sidecar.
+		if err := os.Link(tmpPath, subFilePath); err != nil && !os.IsExist(err) {
+			// Some NAS shares do not support hard links. Exclusive creation
+			// retains the same no-overwrite rule on those filesystems.
+			if err := writeNewSubtitle(subFilePath, content); err != nil {
+				return nil, fmt.Errorf("保存自动下载字幕失败: %w", err)
+			}
+		}
+	} else {
+		if err := os.Rename(tmpPath, subFilePath); err != nil {
+			return nil, fmt.Errorf("保存外挂字幕失败: %w", err)
+		}
+		committed = true
 	}
-	committed = true
 	if s.logger != nil {
 		s.logger.Infow("subtitle provider download saved",
 			"provider", subtitleCatProviderName,

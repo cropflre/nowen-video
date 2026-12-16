@@ -1,3 +1,4 @@
+import { usePlayerPreferences } from '@/stores/playerPreferences'
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import qrcode from 'qrcode-generator'
@@ -54,6 +55,10 @@ export default function PlayerPage() {
   const clipStart = highlightMode ? requestedStart : 0
   const clipEnd = highlightMode ? requestedEnd : 0
 
+  const { preferences: prefs } = usePlayerPreferences()
+  const useDesktopPlayer = desktopRuntime.isDesktop && !highlightMode && !prefs.preferWeb
+  const resume = useDesktopPlayer ? prefs.mpvResume : prefs.webResume
+
   const [media, setMedia] = useState<Media | null>(null)
   const [playInfo, setPlayInfo] = useState<MediaPlayInfo | null>(null)
   const [accessRevoked, setAccessRevoked] = useState(false)
@@ -63,7 +68,7 @@ export default function PlayerPage() {
   const isAdmin = useAuthStore((state) => state.user?.role === 'admin')
   const preferredSubtitle = useAuthStore((state) => state.user?.viewing_preferences?.subtitle_language || 'auto')
   const [loading, setLoading] = useState(true)
-  const childViewing = useChildViewing(id, childMode, loadAttempt, desktopRuntime.isDesktop, !loading && !loadError && media?.id === id && !!playInfo)
+  const childViewing = useChildViewing(id, childMode, loadAttempt, useDesktopPlayer, !loading && !loadError && media?.id === id && !!playInfo)
   const [nextEpisode, setNextEpisode] = useState<Media | null>(null)
   const [switchPosition, setSwitchPosition] = useState<number | undefined>(() => highlightMode ? clipStart : undefined)
   const [webcodecsFailed, setWebcodecsFailed] = useState(false)
@@ -109,7 +114,7 @@ export default function PlayerPage() {
   // Windows Render Surface 位于透明 Tauri WebView 下方。只在 Desktop 普通播放路由临时
   // 清除浏览器根节点的全局 Aurora 背景，离开播放页后完整恢复，不影响 Web/其他页面。
   useEffect(() => {
-    if (!desktopRuntime.isDesktop || highlightMode) return
+    if (!useDesktopPlayer) return
 
     const nodes = [document.documentElement, document.body, document.getElementById('root')]
       .filter((node): node is HTMLElement => Boolean(node))
@@ -124,7 +129,7 @@ export default function PlayerPage() {
         node.style.background = previous[index]
       })
     }
-  }, [desktopRuntime.isDesktop, highlightMode])
+  }, [useDesktopPlayer])
 
   useEffect(() => {
     if (!highlightMode || !clipEnd) return
@@ -157,7 +162,7 @@ export default function PlayerPage() {
     }, 30_000)
     Promise.all([
       mediaApi.detail(id), streamApi.getPlayInfo(id),
-      highlightMode || explicitStart !== undefined ? Promise.resolve(null) : userApi.getProgress(id),
+      !resume || highlightMode || explicitStart !== undefined ? Promise.resolve(null) : userApi.getProgress(id),
     ]).then(([mediaRes, playInfoRes, progressRes]) => {
       if (cancelled) return
       const mediaData = mediaRes.data.data
@@ -177,7 +182,7 @@ export default function PlayerPage() {
       if (!cancelled) setLoading(false)
     })
     return () => { cancelled = true; window.clearTimeout(timeout) }
-  }, [clipStart, explicitStart, highlightMode, id, loadAttempt])
+  }, [clipStart, explicitStart, highlightMode, id, loadAttempt, resume])
 
   useEffect(() => {
     if (!childMode || !id || loading || loadError) return
@@ -267,7 +272,7 @@ export default function PlayerPage() {
     )
   }
 
-  if (!highlightMode && desktopRuntime.isDesktop && !desktopRuntime.playerAvailable) {
+  if (useDesktopPlayer && !desktopRuntime.playerAvailable) {
     return (
       <div className="group/player flex h-full items-center justify-center bg-[var(--nv-player-canvas)] p-6" role="alert">
         <div className="max-w-lg rounded-[var(--nv-radius-lg)] border border-[var(--nv-player-danger-border)] bg-[var(--nv-player-danger-soft)] p-6 text-center">
@@ -286,14 +291,13 @@ export default function PlayerPage() {
   const browserSupportsHEVC = browserCaps.video.hevc.main !== 'unsupported'
   const canDirectHEVC = isHEVCSource && browserSupportsHEVC && !isPreprocessed && playInfo.can_direct_play
 
-  // Desktop 2.0：普通播放固定走原生 Player Core。
-  // 精彩片段仍暂时复用 Web 播放器的精确 end-time 合约，后续单独迁入原生片段控制器。
-  const useDesktopPlayer = !highlightMode && desktopRuntime.isDesktop
-
   const nativeCanPlay = playInfo.can_direct_play || canDirectHEVC
   const isRandomAccessMp4 = playInfo.file_ext === '.mp4' || playInfo.file_ext === '.m4v'
+  // WebCodecs renders to canvas and cannot display external subtitles.
+  const needsSubtitles = preferredSubtitle !== 'off' && (preferredSubtitle !== 'auto' || prefs.autoDownload)
   const canUseWC =
-    !childViewing.metered && !highlightMode && (preferredSubtitle === 'auto' || preferredSubtitle === 'off') && !webcodecsFailed && !isPreprocessed && !playInfo.is_strm && !nativeCanPlay && !!webcodecsCap &&
+    !childViewing.metered && !highlightMode && !needsSubtitles && !webcodecsFailed
+    && !isPreprocessed && !playInfo.is_strm && !nativeCanPlay && !!webcodecsCap &&
     canUseWebCodecs(playInfo.video_codec, playInfo.audio_codec, webcodecsCap) &&
     isRandomAccessMp4
 
@@ -392,8 +396,6 @@ export default function PlayerPage() {
         )}
       </div>}
 
-      {/* 全员可见的播放状态：一句话，不含诊断信息。不放在 nv-player-runtime-status
-          容器里，那个容器会随播放器控制栏一起淡出；这里常驻可见。 */}
       {/* 儿童剩余时间：常驻右上角，少于 5 分钟变琥珀色；到期前的预警见上方的 toast effect。 */}
       {childMode && childViewing.metered && childViewing.remainingSeconds !== null && (
         <div
@@ -411,10 +413,15 @@ export default function PlayerPage() {
 
       {useDesktopPlayer ? (
         <DesktopPlayer
+          mediaId={playInfo.is_strm ? undefined : id}
           streamUrl={desktopSrc}
+          initialVolume={prefs.mpvVolume}
           sessionId={`media-${id}`}
           title={playerTitle}
-          playOptions={{ title: playerTitle, start_time: switchPosition }}
+          playOptions={{
+            title: playerTitle, start_time: switchPosition,
+            sub_lang: preferredSubtitle === 'auto' || preferredSubtitle === 'off' ? undefined : preferredSubtitle,
+          }}
           onBack={handleBack}
           className="h-full w-full"
         />
@@ -433,6 +440,7 @@ export default function PlayerPage() {
       ) : (
         <AdaptiveWebVideoPlayer
           mediaId={id}
+          modeLabel={!highlightMode && prefs.showMode ? statusContent?.publicLabel : undefined}
           initialPlan={streamApi.getCachedPlaybackPlan(id)}
           initialMode={mode as BrowserPlaybackMode}
           initialSrc={browserSrc}

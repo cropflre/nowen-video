@@ -81,20 +81,22 @@ type JavPreviewResponse struct {
 }
 
 type JavApplyRequest struct {
-	AdminID          string          `json:"-"`
-	MediaID          string          `json:"media_id"`
-	PreviewID        string          `json:"preview_id"`
-	CandidateID      string          `json:"candidate_id"`
-	ExpectedRevision int             `json:"expected_revision"`
-	Mode             string          `json:"mode"` // fill-missing / replace
-	Fields           []string        `json:"fields"`
-	Scope            string          `json:"scope"` // file (默认) / group
-	IdempotencyKey   string          `json:"idempotency_key"`
-	TaskID           string          `json:"task_id"`
-	ManualBound      bool            `json:"manual_bound"`
-	Meta             *AdultMetadata  `json:"meta,omitempty"`  // 内部调用或无 preview_id 时直接传入
-	Parse            *JavParseResult `json:"parse,omitempty"` // 内部调用可选传入
-	SyncAssets       bool            `json:"-"`               // true 时等待图片补全后再返回（用于同步校验）
+	AdminID              string          `json:"-"`
+	MediaID              string          `json:"media_id"`
+	PreviewID            string          `json:"preview_id"`
+	CandidateID          string          `json:"candidate_id"`
+	ExpectedRevision     int             `json:"expected_revision"`
+	Mode                 string          `json:"mode"` // fill-missing / replace
+	Fields               []string        `json:"fields"`
+	Scope                string          `json:"scope"` // file (默认) / group
+	IdempotencyKey       string          `json:"idempotency_key"`
+	TaskID               string          `json:"task_id"`
+	ManualBound          bool            `json:"manual_bound"`
+	Meta                 *AdultMetadata  `json:"meta,omitempty"`  // 内部调用或无 preview_id 时直接传入
+	Parse                *JavParseResult `json:"parse,omitempty"` // 内部调用可选传入
+	BrowserBatchCode     string          `json:"-"`
+	BrowserBatchRevision *int            `json:"-"`
+	SyncAssets           bool            `json:"-"` // true 时等待图片补全后再返回（用于同步校验）
 }
 
 type JavApplyResponse struct {
@@ -625,6 +627,16 @@ func (s *JavCommitService) Apply(ctx context.Context, req JavApplyRequest) (*Jav
 		// 捕获变更前快照（字段 + 人物关联）
 		var existingWF model.JavWorkFile
 		_ = tx.Where("media_id = ?", media.ID).First(&existingWF).Error
+		if req.BrowserBatchCode != "" {
+			if req.BrowserBatchRevision == nil || media.MetadataRevision != *req.BrowserBatchRevision ||
+				!JavBrowserBatchEligible(media.ScrapeStatus, existingWF) ||
+				!CodesEquivalent(JavBrowserBatchTargetCode(media, existingWF), req.BrowserBatchCode) ||
+				!CodesEquivalent(req.BrowserBatchCode, meta.Code) {
+				return ErrJavRevisionConflict
+			}
+			mode = string(ScrapeModeFillMissing)
+			canonical = JavBrowserBatchTargetCode(media, existingWF)
+		}
 		beforeSnap := snapshotMedia(&media, &existingWF)
 		beforePeople := loadPeopleSnapshot(tx, media.ID)
 
@@ -710,7 +722,7 @@ func (s *JavCommitService) Apply(ctx context.Context, req JavApplyRequest) (*Jav
 
 		// 入队异步资源任务（图片下载在事务外执行，防锁表与超时回滚文本）
 		queuedAssets := 0
-		if lib.AdultOnlineScrape && lib.AllowAdultContent && s.cfg.AdultScraper.Enabled {
+		if req.BrowserBatchCode == "" && lib.AdultOnlineScrape && lib.AllowAdultContent && s.cfg.AdultScraper.Enabled {
 			queuedAssets = enqueueJavAssetTasksTx(tx, work, &media, filteredMeta, actorPersonIDs, s.cfg)
 		}
 
@@ -748,7 +760,7 @@ func (s *JavCommitService) Apply(ctx context.Context, req JavApplyRequest) (*Jav
 	// 4. 事务外执行资源补全：
 	// - 若无远程图片任务入队（如本地 NFO 导入），先尝试从视频同目录只读导入本地海报/背景图/剧照
 	// - 若有远程图片任务入队，按 SyncAssets 同步或后台下载（图片失败不影响已落库文本）
-	if s.assets != nil && workIDOut != "" {
+	if req.BrowserBatchCode == "" && s.assets != nil && workIDOut != "" {
 		if applyResp.AssetQueued == 0 {
 			var targetMedia model.Media
 			if s.db.WithContext(ctx).Select("id, file_path").First(&targetMedia, "id = ?", req.MediaID).Error == nil && targetMedia.FilePath != "" {

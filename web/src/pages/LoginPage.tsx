@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { m, useReducedMotion } from 'framer-motion'
-import { Clapperboard, Eye, EyeOff, Film, Loader2, Lock, Moon, Popcorn, QrCode, Server, Sparkles, Sun, Ticket, UserPlus } from 'lucide-react'
+import { Eye, EyeOff, Film, Loader2, Lock, Moon, Popcorn, QrCode, Server, Sparkles, Sun, Ticket, UserPlus } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { authApi } from '@/api'
@@ -96,7 +96,7 @@ function PlayfulCinemaMascot({
         {hasError ? '!' : isHiding ? <Lock size={11} /> : <Sparkles size={11} />}
       </m.span>
 
-      {/* 主体图标随输入状态切换 */}
+      {/* 主体图标随输入状态切换，默认展示 Nowen Video 官方 Logo */}
       {isHiding ? (
         <Lock size={26} />
       ) : isPeeking ? (
@@ -104,7 +104,11 @@ function PlayfulCinemaMascot({
       ) : isLooking ? (
         <Popcorn size={28} />
       ) : (
-        <Clapperboard size={28} />
+        <img
+          src="/assets/nowen-video.svg"
+          alt="Nowen Video"
+          className="h-full w-full rounded-2xl object-cover"
+        />
       )}
     </m.div>
   )
@@ -213,17 +217,12 @@ export default function LoginPage() {
         {/* 顶部栏：移动端与桌面端自适应，避免遮挡登录卡片 */}
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 pb-3">
           <div className="inline-flex items-center gap-2 rounded-full border border-[var(--color-glass-border)] bg-[var(--color-glass)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text-primary)]">
-            <span
-              className="grid h-5 w-5 place-items-center rounded-md text-white"
-              style={{ background: 'linear-gradient(135deg, var(--color-primary), var(--color-playful))' }}
-              aria-hidden="true"
-            >
-              <Clapperboard size={11} />
-            </span>
-            <span>NOWEN</span>
-            <span className="text-[10px] font-normal text-[var(--color-text-muted)]" style={{ fontFamily: 'var(--font-technical)' }}>
-              CINEMA
-            </span>
+            <img
+              src="/assets/nowen-video.svg"
+              alt="Nowen Video"
+              className="h-5 w-5 shrink-0 rounded-md object-contain"
+            />
+            <span>Nowen Video</span>
           </div>
 
           <button

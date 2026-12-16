@@ -27,6 +27,7 @@ func registerAdminAPI(r *gin.Engine, cfg *config.Config, handlers *handler.Handl
 		extAuthed.POST("/owned-batch", handlers.Jav.BrowserOwnedBatch)
 		extAuthed.GET("/idols", handlers.Jav.BrowserIdols)
 		extAuthed.POST("/import", handlers.Jav.BrowserImport)
+		extAuthed.POST("/batch-import", handlers.Jav.BrowserBatchImport)
 		extAuthed.POST("/danmaku-rebuild", handlers.Jav.BrowserDanmakuRebuild)
 		extAuthed.POST("/import-idol", handlers.Jav.BrowserImportIdol)
 	}
@@ -284,5 +285,13 @@ func registerAdminAPI(r *gin.Engine, cfg *config.Config, handlers *handler.Handl
 		javAdmin.GET("/browser/api-key", handlers.Jav.GetBrowserAPIKey)
 		javAdmin.POST("/browser/api-key", handlers.Jav.RotateBrowserAPIKey)
 		javAdmin.DELETE("/browser/api-key", handlers.Jav.RevokeBrowserAPIKey)
+		javAdmin.GET("/translate/config", handlers.Jav.GetTranslateConfig)
+		javAdmin.PUT("/translate/config", handlers.Jav.UpdateTranslateConfig)
+		javAdmin.POST("/translate/test", handlers.Jav.TestTranslate)
+		javAdmin.POST("/translate/works", handlers.Jav.TranslateWorksNow)
+		javAdmin.POST("/translate/series", handlers.Jav.TranslateSeriesNow)
+		javAdmin.POST("/translate/batch/works", handlers.Jav.StartBatchTranslateWorks)
+		javAdmin.POST("/translate/batch/series", handlers.Jav.StartBatchTranslateSeries)
+		javAdmin.POST("/translate/batch/cancel", handlers.Jav.CancelBatchTranslate)
 	}
 }

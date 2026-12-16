@@ -48,3 +48,24 @@ func TestTMDbNetworkProxyFuncReadsLatestConfig(t *testing.T) {
 		t.Fatalf("direct proxy = %v, err=%v; want nil", direct, err)
 	}
 }
+
+func TestTMDbNetworkProxyModes(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Secrets.TMDbNetworkProxy = "http://127.0.0.1:7890"
+	proxy := tmdbNetworkProxyFunc(cfg)
+	req, _ := http.NewRequest(http.MethodGet, "https://api.themoviedb.org", nil)
+
+	// none 模式强制直连，忽略已填写地址
+	cfg.SetNetworkProxyMode("none")
+	got, err := proxy(req)
+	if err != nil || got != nil {
+		t.Fatalf("none mode got %v, err=%v; want nil", got, err)
+	}
+
+	// manual 模式使用手动填写的地址
+	cfg.SetNetworkProxyMode("manual")
+	got, err = proxy(req)
+	if err != nil || got == nil || got.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("manual mode got %v, err=%v; want http://127.0.0.1:7890", got, err)
+	}
+}

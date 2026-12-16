@@ -4,8 +4,7 @@ import { desktop, PlatformInfo } from './bridge'
 /**
  * Desktop 2.0 环境 Hook。
  *
- * 桌面端不再暴露“Web / mpv 引擎选择”概念：Desktop 只有一个原生 Player Core，
- * 浏览器平台的 WebCodecs/HLS/Remux 由 Web Player 自己负责。
+ * 这里只探测原生 Player Core 的可用性，播放页按设备偏好选择播放器。
  */
 export function useDesktop() {
   const [platform, setPlatform] = useState<PlatformInfo | null>(null)

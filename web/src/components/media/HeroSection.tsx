@@ -1,3 +1,5 @@
+import { usePlayerPreferences } from '@/stores/playerPreferences'
+import { desktop } from '@/platform/desktop/bridge'
 import { useAuthStore } from '@/stores/auth'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -157,7 +159,9 @@ export default function HeroSection({
     ? (media.episode_title || t('hero.episodeNum', { num: String(media.episode_num) }))
     : media.title
 
-  const isResume = !!watchProgress && resumePosition(watchProgress) > 0
+  const { preferences: prefs } = usePlayerPreferences()
+  const resume = desktop.isDesktop && !prefs.preferWeb ? prefs.mpvResume : prefs.webResume
+  const isResume = resume && !!watchProgress && resumePosition(watchProgress) > 0
   // 展示用时长：文件实际时长（秒）优先，缺失时用刮削片长（分钟）换算。
   // 详情区用同一值，不再各说各话。
   const displaySeconds = getDisplayDurationSeconds(media.duration, media.runtime)

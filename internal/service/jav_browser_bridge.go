@@ -129,6 +129,7 @@ func (s *JavAssetService) ApplyBrowserInlineWorkAssets(
 	coverData string,
 	sampleData []string,
 	actorPhotoData map[string]string,
+	fillMissing ...bool,
 ) (*BrowserInlineWorkAssetsResult, error) {
 	if s == nil || s.db == nil || workID == "" {
 		return nil, errors.New("资产服务不可用")
@@ -141,12 +142,30 @@ func (s *JavAssetService) ApplyBrowserInlineWorkAssets(
 	res := &BrowserInlineWorkAssetsResult{}
 	workDir := s.WorkAssetDir(workID)
 
-	if strings.TrimSpace(coverData) != "" {
-		coverPath, err := s.SaveInlineImage(coverData, workDir, "cover")
+	missingOnly := len(fillMissing) > 0 && fillMissing[0]
+	if strings.TrimSpace(coverData) != "" && (!missingOnly || (work.CoverPath == "" && work.PosterPath == "" && work.BackdropPath == "" && !browserBatchWorkHasMediaArt(s.db.WithContext(ctx), workID))) {
+		coverDir := workDir
+		saved := false
+		if missingOnly {
+			if err := os.MkdirAll(workDir, 0o755); err != nil {
+				return nil, err
+			}
+			var err error
+			coverDir, err = os.MkdirTemp(workDir, "browser-batch-")
+			if err != nil {
+				return nil, err
+			}
+			defer func() {
+				if !saved {
+					_ = os.RemoveAll(coverDir)
+				}
+			}()
+		}
+		coverPath, err := s.SaveInlineImage(coverData, coverDir, "cover")
 		if err != nil {
 			return nil, fmt.Errorf("保存浏览器直传封面失败: %w", err)
 		}
-		posterPath := filepath.Join(workDir, "poster.jpg")
+		posterPath := filepath.Join(coverDir, "poster.jpg")
 		cropX := work.CropOffsetX
 		if cropX <= 0 {
 			cropX = 0.57
@@ -154,9 +173,10 @@ func (s *JavAssetService) ApplyBrowserInlineWorkAssets(
 		if err := cropCoverToPoster(coverPath, posterPath, cropX); err != nil {
 			posterPath = coverPath
 		}
-		if err := s.applyWorkImagesChecked(ctx, workID, work.Revision, coverPath, posterPath, coverPath); err != nil {
+		if err := s.applyWorkImagesChecked(ctx, workID, work.Revision, coverPath, posterPath, coverPath, missingOnly); err != nil {
 			return nil, err
 		}
+		saved = true
 		res.CoverPath = coverPath
 		res.PosterPath = posterPath
 	}

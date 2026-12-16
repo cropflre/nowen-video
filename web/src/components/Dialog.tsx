@@ -132,7 +132,11 @@ function DialogShell({ state, onClose }: { state: DialogState; onClose: (result:
   }, [dismiss, dismissible])
 
   return (
-    <div className="nv-modal-backdrop" onMouseDown={dismiss}>
+    <div
+      className="nv-modal-backdrop"
+      style={{ zIndex: 'calc(var(--nv-z-modal) + 10)' }}
+      onMouseDown={dismiss}
+    >
       <div
         className="nv-modal-sheet max-w-md"
         onMouseDown={(event) => event.stopPropagation()}

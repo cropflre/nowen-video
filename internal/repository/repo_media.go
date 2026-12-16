@@ -305,6 +305,12 @@ func (r *MediaRepo) FindByIDs(ids []string) ([]model.Media, error) {
 	return media, err
 }
 
+// FindByIDsWithSeries 批量加载媒体及其合集，避免逐集查询展示信息。
+func (r *MediaRepo) FindByIDsWithSeries(ids []string) ([]model.Media, error) {
+	withSeries := MediaRepo{db: r.db.Preload("Series")}
+	return withSeries.FindByIDs(ids)
+}
+
 func (r *MediaRepo) ListByGenres(genres []string, excludeIDs []string, limit int) ([]model.Media, error) {
 	if len(genres) == 0 {
 		return nil, nil

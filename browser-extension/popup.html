@@ -94,6 +94,27 @@
       <div id="workView" class="view">
         <p id="connectionSummary" class="connection-summary" role="status">未配置连接，点击右上角「设置」。</p>
         <section class="card">
+          <div class="card-title">补齐未刮削影片</div>
+          <p class="connection-summary">在一个来源标签页逐部处理，只补空字段。请先配置连接。</p>
+          <label for="batchSource">数据源</label>
+          <select id="batchSource">
+            <option value="both">JavDB 优先，未找到再试 JavBus</option>
+            <option value="javdb">仅 JavDB</option>
+            <option value="javbus">仅 JavBus</option>
+          </select>
+          <div class="actions">
+            <button id="batchStart" type="button">开始补齐</button>
+            <button id="batchPause" type="button" class="btn-secondary" hidden>暂停</button>
+            <button id="batchResume" type="button" class="btn-secondary" hidden>继续</button>
+            <button id="batchFinish" type="button" class="btn-secondary" hidden>结束本轮</button>
+          </div>
+          <pre id="batchStatus" class="action-status" role="status" aria-live="polite"></pre>
+          <details id="batchDetails" hidden>
+            <summary>查看未补齐原因</summary>
+            <ul id="batchIssues"></ul>
+          </details>
+        </section>
+        <section class="card">
           <div class="card-header-row">
             <div class="card-title">页面抓取与回填</div>
             <select id="writeMode" class="compact-select" aria-label="写入模式">
@@ -171,5 +192,6 @@
     </main>
     <script src="src/mirrors.js"></script>
     <script src="src/popup.js"></script>
+    <script src="src/batch-popup.js"></script>
   </body>
 </html>

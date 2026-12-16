@@ -109,7 +109,8 @@ func (h *SubtitleSearchHandler) DownloadSubtitle(c *gin.Context) {
 	mediaID := c.Param("id")
 
 	var req struct {
-		FileID string `json:"file_id"`
+		FileID    string `json:"file_id"`
+		Automatic bool   `json:"automatic"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的请求参数"})
@@ -123,7 +124,7 @@ func (h *SubtitleSearchHandler) DownloadSubtitle(c *gin.Context) {
 		return
 	}
 
-	result, err := h.subtitleSearch.Download(req.FileID, filePath)
+	result, err := h.subtitleSearch.Download(req.FileID, filePath, req.Automatic)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "字幕下载失败: " + err.Error()})
 		return

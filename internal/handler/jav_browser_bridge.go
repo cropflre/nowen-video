@@ -207,7 +207,8 @@ func (h *JavHandler) BrowserPing(c *gin.Context) {
 // BrowserOwnedBatch 批量查询一组番号是否已被 Nowen Video 收录（供 JavDB/JavBus 列表页批量贴「已拥有」绿标）。
 func (h *JavHandler) BrowserOwnedBatch(c *gin.Context) {
 	var req struct {
-		Codes []string `json:"codes" binding:"required"`
+		Codes    []string `json:"codes" binding:"required"`
+		LiveOnly bool     `json:"live_only"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供 codes 数组"})
@@ -229,6 +230,10 @@ func (h *JavHandler) BrowserOwnedBatch(c *gin.Context) {
 			seen[norm] = true
 			norms = append(norms, norm)
 		}
+	}
+	if req.LiveOnly {
+		h.browserOwnedLive(c, norms, normToRaw)
+		return
 	}
 	owned := map[string]gin.H{}
 	if len(norms) > 0 {

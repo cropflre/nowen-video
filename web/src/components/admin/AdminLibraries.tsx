@@ -10,7 +10,7 @@ function without<T>(entries: Record<string, T>, id: string) {
   return remaining
 }
 
-export default function AdminLibraries() {
+export default function AdminLibraries({ onCountChange }: { onCountChange?: (count: number) => void } = {}) {
   const [libraries, setLibraries] = useState<Library[]>([])
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -21,6 +21,12 @@ export default function AdminLibraries() {
   const [scanFailures, setScanFailures] = useState<Record<string, string>>({})
   const { connected, on, off } = useWebSocket()
   const scanRevision = useRef(0)
+
+  useEffect(() => {
+    if (loadState === 'ready') {
+      onCountChange?.(libraries.length)
+    }
+  }, [libraries.length, loadState, onCountChange])
 
   const setScanning = useCallback((action: SetStateAction<Set<string>>) => {
     scanRevision.current++

@@ -12,6 +12,7 @@
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'react-hot-toast'
+import { useSettingsModalStore } from '@/stores/settingsModal'
 import { desktop } from './bridge'
 
 export default function DesktopEventBinder() {
@@ -36,7 +37,7 @@ export default function DesktopEventBinder() {
             })
             break
           case 'menu_settings':
-            navigate('/admin')
+            useSettingsModalStore.getState().openSettings('library')
             break
           case 'menu_fullscreen':
             desktop.windowToggleFullscreen()
@@ -81,7 +82,7 @@ export default function DesktopEventBinder() {
           if (path === 'play' && mediaId) {
             navigate(`/play/${mediaId}`)
           } else if (path === 'settings') {
-            navigate('/admin')
+            useSettingsModalStore.getState().openSettings('library')
           } else {
             toast(`Deep Link: ${urlStr}`)
           }

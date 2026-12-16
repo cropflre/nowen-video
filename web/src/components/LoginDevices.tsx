@@ -5,11 +5,13 @@ import { authApi, type LoginDevice } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import { useDialog } from '@/components/Dialog'
 import { useToast } from '@/components/Toast'
-import { Button, Section, Tag } from '@/components/design-system'
+import { useTranslation } from '@/i18n'
+import { Button, Tag } from '@/components/design-system'
 
 const DEFAULT_VISIBLE_DEVICES = 3
 
-export default function LoginDevices() {
+export default function LoginDevices({ onPair }: { onPair?: () => void }) {
+  const { t, locale } = useTranslation()
   const [devices, setDevices] = useState<LoginDevice[]>([])
   const [currentID, setCurrentID] = useState('')
   const [loading, setLoading] = useState(true)
@@ -36,13 +38,18 @@ export default function LoginDevices() {
     if (pending.current) return
     pending.current = true
     try {
-      if (!await dialog.confirm({ title: device ? '退出这台设备？' : '退出全部设备？', message: device ? `“${device.name}”将需要重新登录，不会删除影片或观看记录。` : '包括当前设备和旧版登录凭据，全部需要重新登录。', confirmText: '确认退出', variant: 'warning' })) return
+      if (!await dialog.confirm({
+        title: t(device ? 'settings.device.oneTitle' : 'settings.device.allTitle'),
+        message: device ? t('settings.device.oneHint', { name: device.name }) : t('settings.device.allHint'),
+        confirmText: t('settings.device.confirm'),
+        variant: 'warning',
+      })) return
       setBusy(true)
       if (device) await authApi.revokeDevice(device.id)
       else await authApi.revokeAllDevices()
       if (!device || device.id === currentID) useAuthStore.getState().logout()
-      else { toast.success('设备已退出'); await load() }
-    } catch { toast.error('设备未能退出，请重试') }
+      else { toast.success(t('settings.device.success')); await load() }
+    } catch { toast.error(t('settings.device.failed')) }
     finally { pending.current = false; setBusy(false) }
   }
 
@@ -58,29 +65,31 @@ export default function LoginDevices() {
   const visibleDevices = expanded ? sortedDevices : sortedDevices.slice(0, DEFAULT_VISIBLE_DEVICES)
 
   return (
-    <Section title="登录设备" description="可以单独退出不用的设备，其他设备继续使用。">
-      <div className="space-y-3">
+    <>
+      <h3>{t('settings.devices')}</h3>
+      <p>{t('settings.devicesHint')}</p>
+      <div className="nv-preference-panel">
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/pair" className="nv-button nv-button--sm" data-variant="primary">授权新设备</Link>
+          <Link to="/pair" onClick={onPair} className="nv-button nv-button--sm" data-variant="primary">{t('settings.device.pair')}</Link>
           {!loading && !failed && sortedDevices.length > 0 && (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void revoke()}>
-              退出全部设备{sortedDevices.length > 1 ? ` (${sortedDevices.length})` : ''}
+              {t('settings.device.all')}{sortedDevices.length > 1 ? ` (${sortedDevices.length})` : ''}
             </Button>
           )}
         </div>
 
         {loading ? (
-          <p className="text-sm text-[var(--nv-text-tertiary)]">正在读取设备…</p>
+          <p className="text-sm text-[var(--nv-text-tertiary)]">{t('common.loading')}</p>
         ) : failed ? (
           <div role="alert" className="flex items-center gap-2 text-sm">
-            暂时无法读取登录设备。
-            <Button size="sm" onClick={() => void load()}>重试</Button>
+            {t('settings.device.error')}
+            <Button size="sm" onClick={() => void load()}>{t('settings.device.retry')}</Button>
           </div>
         ) : (
           <>
             {!currentID && (
               <p className="text-sm text-[var(--nv-text-tertiary)]">
-                当前是旧版登录，新登录会记录为设备；要撤销旧凭据，请使用“退出全部设备”。
+                {t('settings.device.legacy')}
               </p>
             )}
             <ul className="divide-y divide-[var(--nv-border-subtle)]">
@@ -89,16 +98,16 @@ export default function LoginDevices() {
                 return (
                   <li key={device.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <strong className="text-sm font-medium text-[var(--nv-text-primary)]">{device.name}</strong>
-                        {isCurrent && <Tag tone="brand">当前设备</Tag>}
+                        {isCurrent && <Tag tone="brand">{t('settings.device.current')}</Tag>}
                       </div>
                       <p className="text-xs text-[var(--nv-text-tertiary)]">
-                        最近使用 {new Date(device.last_seen_at).toLocaleString()}
+                        {t('settings.device.last', { time: new Date(device.last_seen_at).toLocaleString(locale) })}
                       </p>
                     </div>
-                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => void revoke(device)} aria-label={`退出 ${device.name}`}>
-                      退出设备
+                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => void revoke(device)} aria-label={t('settings.device.logoutName', { name: device.name })}>
+                      {t('settings.device.logout')}
                     </Button>
                   </li>
                 )
@@ -107,12 +116,12 @@ export default function LoginDevices() {
             {hiddenCount > 0 && (
               <Button type="button" variant="ghost" size="sm" onClick={() => setExpanded(v => !v)}>
                 {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                {expanded ? '收起其余设备' : `查看其余 ${hiddenCount} 台设备`}
+                {expanded ? t('settings.device.less') : t('settings.device.more', { count: hiddenCount })}
               </Button>
             )}
           </>
         )}
       </div>
-    </Section>
+    </>
   )
 }

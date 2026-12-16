@@ -1,11 +1,12 @@
-import { NavLink, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/stores/auth'
+import { defaultPersonalSection, useSettingsModalStore } from '@/stores/settingsModal'
 import { useThemeStore } from '@/stores/theme'
 import { useTranslation } from '@/i18n'
 import { useToast } from '@/components/Toast'
 import { logoutDevice } from '@/utils/logoutDevice'
 import { BottomNavigation, NavigationRailLink, NavigationRailSection } from '@/ui'
-import { ChevronLeft, ChevronRight, Clapperboard, Film, Heart, Home, LogOut, Moon, Search, Settings, Sun, UserRound } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Film, Heart, Home, LogOut, Moon, Search, Settings, Sun, UserRound } from 'lucide-react'
 
 interface SidebarProps {
   isMobileOpen?: boolean
@@ -19,12 +20,15 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
   const toast = useToast()
   const { theme, toggleTheme } = useThemeStore()
   const { t } = useTranslation()
+  const location = useLocation()
   const navigate = useNavigate()
+  const settingsOpen = useSettingsModalStore((state) => state.open)
+  const openSettings = useSettingsModalStore((state) => state.openSettings)
   const isDarkTheme = theme === 'dark'
   const themeActionLabel = isDarkTheme ? t('nav.switchToLight') : t('nav.switchToDark')
   const collapseActionLabel = collapsed ? '展开侧边栏' : '收起侧边栏'
   const canManage = user?.role === 'admin' && !user.child_mode
-  const adminLabel = t('nav.admin')
+  const settingsLabel = t('settings.title')
 
   const displayName = user?.nickname?.trim() || user?.username || 'Admin'
   const initials = displayName.slice(0, 1).toUpperCase()
@@ -63,12 +67,12 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
         <div className="nv-rail-brand-row">
           {!collapsed && (
             <button type="button" className="nv-rail-wordmark" onClick={() => navigate('/')} aria-label="返回首页">
-              <span className="nv-rail-brand-orb" aria-hidden="true">
-                <Clapperboard size={16} strokeWidth={2.2} />
+              <span className="nv-rail-brand-orb overflow-hidden" aria-hidden="true">
+                <img src="/assets/nowen-video.svg" alt="" className="h-full w-full object-cover" />
               </span>
               <span className="nv-rail-brand-copy">
-                <strong>NOWEN</strong>
-                <span>Cinema</span>
+                <strong>Nowen</strong>
+                <span>Video</span>
               </span>
             </button>
           )}
@@ -115,11 +119,16 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
           </button>
 
           <div className="nv-rail-footer-actions">
-            {canManage && (
-              <NavLink to="/admin" className="nv-rail-action" aria-label={adminLabel} title={adminLabel}>
-                <Settings size={15} aria-hidden="true" />
-              </NavLink>
-            )}
+            <button
+              type="button"
+              className={`nv-rail-action${settingsOpen || location.pathname === '/admin' ? ' active' : ''}`}
+              onClick={() => openSettings(canManage ? 'library' : defaultPersonalSection)}
+              aria-label={settingsLabel}
+              aria-expanded={settingsOpen}
+              title={settingsLabel}
+            >
+              <Settings size={15} aria-hidden="true" />
+            </button>
             <button
               type="button"
               className="nv-rail-action"

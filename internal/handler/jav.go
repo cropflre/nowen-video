@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-video/nowen-video/internal/config"
 	"github.com/nowen-video/nowen-video/internal/model"
+	"github.com/nowen-video/nowen-video/internal/repository"
 	"github.com/nowen-video/nowen-video/internal/service"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -24,21 +25,27 @@ import (
 
 // JavHandler 正式版 AV / JAV 番号刮削管理与作品浏览处理器
 type JavHandler struct {
-	db      *gorm.DB
-	cfg     *config.Config
-	scraper *service.AdultScraperService
-	commit  *service.JavCommitService
-	queue   *service.JavQueueService
-	assets  *service.JavAssetService
-	catalog *service.JavCatalogService
-	proxy   *service.AdultProxyManager
-	cache   *service.AdultMetadataCache
-	danmaku *service.DanmakuService
-	logger  *zap.SugaredLogger
+	db          *gorm.DB
+	cfg         *config.Config
+	scraper     *service.AdultScraperService
+	commit      *service.JavCommitService
+	queue       *service.JavQueueService
+	assets      *service.JavAssetService
+	catalog     *service.JavCatalogService
+	proxy       *service.AdultProxyManager
+	cache       *service.AdultMetadataCache
+	danmaku     *service.DanmakuService
+	settingRepo *repository.SystemSettingRepo
+	logger      *zap.SugaredLogger
 
 	// 短期单次扩展回填令牌
 	tokenMu sync.Mutex
 	tokens  map[string]*browserImportToken
+
+	// AI / 免费翻译批量任务状态
+	translateMu sync.Mutex
+	titleJob    *javTranslateJobState
+	seriesJob   *javTranslateJobState
 }
 
 type browserImportToken struct {
@@ -81,6 +88,16 @@ func NewJavHandler(
 func (h *JavHandler) SetDanmakuService(svc *service.DanmakuService) {
 	if h != nil {
 		h.danmaku = svc
+	}
+}
+
+// SetSettingRepo 注入系统设置仓储，用于持久化 JAV 标题/系列翻译开关与引擎模式。
+func (h *JavHandler) SetSettingRepo(repo *repository.SystemSettingRepo) {
+	if h != nil {
+		h.settingRepo = repo
+		// 启动时按当前开关同步已译中文标题到 media.title，确保「全部内容 / 首页 / 找片」立即一致
+		prefs := h.loadTranslatePrefs()
+		h.syncAllWorksTitlesToMedia(prefs.TitleEnabled)
 	}
 }
 
@@ -978,6 +995,10 @@ func (h *JavHandler) BrowserStatus(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"matched": true, "media_id": m.ID, "library_id": m.LibraryID, "title": m.Title, "num": m.Num}})
 		return
 	}
+	if c.Query("batch") == "1" {
+		h.browserBackfillPage(c)
+		return
+	}
 	// 返回可供扩展直接选择的库内媒体列表
 	dbq := h.db.Table("media m").
 		Select("m.id AS media_id, m.library_id, m.title, m.num, m.file_path, m.metadata_revision").
@@ -1011,6 +1032,8 @@ func (h *JavHandler) BrowserStatus(c *gin.Context) {
 
 func (h *JavHandler) BrowserImport(c *gin.Context) {
 	var req struct {
+		BatchCode      string                     `json:"batch_code"`
+		BatchRevision  *int                       `json:"batch_revision"`
 		MediaID        string                     `json:"media_id"`
 		VideoPath      string                     `json:"video_path"`
 		ImportToken    string                     `json:"import_token"`
@@ -1027,6 +1050,10 @@ func (h *JavHandler) BrowserImport(c *gin.Context) {
 		return
 	}
 
+	if c.GetBool("browser_batch_import") && (strings.TrimSpace(req.BatchCode) == "" || req.BatchRevision == nil || req.ImportToken != "" || req.VideoPath != "") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少有效的自动补齐目标"})
+		return
+	}
 	mediaID := strings.TrimSpace(req.MediaID)
 	if req.ImportToken != "" {
 		h.tokenMu.Lock()
@@ -1059,6 +1086,20 @@ func (h *JavHandler) BrowserImport(c *gin.Context) {
 		return
 	}
 
+	if req.BatchCode != "" {
+		if req.BatchRevision == nil || *req.BatchRevision < 0 || req.MediaID == "" ||
+			req.ImportToken != "" || req.VideoPath != "" || strings.TrimSpace(req.Metadata.Title) == "" ||
+			!service.CodesEquivalent(req.BatchCode, req.Metadata.Code) ||
+			(req.Metadata.Source != "javdb" && req.Metadata.Source != "javbus") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "自动补齐需要精确番号、来源和目标版本"})
+			return
+		}
+		req.Mode = "fill-missing"
+		req.SampleData = nil
+		req.ActorPhotoData = nil
+		req.Metadata.Cover, req.Metadata.Thumb, req.Metadata.Trailer = "", "", ""
+		req.Metadata.ExtraFanart, req.Metadata.ActorPhotos = nil, nil
+	}
 	if req.Metadata.Source == "" {
 		req.Metadata.Source = "browser_extension"
 	}
@@ -1081,13 +1122,15 @@ func (h *JavHandler) BrowserImport(c *gin.Context) {
 
 	hasInlineAssets := strings.TrimSpace(req.CoverData) != "" || len(req.SampleData) > 0 || len(req.ActorPhotoData) > 0
 	applied, err := h.commit.Apply(c.Request.Context(), service.JavApplyRequest{
-		AdminID:          adminID,
-		MediaID:          mediaID,
-		PreviewID:        preview.PreviewID,
-		ExpectedRevision: preview.BaseRevision,
-		Mode:             req.Mode,
-		ManualBound:      true,
-		SyncAssets:       !hasInlineAssets,
+		AdminID:              adminID,
+		MediaID:              mediaID,
+		PreviewID:            preview.PreviewID,
+		ExpectedRevision:     preview.BaseRevision,
+		Mode:                 req.Mode,
+		ManualBound:          req.BatchCode == "",
+		SyncAssets:           !hasInlineAssets,
+		BrowserBatchCode:     req.BatchCode,
+		BrowserBatchRevision: req.BatchRevision,
 	})
 	if err != nil {
 		if errors.Is(err, service.ErrJavRevisionConflict) {
@@ -1106,6 +1149,7 @@ func (h *JavHandler) BrowserImport(c *gin.Context) {
 			req.CoverData,
 			req.SampleData,
 			req.ActorPhotoData,
+			req.BatchCode != "",
 		)
 	}
 
@@ -1123,7 +1167,7 @@ func (h *JavHandler) BrowserImport(c *gin.Context) {
 			}
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"data": applied, "inline_assets": inlineResult, "danmaku_imported": danmakuImported})
+	c.JSON(http.StatusOK, gin.H{"data": applied, "inline_assets": inlineResult, "danmaku_imported": danmakuImported, "batch": req.BatchCode != ""})
 }
 
 // ==================== 7. 受保护作品浏览 API（/api/jav/*，严格按账号与儿童策略隔离） ====================

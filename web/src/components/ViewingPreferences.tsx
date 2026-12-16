@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { useAuthStore } from '@/stores/auth'
 import { userApi } from '@/api'
 import type { ViewingPreferences as Preferences } from '@/types'
-import { Section, Select } from '@/components/design-system'
+import { Moon, Sun, Check } from 'lucide-react'
+import { useTranslation } from '@/i18n'
+import { useThemeStore } from '@/stores/theme'
+import PlayerSettings from './player/PlayerSettings'
+import LanguageSwitcher from '@/components/LanguageSwitcher'
+import { Select } from '@/components/design-system'
 import { useToast } from '@/components/Toast'
 
 export function ViewingPreferenceBridge() {
@@ -24,10 +29,13 @@ export function ViewingPreferenceBridge() {
   return null
 }
 
-export default function ViewingPreferences() {
+export default function ViewingPreferences({ appearance = false }: { appearance?: boolean }) {
+  const { t } = useTranslation()
+  const { theme, setTheme } = useThemeStore()
   const user = useAuthStore((state) => state.user)
   const toast = useToast()
   const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
   const savingRef = useRef(false)
   const preferences: Preferences = {
     large_text: user?.viewing_preferences?.large_text ?? false,
@@ -40,6 +48,7 @@ export default function ViewingPreferences() {
     if (previous?.id !== user.id) return
     const optimistic = { ...previous, viewing_preferences: { ...preferences, ...patch } }
     savingRef.current = true
+    setSaved(false)
     setSaving(true)
     useAuthStore.getState().updateUser(optimistic)
     try {
@@ -47,32 +56,69 @@ export default function ViewingPreferences() {
       if (response.data.data?.id !== user.id) throw new Error('Missing updated profile')
       if (useAuthStore.getState().user?.id === user.id) {
         useAuthStore.getState().updateUser(response.data.data)
-        toast.success('观看偏好已保存')
+        setSaved(true)
       }
     } catch {
       if (useAuthStore.getState().user === optimistic) useAuthStore.getState().updateUser(previous)
-      toast.error('偏好未能保存，请重试')
+      toast.error(t('settings.failed'))
     }
     finally { savingRef.current = false; setSaving(false) }
   }
+  const status = (
+    <p role="status" className="mt-3 text-xs text-[var(--nv-text-tertiary)]">
+      {saving ? t('admin.saving') : saved ? t('settings.saved') : null}
+    </p>
+  )
+  if (appearance) {
+    return (
+      <>
+        <h3>{t('settings.appearance')}</h3>
+        <div className="nv-preference-panel" aria-busy={saving}>
+          <fieldset className="nv-settings-options">
+            <legend>{t('settings.theme')}</legend>
+            <div className="grid grid-cols-2 gap-3">
+              {(['light', 'dark'] as const).map((mode) => {
+                const Icon = mode === 'light' ? Sun : Moon
+                return (
+                  <label key={mode} className="nv-settings-choice nv-theme-choice">
+                    <input type="radio" className="sr-only" name="theme" checked={theme === mode} onChange={() => setTheme(mode)} />
+                    <span className="nv-theme-preview" data-mode={mode} aria-hidden="true">
+                      <span /><span />
+                    </span>
+                    <Icon size={16} aria-hidden="true" />
+                    {t('settings.' + mode)}
+                    {theme === mode && <Check size={16} aria-hidden="true" />}
+                  </label>
+                )
+              })}
+            </div>
+          </fieldset>
+          <LanguageSwitcher />
+          <label className="nv-preference-row">
+            <span><strong>{t('settings.large')}</strong><small>{t('settings.largeHint')}</small></span>
+            <input type="checkbox" role="switch" aria-label={t('settings.large')} checked={preferences.large_text} disabled={saving} onChange={(event) => void save({ large_text: event.target.checked })} />
+          </label>
+        </div>
+        {status}
+      </>
+    )
+  }
+
   return (
-    <Section title="观看偏好" description="跟随账号保存，下次登录也会记住。字幕和连播偏好用于网页播放器。">
-      <div className="nv-viewing-preferences space-y-4" aria-busy={saving}>
-        <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4">
-          <span><strong className="block">大字模式</strong><span className="block text-sm text-[var(--nv-text-tertiary)]">文字更大，按钮更容易点中</span></span>
-          <input type="checkbox" role="switch" aria-label="大字模式" checked={preferences.large_text} disabled={saving} onChange={(event) => void save({ large_text: event.target.checked })} className="h-6 w-6 shrink-0" />
+    <PlayerSettings language={preferences.subtitle_language} child={!!user?.child_mode}>
+      <div className="nv-preference-panel nv-viewing-preferences" aria-busy={saving}>
+        <label className="nv-preference-row">
+          <span><strong>{t('settings.next')}</strong><small>{t(user?.child_mode ? 'settings.parent' : 'settings.nextHint')}</small></span>
+          <input type="checkbox" role="switch" aria-label={t('settings.next')} checked={preferences.auto_play_next} disabled={saving || user?.child_mode} onChange={(event) => void save({ auto_play_next: event.target.checked })} />
         </label>
-        <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4">
-          <span><strong className="block">自动播放下一集</strong><span className="block text-sm text-[var(--nv-text-tertiary)]">{user?.child_mode ? '由家长设置，关闭后看完一集就停下' : '关闭后，看完一集就停下'}</span></span>
-          <input type="checkbox" role="switch" aria-label="自动播放下一集" checked={preferences.auto_play_next} disabled={saving || user?.child_mode} onChange={(event) => void save({ auto_play_next: event.target.checked })} className="h-6 w-6 shrink-0" />
-        </label>
-        <label className="flex flex-wrap items-center justify-between gap-3">
-          <span><strong className="block">默认字幕</strong><span className="block text-sm text-[var(--nv-text-tertiary)]">优先选择指定语言；没有匹配字幕时保持关闭</span></span>
-          <Select aria-label="默认字幕" className="!w-auto min-w-32" value={preferences.subtitle_language} disabled={saving} onChange={(event) => void save({ subtitle_language: event.target.value as Preferences['subtitle_language'] })}>
-            <option value="auto">自动选择</option><option value="zh">中文</option><option value="en">英语</option><option value="ja">日语</option><option value="off">关闭字幕</option>
+        <label className="nv-preference-row">
+          <span><strong>{t('settings.subtitles')}</strong><small>{t('settings.subtitleHint')}</small></span>
+          <Select aria-label={t('settings.subtitles')} className="!w-auto min-w-32" value={preferences.subtitle_language} disabled={saving} onChange={(event) => void save({ subtitle_language: event.target.value as Preferences['subtitle_language'] })}>
+            {['auto', 'zh', 'en', 'ja', 'off'].map((value) => <option key={value} value={value}>{t('settings.subtitle.' + value)}</option>)}
           </Select>
         </label>
       </div>
-    </Section>
+      {(saving || saved) && status}
+    </PlayerSettings>
   )
 }

@@ -138,6 +138,7 @@ func registerCoreAPI(
 
 	api.GET("/stream/:id/info", guardByMediaID, playbackPlan.GetInfo)
 	api.GET("/stream/:id/plan", guardByMediaID, playbackPlan.Get)
+	handler.RegisterPlayerHelper(r, api, handlers, repos, services, guardByMediaID)
 	api.GET("/stream/:id/direct", guardByMediaID, handlers.Stream.Direct)
 	api.GET("/stream/:id/remux", guardByMediaID, handlers.Stream.Remux)
 	api.GET("/stream/:id/strm-seg", guardByMediaID, handlers.Stream.STRMSegment)
@@ -244,5 +245,6 @@ func registerCoreAPI(
 		api.POST("/jav/user-tags", handlers.Jav.CreateUserTag)
 		api.PUT("/jav/entity-preference", handlers.Jav.SetEntityPreference)
 		api.GET("/jav/assets/:workId/:kind", handlers.Jav.ServeWorkAsset)
+		api.GET("/jav/translate/prefs", handlers.Jav.GetTranslatePrefs)
 	}
 }

@@ -32,6 +32,7 @@ interface AdaptiveWebVideoPlayerProps {
   resetKey: string
   supportsHEVC: boolean
   title?: string
+  modeLabel?: string
   startPosition?: number
   onBack?: () => void
   onNext?: () => void
@@ -94,6 +95,7 @@ export default function AdaptiveWebVideoPlayer({
   initialRequiresSession,
   resetKey,
   title,
+  modeLabel,
   startPosition = 0,
   onBack,
   onNext,
@@ -291,6 +293,8 @@ export default function AdaptiveWebVideoPlayer({
           key={`${mediaId}:${activePlan?.method || activeMode}:${activePlan?.url || 'session'}:${retryVersion}`}
           mediaId={mediaId}
           title={title}
+          modeLabel={modeLabel}
+          isStrm={isStrm}
           startPosition={resumePosition}
           knownDuration={knownDuration}
           onBack={onBack}
@@ -307,6 +311,7 @@ export default function AdaptiveWebVideoPlayer({
           mode={activeMode}
           mediaId={mediaId}
           title={title}
+          modeLabel={modeLabel}
           startPosition={resumePosition}
           onBack={onBack}
           onRetry={handleRetry}

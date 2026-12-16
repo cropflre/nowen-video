@@ -8,6 +8,7 @@ import type { Library, Media, MixedItem, Series } from '@/types'
 import MediaCard from '@/components/MediaCard'
 import Pagination from '@/components/Pagination'
 import { useAuthStore } from '@/stores/auth'
+import { useJavTranslatePrefsStore } from '@/stores/javTranslatePrefs'
 import {
   Building2,
   Calendar,
@@ -186,6 +187,7 @@ function LibraryContent({ id }: { id: string }) {
   }, [id, directoryRevision])
 
   const isJavLibrary = currentLibrary?.content_mode === 'jav' && adultScraperCap.available
+  const translateRevision = useJavTranslatePrefsStore((state) => state.revision)
   const requestedTab = searchParams.get('jav_tab')
   const showCatalog = isJavLibrary && searchParams.get('jav_view') !== 'files' &&
     (searchParams.get('jav_view') === 'works' || Boolean(requestedTab))
@@ -228,7 +230,7 @@ function LibraryContent({ id }: { id: string }) {
     }
     void load()
     return () => { cancelled = true }
-  }, [id, page, size, toast, showCatalog, directoryRevision])
+  }, [id, page, size, toast, showCatalog, directoryRevision, translateRevision])
 
   const { allGenres, allCountries } = useMemo(() => {
     const genres = new Set<string>()

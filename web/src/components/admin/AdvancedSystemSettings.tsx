@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import type { SystemInfo, SystemSettings } from '@/types'
 import { useWebSocket, WS_EVENTS, type TranscodeProgressData } from '@/hooks/useWebSocket'
 import {
   Activity,
   AlertTriangle,
   Check,
+  ChevronRight,
   Cpu,
   FolderCog,
   HardDrive,
@@ -143,21 +144,23 @@ export default function AdvancedSystemSettings({ section }: { section: SystemSec
           description="当前服务运行环境与资源概览。"
           icon={<Server size={18} />}
         >
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-            <MetricCard icon={<Cpu size={16} />} label="CPU 核心数" value={`${systemInfo.cpus} 核`} />
-            <MetricCard icon={<Activity size={16} />} label="Go 协程" value={String(systemInfo.goroutines)} detail="活跃 goroutine" />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <MetricCard icon={<Cpu size={16} />} label="CPU 核心数" value={`${systemInfo.cpus} 核`} detail="可用并行计算核心" accent="var(--color-primary)" />
+            <MetricCard icon={<Activity size={16} />} label="Go 协程" value={String(systemInfo.goroutines)} detail="活跃 goroutine" accent="var(--color-accent)" />
             <MemoryMetric systemInfo={systemInfo} />
             <MetricCard
               icon={<Zap size={16} />}
               label="硬件加速"
               value={hwAccelLabel(systemInfo.hw_accel)}
               status={systemInfo.hw_accel !== 'none' ? 'success' : 'warning'}
+              accent="var(--color-playful-warm)"
             />
             <MetricCard
               icon={<Server size={16} />}
               label="版本"
               value={`v${systemInfo.version}`}
               detail={`Web v${webAppVersion} · ${systemInfo.go_version} / ${systemInfo.os}_${systemInfo.arch}`}
+              accent="var(--color-playful)"
             />
           </div>
         </AdminPanel>
@@ -293,12 +296,20 @@ export default function AdvancedSystemSettings({ section }: { section: SystemSec
       )}
 
       {section === 'diagnostics' && (
-        <>          <details>
-            <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 text-sm font-medium text-[var(--nv-status-danger)]">
-              <ShieldAlert size={16} aria-hidden="true" />危险操作
+        <>
+          <details className="nv-danger-disclosure group">
+            <summary className="nv-danger-summary">
+              <span className="nv-danger-summary-icon" aria-hidden="true">
+                <ShieldAlert size={16} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-[var(--nv-status-danger)]">危险操作</span>
+                <span className="block text-xs text-[var(--nv-text-tertiary)]">清空库记录、缓存与设置（磁盘影片文件不受影响）</span>
+              </span>
+              <ChevronRight size={16} aria-hidden="true" className="nv-danger-summary-chevron" />
             </summary>
             <AdminPanel
-                className="border-[color-mix(in_srgb,var(--nv-status-danger)_24%,var(--nv-border-subtle))]"
+              className="mt-3 border-[color-mix(in_srgb,var(--nv-status-danger)_24%,var(--nv-border-subtle))]"
             >
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--nv-radius-control)] bg-[color-mix(in_srgb,var(--nv-status-danger)_10%,transparent)] text-[var(--nv-status-danger)]">
@@ -461,7 +472,18 @@ function TranscodingDiagnostics() {
 
   return (
     <>
-      <p className="text-sm text-[var(--nv-text-secondary)]">{connected ? '实时连接正常' : '实时连接未建立，转码进度可能延迟。'}</p>
+      <div className="nv-live-banner" data-connected={connected ? 'true' : 'false'}>
+        <span className="nv-live-beacon" aria-hidden="true">
+          <span className="nv-live-beacon-ring" />
+          <span className="nv-live-beacon-core" />
+        </span>
+        <span className="text-sm font-semibold text-[var(--nv-text-primary)]">
+          {connected ? '实时连接正常' : '实时连接未建立'}
+        </span>
+        <span className="text-xs text-[var(--nv-text-tertiary)]">
+          {connected ? 'WebSocket 心跳在线，扫描与转码进度将实时推送' : '转码与扫描进度可能存在延迟'}
+        </span>
+      </div>
       {Object.keys(transcodeProgress).length > 0 && (
         <AdminPanel title="正在转码" icon={<Loader2 size={18} className="animate-spin" />} bodyClassName="space-y-3">
           {Object.entries(transcodeProgress).map(([taskId, data]) => (
@@ -519,24 +541,26 @@ function MetricCard({
   value,
   detail,
   status,
+  accent = 'var(--color-primary)',
 }: {
   icon: React.ReactNode
   label: string
   value: string
   detail?: string
   status?: 'success' | 'warning'
+  accent?: string
 }) {
   return (
-    <div className="rounded-[var(--nv-radius-control)] border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-surface-soft)] p-4">
-      <div className="flex items-center gap-2 text-xs text-[var(--nv-text-tertiary)]">
-        <span className="text-[var(--nv-action-primary)]">{icon}</span>
-        {label}
+    <div className="nv-metric-card" style={{ '--nv-metric-accent': accent } as CSSProperties}>
+      <div className="flex items-center gap-2.5">
+        <span className="nv-metric-icon" aria-hidden="true">{icon}</span>
+        <span className="text-xs font-medium text-[var(--nv-text-tertiary)]">{label}</span>
       </div>
-      <div className="mt-2 flex items-center gap-2">
-        <p className="text-lg font-bold text-[var(--nv-text-primary)]">{value}</p>
-        {status && <Tag tone={status}>{status === 'success' ? '可用' : 'CPU'}</Tag>}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <p className="whitespace-nowrap text-xl font-bold tracking-tight text-[var(--nv-text-primary)]">{value}</p>
+        {status && <Tag tone={status} className="shrink-0 whitespace-nowrap">{status === 'success' ? '可用' : 'CPU'}</Tag>}
       </div>
-      {detail && <p className="mt-1 text-xs leading-5 text-[var(--nv-text-tertiary)]">{detail}</p>}
+      {detail && <p className="mt-1.5 text-xs leading-5 text-[var(--nv-text-tertiary)]">{detail}</p>}
     </div>
   )
 }
@@ -550,21 +574,23 @@ function MemoryMetric({ systemInfo }: { systemInfo: SystemInfo }) {
   const tone = pct > 50 ? 'danger' : pct > 20 ? 'warning' : 'success'
 
   return (
-    <div className="rounded-[var(--nv-radius-control)] border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-surface-soft)] p-4">
-      <div className="flex items-center gap-2 text-xs text-[var(--nv-text-tertiary)]">
-        <HardDrive size={16} className="text-[var(--nv-action-primary)]" />
-        进程内存
+    <div className="nv-metric-card" style={{ '--nv-metric-accent': '#10b981' } as CSSProperties}>
+      <div className="flex items-center gap-2.5">
+        <span className="nv-metric-icon" aria-hidden="true">
+          <HardDrive size={16} />
+        </span>
+        <span className="text-xs font-medium text-[var(--nv-text-tertiary)]">进程内存</span>
       </div>
-      <p className="mt-2 text-lg font-bold text-[var(--nv-text-primary)]">{fmt(processMB)}</p>
+      <p className="mt-3 whitespace-nowrap text-xl font-bold tracking-tight text-[var(--nv-text-primary)]">{fmt(processMB)}</p>
       {hostTotalMB && (
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--nv-bg-control)]">
           <div
-            className={`h-full rounded-full ${tone === 'danger' ? 'bg-[var(--nv-status-danger)]' : tone === 'warning' ? 'bg-[var(--nv-status-warning)]' : 'bg-[var(--nv-status-success)]'}`}
-            style={{ width: `${Math.min(Math.max(pct, 0.5), 100)}%` }}
+            className={`h-full rounded-full transition-[width] duration-500 ${tone === 'danger' ? 'bg-[var(--nv-status-danger)]' : tone === 'warning' ? 'bg-[var(--nv-status-warning)]' : 'bg-[var(--nv-status-success)]'}`}
+            style={{ width: `${Math.min(Math.max(pct, 1.5), 100)}%` }}
           />
         </div>
       )}
-      <p className="mt-1 text-xs text-[var(--nv-text-tertiary)]">
+      <p className="mt-1.5 text-xs text-[var(--nv-text-tertiary)]">
         {hostTotalMB ? `占主机 ${pctText}% · ` : ''}堆 {systemInfo.memory.alloc_mb.toFixed(1)} MB
       </p>
     </div>
@@ -615,8 +641,11 @@ function ToggleButton({ checked, onChange }: { checked: boolean; onChange: () =>
       }}
     >
       <span
-        className="pointer-events-none absolute top-[2px] h-[18px] w-[18px] rounded-full bg-[var(--nv-bg-elevated)] shadow-sm transition-transform duration-200"
-        style={{ transform: checked ? 'translateX(20px)' : 'translateX(2px)' }}
+        className="pointer-events-none absolute top-[2px] h-[18px] w-[18px] rounded-full bg-[var(--nv-bg-elevated)] shadow-sm transition-transform duration-300"
+        style={{
+          transform: checked ? 'translateX(20px)' : 'translateX(2px)',
+          transitionTimingFunction: 'var(--nowen-ease-playful)',
+        }}
       />
     </button>
   )

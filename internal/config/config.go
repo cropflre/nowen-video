@@ -42,6 +42,8 @@ type SecretsConfig struct {
 	TMDbImageProxy string `mapstructure:"tmdb_image_proxy"`
 	// TMDb 网络出口代理，支持 http/https/socks5/socks5h。
 	TMDbNetworkProxy string `mapstructure:"tmdb_network_proxy"`
+	// 全局网络代理模式：auto（读取系统/环境变量）/ manual（使用手动配置）/ none（强制直连）
+	NetworkProxyMode string `mapstructure:"network_proxy_mode"`
 	// Bangumi Access Token（用于提高 API 请求速率限制，可选）
 	// 获取地址: https://next.bgm.tv/demo/access-token
 	// 留空也可使用（匿名请求，速率较低）
@@ -1289,6 +1291,26 @@ func (c *Config) SetTMDbNetworkProxy(proxy string) error {
 		return err
 	}
 	return c.saveConfig()
+}
+
+// GetNetworkProxyMode 获取全局代理模式（auto / manual / none / ""）。
+func (c *Config) GetNetworkProxyMode() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return strings.ToLower(strings.TrimSpace(c.Secrets.NetworkProxyMode))
+}
+
+// SetNetworkProxyMode 更新运行时全局代理模式（热生效，无需重启）。
+func (c *Config) SetNetworkProxyMode(mode string) {
+	normalized := strings.ToLower(strings.TrimSpace(mode))
+	switch normalized {
+	case "auto", "manual", "none":
+	default:
+		normalized = ""
+	}
+	c.mu.Lock()
+	c.Secrets.NetworkProxyMode = normalized
+	c.mu.Unlock()
 }
 
 // ==================== 豆瓣 Cookie 管理 ====================

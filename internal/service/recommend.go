@@ -85,7 +85,7 @@ func (s *RecommendService) GetRecommendations(userID string, limit int) ([]Recom
 		if cached, ok := s.recommendCache.Get(userID); ok {
 			var results []RecommendedMedia
 			if err := json.Unmarshal([]byte(cached), &results); err == nil {
-				if s.cachedRecommendationsAreCurrent(results) {
+				if s.refreshCachedMedia(results) {
 					if len(results) > limit {
 						results = results[:limit]
 					}
@@ -197,9 +197,9 @@ func (s *RecommendService) GetRecommendations(userID string, limit int) ([]Recom
 	return results, nil
 }
 
-// cachedRecommendationsAreCurrent 确认推荐快照引用的媒体仍然存在。
-// 这是删除流程之外的防御层，用于处理历史脏数据和删除时并发写回的旧快照。
-func (s *RecommendService) cachedRecommendationsAreCurrent(results []RecommendedMedia) bool {
+// refreshCachedMedia 复用推荐的顺序、得分和理由，展示信息始终取自当前片库。
+// 翻译或编辑标题后无需等待缓存过期。媒体被删除时仍需重新计算推荐。
+func (s *RecommendService) refreshCachedMedia(results []RecommendedMedia) bool {
 	if len(results) == 0 {
 		return true
 	}
@@ -212,19 +212,22 @@ func (s *RecommendService) cachedRecommendationsAreCurrent(results []Recommended
 		ids = append(ids, item.Media.ID)
 	}
 
-	mediaList, err := s.mediaRepo.FindByIDs(ids)
+	mediaList, err := s.mediaRepo.FindByIDsWithSeries(ids)
 	if err != nil {
 		s.logger.Warnf("校验推荐缓存失败: %v", err)
 		return false
 	}
-	existing := make(map[string]struct{}, len(mediaList))
-	for _, media := range mediaList {
-		existing[media.ID] = struct{}{}
+	byID := make(map[string]*model.Media, len(mediaList))
+	for i := range mediaList {
+		byID[mediaList[i].ID] = &mediaList[i]
 	}
-	for _, id := range ids {
-		if _, ok := existing[id]; !ok {
+	for i, id := range ids {
+		media := byID[id]
+		if media == nil {
 			return false
 		}
+		results[i].Media = *media
+		s.enrichMediaWithSeries(&results[i].Media, media.Series)
 	}
 	return true
 }

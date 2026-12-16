@@ -814,7 +814,44 @@
     return extracted;
   };
 
+  // Batch reads rendered pages only: no hidden API calls and no review pagination.
+  const batchRead = ({ phase, source, origin }) => {
+    if (location.origin !== origin || !["javdb", "javbus"].includes(source)) return { status: "blocked" };
+    if (document.querySelector("#challenge-form, #cf-challenge-running, .cf-turnstile, form[action*='/login']") ||
+        /just a moment|access denied|too many requests|attention required/i.test(document.title) ||
+        /\/(?:login|sign_in|captcha|challenge)(?:\/|$)/i.test(location.pathname)) return { status: "blocked" };
+    if (phase === "search") {
+      const javdb = source === "javdb";
+      if (!/^\/search(?:\/|$)/.test(location.pathname)) return { status: "blocked" };
+      const cards = [...document.querySelectorAll(javdb ? ".movie-list .item a[href*='/v/']" : "a.movie-box")];
+      const choices = cards.map((card) => ({
+        code: clean(card.querySelector(javdb ? ".video-title strong, .video-title b" : ".photo-info date")?.textContent),
+        href: absUrl(card.getAttribute("href")),
+      })).filter((card) => card.code && card.href);
+      const container = document.querySelector(javdb ? ".movie-list" : "#waterfall");
+      if (choices.length !== cards.length || (choices.length === 0 &&
+          !/找不到|沒有結果|没有结果|沒有找到|尚無影片|暂无影片|無搜尋結果|無相關|no (matching |search )?results/i.test(container?.innerText || document.body?.innerText || ""))) {
+        return { status: "waiting" };
+      }
+      // More pages means the first page alone cannot establish uniqueness.
+      const next = Boolean(document.querySelector(".pagination-next:not([disabled]):not(.is-disabled), .pagination li a[rel='next'], .pagination li a#next"));
+      return { status: "ok", choices, next };
+    }
+    if (phase !== "detail") return { status: "blocked" };
+    const javdb = source === "javdb";
+    const idField = javdb ? javdbPanelValue(["番號", "番号"]).value :
+      [...document.querySelectorAll(".info p")].find((p) => /^(?:識別碼|识别码|識別コード)\s*[:：]/.test(clean(p.textContent)))?.textContent
+        ?.replace(/^.*?[:：]/, "");
+    const metadata = javdb ? parseJavDB() : parseJavBus();
+    if (!clean(idField) || !metadata.title || !metadata.code) return { status: "waiting", reason: "detail-missing-fields" };
+    return { status: "ok", idField: clean(idField), metadata };
+  };
+
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === "NOWEN_BATCH_READ") {
+      mirrorsReady.then(() => sendResponse(batchRead(message))).catch((error) => sendResponse({ status: "waiting", reason: error.message }));
+      return true;
+    }
     if (message?.type === "NOWEN_EXTRACT_PAGE") {
       extractPageAsync()
         .then((extracted) => sendResponse({ ok: true, ...extracted }))

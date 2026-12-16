@@ -4,6 +4,8 @@ import { AnimatePresence, m, useReducedMotion } from 'framer-motion'
 import { ArrowUp, Clock, FolderKanban, ListVideo, Moon, Settings, Sparkles, Sun, X } from 'lucide-react'
 import clsx from 'clsx'
 import { useAuthStore } from '@/stores/auth'
+import { useTranslation } from '@/i18n'
+import { defaultPersonalSection, useSettingsModalStore } from '@/stores/settingsModal'
 import { useThemeStore } from '@/stores/theme'
 import { nowenMotion } from '@/lib/motion'
 
@@ -44,6 +46,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
   const location = useLocation()
   const navigate = useNavigate()
   const user = useAuthStore((state) => state.user)
+  const openSettings = useSettingsModalStore((state) => state.openSettings)
   const { theme, toggleTheme } = useThemeStore()
   const prefersReducedMotion = useReducedMotion()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -63,7 +66,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
 
   const isDark = theme === 'dark'
   const isChild = Boolean(user?.child_mode)
-  const isAdmin = user?.role === 'admin' && !isChild
+  const { t } = useTranslation()
 
   const quickActions: QuickMenuItem[] = [
     {
@@ -118,22 +121,18 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
           },
         ]
       : []),
-    ...(isAdmin
-      ? [
-          {
-            id: 'admin',
-            label: '家庭与后台管理',
-            subtitle: '媒体库、刮削与成员设置',
-            icon: <Settings size={18} aria-hidden="true" />,
-            tone: 'primary' as const,
-            onSelect: () => {
-              triggerHaptic()
-              setMenuOpen(false)
-              navigate('/admin')
-            },
-          },
-        ]
-      : []),
+    {
+      id: 'settings',
+      label: t('settings.title'),
+      subtitle: t('settings.shortcut'),
+      icon: <Settings size={18} aria-hidden="true" />,
+      tone: 'primary',
+      onSelect: () => {
+        triggerHaptic()
+        setMenuOpen(false)
+        openSettings(defaultPersonalSection)
+      },
+    },
     {
       id: 'top',
       label: '回到顶部',

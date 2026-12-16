@@ -407,7 +407,8 @@
   transform: translateY(-1px) scale(1.06);
 }
 
-.nv-rail .nv-rail-action[aria-current="page"] {
+.nv-rail .nv-rail-action[aria-current="page"],
+.nv-rail .nv-rail-action.active {
   background: var(--nv-fill-active);
   color: var(--color-primary-light);
 }

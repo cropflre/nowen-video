@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AtSign, Key, Loader2, LogOut, Save, Shield, User } from 'lucide-react'
+import { AtSign, Key, Loader2, LogOut, Save, Shield, ChevronDown } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
 import { authApi, userApi } from '@/api'
 import { useToast } from '@/components/Toast'
 import { useTranslation } from '@/i18n'
 import { logoutDevice } from '@/utils/logoutDevice'
-import { Button, Input, Section, Tag } from '@/components/design-system'
+import { Button, Input, Tag } from '@/components/design-system'
 
 export default function ProfilePage() {
   const { user, setAuth, updateUser } = useAuthStore()
@@ -85,19 +85,11 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="nv-profile-page mx-auto max-w-3xl">
-      <div className="space-y-7">
-        <header className="border-b border-[var(--nv-border-subtle)] pb-5">
-          <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-[var(--nv-text-tertiary)]">
-            <User size={15} aria-hidden="true" />
-            {t('profile.title')}
-          </div>
-          <h1 className="text-xl font-semibold tracking-[-0.015em] text-[var(--nv-text-primary)]">{t('profile.title')}</h1>
-          <p className="mt-1 text-xs leading-5 text-[var(--nv-text-tertiary)]">管理账号身份、登录凭据与当前会话。</p>
-        </header>
-
-        <section className="flex items-center gap-4 border-b border-[var(--nv-border-subtle)] pb-6">
-          <div className="grid h-12 w-12 shrink-0 place-items-center rounded-[var(--nv-radius-control)] bg-[var(--nv-fill-active)] text-base font-semibold text-[var(--nv-text-secondary)]">
+    <>
+      <h3>{t('settings.account')}</h3>
+      <div className="nv-profile-page nv-preference-panel">
+        <section className="flex items-center gap-4">
+          <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-500 text-lg font-bold text-white">
             {user?.username?.charAt(0).toUpperCase()}
           </div>
           <div className="min-w-0 flex-1">
@@ -105,7 +97,7 @@ export default function ProfilePage() {
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <Tag>
                 <Shield size={11} aria-hidden="true" />
-                {user?.role === 'admin' ? t('profile.roleAdmin') : t('profile.roleUser')}
+                {t(user?.child_mode ? 'profile.roleChild' : user?.role === 'admin' ? 'profile.roleAdmin' : 'profile.roleUser')}
               </Tag>
               {user?.created_at && (
                 <span className="text-[11px] text-[var(--nv-text-tertiary)]">
@@ -116,12 +108,14 @@ export default function ProfilePage() {
           </div>
         </section>
 
-        <Section
-          title={t('profile.updateUsername')}
-          description={t('profile.usernameHint')}
-          action={<AtSign size={16} className="text-[var(--nv-text-tertiary)]" aria-hidden="true" />}
-        >
-          <form onSubmit={handleChangeUsername} className="max-w-lg space-y-3 border-y border-[var(--nv-border-subtle)] py-4">
+        <details className="nv-account-editor">
+          <summary>
+            <AtSign size={17} aria-hidden="true" />
+            {t('profile.updateUsername')}
+            <ChevronDown size={16} className="ml-auto" aria-hidden="true" />
+          </summary>
+          <p className="mt-2 text-sm text-[var(--nv-text-tertiary)]">{t('profile.usernameHint')}</p>
+          <form onSubmit={handleChangeUsername} className="mt-4 max-w-lg space-y-3">
             <FormField label={t('profile.username')} htmlFor="profile-username">
               <Input
                 id="profile-username"
@@ -145,14 +139,16 @@ export default function ProfilePage() {
               {t('profile.saveUsername')}
             </Button>
           </form>
-        </Section>
+        </details>
 
-        <Section
-          title={t('profile.changePassword')}
-          description="更新密码后会刷新当前登录会话。"
-          action={<Key size={16} className="text-[var(--nv-text-tertiary)]" aria-hidden="true" />}
-        >
-          <form onSubmit={handleChangePassword} className="max-w-lg space-y-3 border-y border-[var(--nv-border-subtle)] py-4">
+        <details className="nv-account-editor">
+          <summary>
+            <Key size={17} aria-hidden="true" />
+            {t('profile.changePassword')}
+            <ChevronDown size={16} className="ml-auto" aria-hidden="true" />
+          </summary>
+          <p className="mt-2 text-sm text-[var(--nv-text-tertiary)]">{t('profile.passwordHint')}</p>
+          <form onSubmit={handleChangePassword} className="mt-4 max-w-lg space-y-3">
             <FormField label={t('profile.currentPassword')} htmlFor="profile-current-password">
               <Input
                 id="profile-current-password"
@@ -193,22 +189,17 @@ export default function ProfilePage() {
               {t('profile.verifyAndChange')}
             </Button>
           </form>
-        </Section>
+        </details>
 
-        <Section title={t('profile.logout')} description={t('profile.logoutHint')}>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-y border-[var(--nv-border-subtle)] py-3">
-            <div className="min-w-0">
-              <div className="text-sm font-medium text-[var(--nv-text-primary)]">结束当前会话</div>
-              <p className="mt-0.5 text-[11px] leading-5 text-[var(--nv-text-tertiary)]">退出后需要重新登录才能访问媒体库。</p>
-            </div>
-            <Button type="button" variant="danger" onClick={handleLogout}>
-              <LogOut size={15} aria-hidden="true" />
-              {t('profile.logout')}
-            </Button>
-          </div>
-        </Section>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-[var(--nv-text-tertiary)]">{t('profile.logoutHint')}</p>
+          <Button type="button" variant="danger" onClick={handleLogout}>
+            <LogOut size={15} aria-hidden="true" />
+            {t('profile.logout')}
+          </Button>
+        </div>
       </div>
-    </div>
+    </>
   )
 }
 

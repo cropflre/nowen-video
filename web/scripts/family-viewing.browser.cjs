@@ -16,15 +16,6 @@ const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="640" hei
 const checks=[];
 let browser;
 (async()=>{
- const librarySource=await (await fetch(base+'/src/components/LibraryManager.tsx')).text();
- const mainSource=await (await fetch(base+'/src/main.tsx')).text();
- const appSource=await (await fetch(base+'/src/App.tsx')).text();
- const modulePath=(source,pattern)=>{const match=source.match(pattern);if(!match)throw new Error('Missing transformed test module');return match[1]};
- const toastURL=modulePath(librarySource,/from "([^"]*\/Toast\.tsx[^"]*)"/);
- const dialogURL=modulePath(librarySource,/from "([^"]*\/Dialog\.tsx[^"]*)"/);
- const reactURL=modulePath(librarySource,/from "([^"]*\/react\.js[^"]*)"/);
- const reactDOMURL=modulePath(mainSource,/from "([^"]*react-dom_client\.js[^"]*)"/);
- const authURL=modulePath(appSource,/from "([^"]*\/stores\/auth\.ts[^"]*)"/);
  browser=await chromium.launch({headless:true});
  async function setup({admin=false,child=false,mobile=false,empty=false,failHome=false,failBrowse=false,failInfo=false,unauthenticated=false,pairingState}={}) {
   const state={admin,child,mobile,empty,failHome,failBrowse,failInfo,policy:{child_mode:false,allowed_libraries:'',max_rating_level:'NC-17',daily_time_limit:0},rating:'',preferences:{large_text:false,subtitle_language:'auto',auto_play_next:true},invites:[],libraryCreates:0,scans:0};
@@ -150,6 +141,219 @@ let browser;
   return {ctx,page,state,errors};
  }
  async function visible(page,text){await page.getByText(text,{exact:true}).first().waitFor({state:'visible',timeout:10000});}
+ async function openPersonal(page, name) {
+  await page.locator('.nv-my-page').getByRole('button',{name:'设置',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'设置',exact:true});
+  await dialog.getByRole('tab',{name,exact:true}).click();
+  return dialog;
+ }
+ if(process.env.MPV_SETTINGS_ONLY) {
+  const {ctx,page,state,errors}=await setup({admin:true});
+  page.setDefaultTimeout(10000);
+  state.episode=true;
+  await page.addInitScript(()=>{
+   window.isTauri=true;
+   window.playerCalls=[];
+   localStorage.setItem('nowen_server_url',location.origin);
+   window.__TAURI_INTERNALS__={
+    transformCallback:()=>1, unregisterCallback:()=>{},
+    invoke:async(cmd,args)=>{
+     window.playerCalls.push({cmd,args});
+     if(cmd==='player_available')return true;
+     if(cmd==='player_start')return {session_id:args.sessionId};
+     if(cmd==='player_video_info')return {volume:45,duration:120,position:1,paused:false,mute:false};
+     if(cmd==='player_media_info')return {tracks:[],chapters:[],current_chapter:-1};
+     if(cmd==='get_settings')return {server:{mode:'remote',remote_url:location.origin}};
+     return null;
+    }
+   };
+  });
+  await page.goto(base+'/my');
+  const dialog=await openPersonal(page,'外观与语言');
+  await dialog.getByText('浅色',{exact:true}).click();
+  await dialog.getByRole('tab',{name:'播放器'}).click();
+  await dialog.getByLabel('播放时自动下载字幕').check();
+  await dialog.getByLabel('优先语言').waitFor();
+  await page.mouse.move(0,0);
+  await dialog.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
+  await dialog.screenshot({path:path.join(outputDir,'mpv-basic.png')});
+  await dialog.getByRole('button',{name:'MPV 播放器',exact:true}).click();
+  await dialog.getByLabel('播放时窗口置顶').check();
+  await dialog.getByLabel('播放时自动全屏').uncheck();
+  await dialog.getByLabel('从上次结束位置播放').uncheck();
+  await dialog.getByLabel('初始音量').fill('45');
+  await dialog.screenshot({path:path.join(outputDir,'mpv.png')});
+  await page.goto(base+'/play/movie-1');
+  await page.waitForFunction(()=>window.playerCalls.some(c=>c.cmd==='player_command'&&c.args.command==='sub-add'));
+  const calls=await page.evaluate(()=>window.playerCalls);
+  assert.equal(calls.find(c=>c.cmd==='player_start').args.options.start_time,0);
+  assert(calls.some(c=>c.cmd==='player_set_property'&&c.args.name==='volume'&&c.args.value==='45'));
+  assert(calls.some(c=>c.cmd==='window_set_always_on_top'&&c.args.enabled));
+  assert(!calls.some(c=>c.cmd==='window_set_fullscreen'&&c.args.fullscreen));
+  await page.goto(base+'/my');
+  const player=await openPersonal(page,'播放器');
+  await player.getByLabel('默认播放器').selectOption('web');
+  await page.goto(base+'/play/movie-1');
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=30);
+  assert(!await page.evaluate(()=>window.playerCalls.some(c=>c.cmd==='player_start')));
+  assert.deepEqual(errors,[]);
+  await ctx.close();
+  console.log('Desktop bridge and web player selection OK');
+  return;
+ }
+ if(process.env.PLAYER_SETTINGS_ONLY) {
+  const {ctx,page,state,errors}=await setup({admin:true});
+  page.setDefaultTimeout(10000);
+  let searches=0,downloads=0;
+  await page.route('**/api/subtitle/movie-1/search**', route=>{
+   searches++;
+   assert.equal(new URL(route.request().url()).searchParams.get('language'),'zh-TW,zh-CN');
+   return route.fulfill({json:{data:[
+    {id:'simplified',source:'subtitlecat',language:'zh-CN',match_score:60},
+    {id:'traditional',source:'subtitlecat',language:'zh-TW',match_score:55},
+   ]}});
+  });
+  await page.route('**/api/subtitle/movie-1/download', route=>{
+   downloads++;
+   assert.deepEqual(route.request().postDataJSON(),{file_id:'traditional',automatic:true});
+   return route.fulfill({json:{data:{file_path:'/subs/test.cht.srt',file_name:'test.cht.srt',language:'zh-TW',format:'srt'}}});
+  });
+  await page.goto(base+'/my');
+  const dialog=await openPersonal(page,'播放器');
+  const button=name=>dialog.getByRole('button',{name,exact:true});
+  const toggle=name=>dialog.getByRole('switch',{name,exact:true});
+  assert.equal(await toggle('播放时自动下载字幕').isChecked(),false);
+  await toggle('播放时自动下载字幕').check();
+  await dialog.getByLabel('优先语言').selectOption('zh-TW');
+  await dialog.getByRole('group',{name:'播放器'}).getByText('网页播放器').click();
+  await toggle('从上次结束位置播放').uncheck();
+  await toggle('启动时显示快捷键提示').check();
+  await toggle('在控制栏显示播放方式').uncheck();
+  await dialog.getByLabel('初始音量').fill('35');
+  await button('快捷键').click();
+  await dialog.getByLabel('快进和快退间隔').selectOption('30');
+  await button('快进').click();
+  await page.keyboard.press('m');
+  await dialog.getByRole('alert').waitFor();
+  await page.keyboard.press('x');
+  await dialog.getByText('X',{exact:true}).waitFor();
+  await page.screenshot({path:path.join(outputDir,'keys.png')});
+  await page.goto(base+'/play/movie-1');
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>0);
+  const video=page.locator('video');
+  assert(await video.evaluate(v=>v.currentTime<10&&v.volume===0.35));
+  await page.locator('kbd').getByText('X',{exact:true}).waitFor();
+  assert.equal(await page.getByTestId('player-status-pill').count(),0);
+  await page.keyboard.press('ArrowRight');
+  assert(await video.evaluate(v=>v.currentTime<10));
+  await page.keyboard.press('x');
+  await visible(page,'中文字幕示例');
+  assert.equal(searches,1);assert.equal(downloads,1);
+  await page.goto(base+'/play/movie-1?start=42');
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=42);
+  assert(await video.evaluate(v=>v.currentTime<50));
+  state.episode=true;
+  const count=searches;
+  await page.goto(base+'/play/movie-1?start=33');
+  await visible(page,'中文字幕示例');
+  assert.equal(searches,count);
+  state.episode=false;
+  state.preferences.subtitle_language='off';
+  await page.goto(base+'/my');
+  const offDialog=await openPersonal(page,'播放器');
+  assert.equal(await offDialog.getByLabel('播放时自动下载字幕').isDisabled(),true);
+  await page.goto(base+'/play/movie-1');
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>0.5);
+  assert.equal(searches,count);
+  assert.deepEqual(errors,[]);
+  await ctx.close();
+  console.log('Player settings, keyboard, volume, resume, explicit start and subtitle download OK');
+  return;
+ }
+ if(process.env.FAMILY_SETTINGS_ONLY) {
+  for(const [width,height,admin,child] of [[1324,880,true,false],[390,844,false,false],[320,720,false,true],[390,844,true,false]]){
+   const {ctx,page,errors,state}=await setup({mobile:width<700,admin,child});
+   page.setDefaultTimeout(8000);
+   await page.setViewportSize({width,height});
+   const requests=[];
+   page.on('request',req=>{if(new URL(req.url()).pathname.startsWith('/api/admin/'))requests.push(req.url())});
+   await page.goto(base+'/my');
+   await visible(page,'我的内容');
+   assert.equal(await page.getByRole('switch').count(),0);
+   assert.equal(await page.getByRole('link',{name:'授权新设备'}).count(),0);
+   await page.screenshot({path:path.join(outputDir,'my-'+width+'.png')});
+   const dialog=await openPersonal(page,'账号与安全');
+   assert.equal(await dialog.getByRole('button',{name:'系统管理'}).count(),admin?1:0);
+   const capturePanel=async(name)=>{
+    await dialog.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
+    await page.screenshot({path:path.join(outputDir,name+'-'+width+'.png')});
+   };
+   await capturePanel('account');
+   await dialog.getByText('修改用户名',{exact:true}).click();
+   await dialog.getByLabel('用户名',{exact:true}).waitFor();
+   await dialog.getByText('修改密码',{exact:true}).click();
+   await dialog.locator('#profile-current-password').waitFor();
+   await dialog.getByRole('tab',{name:'账号与安全'}).press('ArrowRight');
+   await dialog.getByRole('tab',{name:'播放器',selected:true}).waitFor();
+   const autoplay=dialog.getByRole('switch',{name:'自动播放下一集'});
+   assert.equal(await autoplay.isDisabled(),child);
+   assert.equal(await dialog.getByLabel('播放时自动下载字幕').count(),child?0:1);
+   await capturePanel('viewing');
+   if(!child) await autoplay.uncheck();
+   await dialog.getByLabel('默认字幕').selectOption('ja');
+   await page.waitForFunction(()=>document.querySelector('[aria-busy="false"] select:not(:disabled)'));
+   assert.equal(state.preferences.subtitle_language,'ja');
+   await dialog.getByRole('tab',{name:'外观与语言'}).click();
+   await dialog.getByText('浅色',{exact:true}).click();
+   await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+   await dialog.getByText('English',{exact:false}).first().click();
+   await page.waitForFunction(()=>document.documentElement.lang==='en-US');
+   await page.getByRole('dialog',{name:'Settings'}).getByText('简体中文',{exact:false}).first().click();
+   await dialog.getByRole('switch',{name:'大字模式'}).check();
+   await page.waitForFunction(()=>document.documentElement.dataset.largeText==='true');
+   assert(await dialog.getByRole('tabpanel').evaluate(el=>el.scrollWidth<=el.clientWidth));
+   await capturePanel('appearance');
+   await dialog.getByRole('tab',{name:'登录设备'}).click();
+   await visible(page,'客厅设备');
+   await capturePanel('devices');
+   await dialog.getByRole('button',{name:'退出 客厅设备'}).click();
+   await page.getByRole('button',{name:'取消',exact:true}).click();
+   assert.equal(state.deletedDevice,undefined);
+   if(!admin) assert.deepEqual(requests,[]);
+   await dialog.getByRole('button',{name:'退出 客厅设备'}).click();
+   await page.getByRole('button',{name:'确认退出',exact:true}).click();
+   await visible(page,'设备已退出');
+   assert.equal(state.deletedDevice,'device-living');
+   assert.equal(state.devices.length,1);
+   if(admin) {
+    await dialog.getByRole('button',{name:'系统管理'}).click();
+    await dialog.getByRole('tab',{name:/影片库/}).waitFor();
+    await dialog.getByRole('button',{name:'个人设置'}).click();
+    await dialog.getByRole('tab',{name:'登录设备'}).click();
+   }
+   await dialog.getByRole('link',{name:'授权新设备'}).click();
+   await page.waitForURL(base+'/pair');
+   await page.goBack();
+   await visible(page,'我的内容');
+   assert.equal(await dialog.count(),0);
+   await page.goto(base+'/profile');
+   await page.waitForURL(base+'/my');
+   await dialog.getByRole('tab',{name:'账号与安全',selected:true}).waitFor();
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+   console.log('Settings OK',{width,admin,child});
+  }
+  return;
+ }
+ const librarySource=await (await fetch(base+'/src/components/LibraryManager.tsx')).text();
+ const mainSource=await (await fetch(base+'/src/main.tsx')).text();
+ const appSource=await (await fetch(base+'/src/App.tsx')).text();
+ const modulePath=(source,pattern)=>{const match=source.match(pattern);if(!match)throw new Error('Missing transformed test module');return match[1]};
+ const toastURL=modulePath(librarySource,/from "([^"]*\/Toast\.tsx[^"]*)"/);
+ const dialogURL=modulePath(librarySource,/from "([^"]*\/Dialog\.tsx[^"]*)"/);
+ const reactURL=modulePath(librarySource,/from "([^"]*\/react\.js[^"]*)"/);
+ const reactDOMURL=modulePath(mainSource,/from "([^"]*react-dom_client\.js[^"]*)"/);
+ const authURL=modulePath(appSource,/from "([^"]*\/stores\/auth\.ts[^"]*)"/);
  let env,page;
  if(!process.env.FAMILY_CHILDREN_ONLY&&!process.env.FAMILY_DEVICES_ONLY){
  env=await setup({admin:true});page=env.page;
@@ -297,11 +501,11 @@ let browser;
   assert.deepEqual(layout,{fits:true,navFits:true,contentClearsNav:true},`browse layout at ${width}×${height}`);
  }
  assert.deepEqual(env.errors,[]);checks.push('mobile and landscape navigation, no content overflow, visible touch playback and return scroll restore');await env.ctx.close();
- env=await setup({mobile:true});page=env.page;await page.goto(base+'/my');await page.getByRole('switch',{name:'大字模式',exact:true}).waitFor();
+ env=await setup({mobile:true});page=env.page;await page.goto(base+'/my');await openPersonal(page,'外观与语言');await page.getByRole('switch',{name:'大字模式',exact:true}).waitFor();
  env.state.failPreferences=true;await page.getByRole('switch',{name:'大字模式',exact:true}).click();await visible(page,'偏好未能保存，请重试');assert.equal(env.state.preferences.large_text,false);assert.equal(await page.getByRole('switch',{name:'大字模式',exact:true}).isChecked(),false);env.state.failPreferences=false;
  await page.getByRole('switch',{name:'大字模式',exact:true}).check();await page.waitForFunction(()=>document.documentElement.dataset.largeText==='true');assert.equal(env.state.preferences.large_text,true);
  await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.largeText==='true');
- await page.getByRole('switch',{name:'自动播放下一集',exact:true}).uncheck();await page.waitForFunction(()=>!document.querySelector('[aria-label="自动播放下一集"]').checked);assert.equal(env.state.preferences.auto_play_next,false);
+ await openPersonal(page,'播放器');await page.getByRole('switch',{name:'自动播放下一集',exact:true}).uncheck();await page.waitForFunction(()=>!document.querySelector('[aria-label="自动播放下一集"]').checked);assert.equal(env.state.preferences.auto_play_next,false);
  await page.getByRole('combobox',{name:'默认字幕',exact:true}).selectOption('off');await page.waitForTimeout(100);assert.equal(env.state.preferences.subtitle_language,'off');
  await page.setViewportSize({width:320,height:720});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:path.join(outputDir,'large-text.png'),fullPage:true});assert.deepEqual(env.errors,[]);checks.push('large text, subtitle and autoplay preferences persist at 320px; failed saves restore the previous state');
  await page.setViewportSize({width:390,height:844});
@@ -310,16 +514,16 @@ let browser;
  env.state.episode=true;await page.goto(base+'/play/movie-1');await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=30);await page.waitForTimeout(150);assert.equal(env.state.subtitleFetches||0,0);
  await page.locator('video').evaluate(v=>v.dispatchEvent(new Event('ended')));await page.waitForTimeout(5500);assert(page.url().endsWith('/play/movie-1'));
  env.state.preferences.subtitle_language='zh';env.state.profileDelay=500;await page.reload();await visible(page,'中文字幕示例');assert(env.state.subtitleFetches>0);checks.push('player honors subtitles Off, preferred Chinese subtitles and disabled automatic next episode');await env.ctx.close();
- env=await setup();page=env.page;await page.goto(base+'/my');await page.getByRole('switch',{name:'大字模式',exact:true}).check();await page.waitForFunction(()=>document.documentElement.dataset.largeText==='true');await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.largeText==='true');
+ env=await setup();page=env.page;await page.goto(base+'/my');await openPersonal(page,'外观与语言');await page.getByRole('switch',{name:'大字模式',exact:true}).check();await page.waitForFunction(()=>document.documentElement.dataset.largeText==='true');await page.reload();await page.waitForFunction(()=>document.documentElement.dataset.largeText==='true');
  for (const [url, marker] of [[base, '继续观看'], [base+'/media/movie-1', '影片详情'], [base+'/my', '我的内容']]) { await page.goto(url); await visible(page, marker); assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), `large-text overflow at 1440px on ${url}`); }
  await page.screenshot({path:path.join(outputDir,'large-text-1440.png'),fullPage:true});
- await page.goto(base+'/my');await page.getByRole('button',{name:'切换浅色模式',exact:true}).click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+ await page.goto(base+'/my');await openPersonal(page,'外观与语言');await page.getByText('浅色',{exact:true}).click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
  for (const [url, marker] of [[base, '继续观看'], [base+'/media/movie-1', '影片详情'], [base+'/my', '我的内容']]) { await page.goto(url); await visible(page, marker); assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), `large-text light-theme overflow at 1440px on ${url}`); }
  await page.screenshot({path:path.join(outputDir,'large-text-1440-light.png'),fullPage:true});assert.deepEqual(env.errors,[]);checks.push('large text at 1440px has no horizontal overflow on home, detail and my pages in dark and light themes');await env.ctx.close();
- env=await setup({admin:true});page=env.page;await page.goto(base+'/my');await page.getByRole('link',{name:'管理影片与家人'}).click();await page.waitForURL(base+'/admin#users');await page.getByRole('button',{name:'创建家庭邀请',exact:true}).waitFor();assert.deepEqual(env.errors,[]);checks.push('my page links parent family management directly to the admin family tab');await env.ctx.close();
- env=await setup({admin:true});page=env.page;await page.goto(base+'/my');await page.getByRole('link',{name:'系统管理',exact:true}).click();
- await page.getByRole('navigation',{name:'系统管理'}).getByRole('link',{name:'影片库',exact:true}).waitFor();assert.equal(await page.getByRole('searchbox').count(),0);
- await page.getByRole('link',{name:'家人',exact:true}).click();await page.getByRole('button',{name:'创建家庭邀请',exact:true}).waitFor();await page.getByRole('button',{name:'创建家庭邀请',exact:true}).click();
+ env=await setup({admin:true});page=env.page;await page.goto(base+'/my');await page.getByRole('button',{name:'家人与用户'}).click();await page.getByRole('button',{name:'创建家庭邀请',exact:true}).waitFor();assert.deepEqual(env.errors,[]);checks.push('my page links parent family management directly to the admin family tab');await env.ctx.close();
+ env=await setup({admin:true});page=env.page;await page.goto(base+'/my');await page.locator('.nv-rail-footer-actions').getByRole('button',{name:'设置',exact:true}).click();
+ await page.getByRole('tab',{name:/影片库/}).waitFor();assert.equal(await page.getByRole('dialog').getByRole('searchbox').count(),0);
+ await page.getByRole('tab',{name:'家人与用户',exact:true}).click();await page.getByRole('button',{name:'创建家庭邀请',exact:true}).waitFor();await page.getByRole('button',{name:'创建家庭邀请',exact:true}).click();
  await page.getByRole('textbox',{name:'家庭邀请链接',exact:true}).waitFor();const invitationURL=await page.getByRole('textbox',{name:'家庭邀请链接',exact:true}).inputValue();assert(invitationURL.endsWith('/login#invite=family-once'));assert.equal(env.state.invites.length,1);
  await page.getByRole('button',{name:'撤销邀请',exact:true}).click();await page.getByRole('textbox',{name:'家庭邀请链接',exact:true}).waitFor({state:'hidden'});assert.equal(env.state.invites.length,0);
  await page.goto(invitationURL);await visible(page,'家人邀请你加入。设置账号和密码后，就能开始观看。');assert.equal(await page.getByRole('textbox',{name:'邀请码',exact:true}).inputValue(),'family-once');assert.deepEqual(env.errors,[]);checks.push('family invite creates a one-use link, revokes it, and pre-fills registration with public signups closed');await env.ctx.close();
@@ -344,12 +548,12 @@ let browser;
  assert.equal(await page.getByRole('dialog').getByPlaceholder(/主路径/).inputValue(),'/media/family');
  assert.deepEqual(env.errors,[]);checks.push('default management opens library setup, avoids duplicate creation, and surfaces saved scan failures with a direct path editor');await env.ctx.close();
  env=await setup({admin:true,mobile:true});page=env.page;await page.goto(base+'/my');
- await page.getByRole('link',{name:/管理影片与家人/}).click();await page.getByRole('link',{name:'高级设置',exact:true}).click();
- await page.getByRole('link',{name:'数据维护',exact:true}).click();await page.getByRole('heading',{name:'数据维护',exact:true}).waitFor();
+ await page.getByRole('button',{name:'家人与用户'}).click();
+ await page.getByRole('tab',{name:'系统诊断'}).click();
  assert.equal(await page.getByRole('button',{name:'清空数据',exact:true}).count(),0);
  await visible(page,'危险操作');await page.getByText('危险操作',{exact:true}).click();
  await page.getByRole('button',{name:'清空数据',exact:true}).waitFor();
- await page.goto(base+'/admin#dashboard');await page.getByRole('heading',{name:'高级设置',exact:true}).waitFor();
+ await page.goto(base+'/admin#dashboard');await page.getByRole('tab',{name:'系统诊断',selected:true}).waitFor();
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert.deepEqual(env.errors,[]);checks.push('mobile admin can reach advanced settings; cleanup is collapsed and the old dashboard link still works');await env.ctx.close();
  env=await setup();page=env.page;env.state.favoriteTitle='上个账号的影片';env.state.delayFavorites=true;
@@ -361,7 +565,7 @@ let browser;
  }
  if(!process.env.FAMILY_DEVICES_ONLY&&!process.env.FAMILY_HOME_RETURN_ONLY){
  env=await setup({child:true,mobile:true});page=env.page;let childSockets=0;page.on('websocket',socket=>{if(new URL(socket.url()).pathname==='/api/ws')childSockets++});
- await page.goto(base+'/my');await page.locator('p').filter({hasText:/^儿童空间$/}).waitFor();assert.equal(await page.getByRole('switch',{name:'自动播放下一集',exact:true}).isDisabled(),true);await visible(page,'今天的观看时间');assert.equal(await page.getByRole('link',{name:/观影统计/}).count(),0);assert.equal(await page.getByRole('link',{name:/播放列表/}).count(),0);assert.equal(await page.getByRole('button',{name:'创建家庭邀请',exact:true}).count(),0);
+ await page.goto(base+'/my');await visible(page.locator('.nv-my-page'),'儿童空间');await openPersonal(page,'播放器');assert.equal(await page.getByRole('switch',{name:'自动播放下一集',exact:true}).isDisabled(),true);await visible(page,'今天的观看时间');assert.equal(await page.getByRole('link',{name:/观影统计/}).count(),0);assert.equal(await page.getByRole('link',{name:/播放列表/}).count(),0);assert.equal(await page.getByRole('button',{name:'创建家庭邀请',exact:true}).count(),0);
  await page.goto(base+'/admin');await visible(page,'继续观看');assert.equal(new URL(page.url()).pathname,'/');assert.equal(childSockets,0);assert.deepEqual(env.errors,[]);checks.push('child account shows its own space, hides adult management and unsupported menus, and does not connect to global events');
  await page.clock.install();await page.goto(base+'/play/movie-1');await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=30);env.state.revokeMedia=true;await page.clock.fastForward(15_000);await visible(page,'这部影片暂未向儿童账号开放');assert.equal(await page.locator('video').count(),0);assert.deepEqual(env.errors,[]);checks.push('web player revalidates child visibility and stops after a parent withdraws approval');await env.ctx.close();
  env=await setup({child:true});page=env.page;env.state.familyLimit=3600;env.state.familyRemaining=1800;
@@ -430,8 +634,8 @@ let browser;
  const approver=await setup({admin:true,pairingState:paired});const approval=approver.page;await approval.goto(base+'/pair#code=[credential:7fefea47-3240-487a-bbaa-589b84444436]');await visible(approval,'[credential:475bad31-0295-4ee1-a7c4-9f01ddf0b2a1]');await visible(approval,'客厅平板');assert.equal(paired.approved,false);await visible(approval,'这会让新设备拥有管理员权限。给家人使用时，请先登录对应家人的账号。');await approval.getByRole('button',{name:'确认授权此账号',exact:true}).click();await visible(approval,'已确认，请回到新设备。配对只可使用一次。');
  await requester.page.waitForURL(base+'/');assert.equal(paired.consumed,true);assert.equal(await requester.page.evaluate(()=>JSON.parse(localStorage.getItem('nowen-auth')).state.token),'paired-token');assert.equal(await requester.page.evaluate(()=>JSON.parse(localStorage.getItem('nowen-auth')).state.user.role),'admin');assert.deepEqual(requester.errors,[]);assert.deepEqual(approver.errors,[]);checks.push('new device renders a local QR code; a second logged-in device reviews identity and explicitly authorizes one-time login');await requester.ctx.close();await approver.ctx.close();
  env=await setup({unauthenticated:true});page=env.page;await page.clock.install();await page.goto(base+'/login');await page.getByRole('button',{name:'用已登录设备授权',exact:true}).click();await page.getByRole('button',{name:'生成配对码',exact:true}).click();await visible(page,'[credential:da3bf278-8693-4093-9be8-dbc848bf8660]');await page.clock.fastForward(300100);await visible(page,'配对码已失效，请重新生成');await page.getByRole('button',{name:'重新生成配对码',exact:true}).click();await visible(page,'[credential:ec100ca9-fb63-4ffc-ae90-7d59970bb3b1]');assert.equal(env.state.pairing.created,2);await page.getByRole('button',{name:'返回账号登录',exact:true}).click();await page.getByRole('textbox',{name:'用户名',exact:true}).waitFor();for(let tries=0;!env.state.pairing.cancelled&&tries<100;tries++)await new Promise(resolve=>setTimeout(resolve,10));assert.equal(env.state.pairing.cancelled,true);assert.deepEqual(env.errors,[]);checks.push('expired pairing stops polling, regenerates a fresh request and cancels when returning to password login');await env.ctx.close();
- env=await setup();page=env.page;await page.goto(base+'/my');await visible(page,'客厅设备');await page.getByRole('button',{name:'退出 客厅设备',exact:true}).click();await page.getByRole('button',{name:'取消',exact:true}).click();assert.equal(env.state.deletedDevice,undefined);env.state.failDeviceDelete=true;await page.getByRole('button',{name:'退出 客厅设备',exact:true}).click();await page.getByRole('button',{name:'确认退出',exact:true}).click();await visible(page,'设备未能退出，请重试');await visible(page,'客厅设备');env.state.failDeviceDelete=false;await page.getByRole('button',{name:'退出 客厅设备',exact:true}).click();await page.getByRole('button',{name:'确认退出',exact:true}).click();await visible(page,'设备已退出');assert.equal(env.state.deletedDevice,'device-living');assert.equal(env.state.devices.length,1);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nowen-auth')).state.isAuthenticated),true);await page.screenshot({path:path.join(outputDir,'login-devices.png'),fullPage:true});await page.getByRole('button',{name:'退出全部设备',exact:true}).click();await page.getByRole('button',{name:'确认退出',exact:true}).click();await page.waitForURL(base+'/login');assert.equal(env.state.revokeAllCount,1);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nowen-auth')).state.isAuthenticated),false);assert.deepEqual(env.errors,[]);checks.push('device removal confirms intent, preserves state on failure, leaves other sessions active and signs out after all-device revocation');await env.ctx.close();
- env=await setup();page=env.page;await page.goto(base+'/my');await visible(page,'登录设备');env.state.forceDeviceRevoke=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForURL(base+'/login');await page.getByRole('button',{name:'用已登录设备授权',exact:true}).waitFor();assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nowen-auth')).state.isAuthenticated),false);assert.deepEqual(env.errors,[]);checks.push('an already-open page detects device revocation on focus and cannot restore access through refresh');await env.ctx.close();
+ env=await setup();page=env.page;await page.goto(base+'/my');await openPersonal(page,'登录设备');await visible(page,'客厅设备');await page.getByRole('button',{name:'退出 客厅设备',exact:true}).click();await page.getByRole('button',{name:'取消',exact:true}).click();assert.equal(env.state.deletedDevice,undefined);env.state.failDeviceDelete=true;await page.getByRole('button',{name:'退出 客厅设备',exact:true}).click();await page.getByRole('button',{name:'确认退出',exact:true}).click();await visible(page,'设备未能退出，请重试');await visible(page,'客厅设备');env.state.failDeviceDelete=false;await page.getByRole('button',{name:'退出 客厅设备',exact:true}).click();await page.getByRole('button',{name:'确认退出',exact:true}).click();await visible(page,'设备已退出');assert.equal(env.state.deletedDevice,'device-living');assert.equal(env.state.devices.length,1);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nowen-auth')).state.isAuthenticated),true);await page.screenshot({path:path.join(outputDir,'login-devices.png'),fullPage:true});await page.getByRole('button',{name:/^退出全部设备/}).click();await page.getByRole('button',{name:'确认退出',exact:true}).click();await page.waitForURL(base+'/login');assert.equal(env.state.revokeAllCount,1);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nowen-auth')).state.isAuthenticated),false);assert.deepEqual(env.errors,[]);checks.push('device removal confirms intent, preserves state on failure, leaves other sessions active and signs out after all-device revocation');await env.ctx.close();
+ env=await setup();page=env.page;await page.goto(base+'/my');await openPersonal(page,'登录设备');env.state.forceDeviceRevoke=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForURL(base+'/login');await page.getByRole('button',{name:'用已登录设备授权',exact:true}).waitFor();assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nowen-auth')).state.isAuthenticated),false);assert.deepEqual(env.errors,[]);checks.push('an already-open page detects device revocation on focus and cannot restore access through refresh');await env.ctx.close();
  env=await setup({unauthenticated:true});page=env.page;await page.goto(base+'/pair#code=[credential:04344b8f-d02d-4dc1-b54f-8779aed95719]');await page.getByRole('link',{name:'登录后确认',exact:true}).click();await page.getByRole('textbox',{name:'用户名',exact:true}).fill('family');await page.getByLabel('密码',{exact:true}).fill('family-password');await page.getByRole('button',{name:'进入深空',exact:true}).click();await visible(page,'[credential:f27e5c1c-fb05-4070-b56a-e09bc97e12ec]');await page.getByRole('button',{name:'确认授权此账号',exact:true}).waitFor();assert.equal(env.state.pairing.approved,undefined);assert.deepEqual(env.errors,[]);checks.push('QR approval survives password login and still requires a separate explicit review and confirmation');await env.ctx.close();
  }
  const report = {passed:checks.length,checks,outputDir};

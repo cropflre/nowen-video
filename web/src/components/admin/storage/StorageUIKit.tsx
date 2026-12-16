@@ -56,7 +56,10 @@ export function StatusBadge({ state, label, size = 'md' }: StatusBadgeProps) {
   return (
     <AdminStatus
       tone={config.tone}
-      className={clsx(size === 'sm' ? 'gap-1 px-2 py-0.5 text-[10px]' : 'gap-1.5')}
+      className={clsx(
+        'shrink-0 whitespace-nowrap',
+        size === 'sm' ? 'gap-1 px-2 py-0.5 text-[11px]' : 'gap-1.5',
+      )}
     >
       {config.icon}
       <span>{label || config.label}</span>
@@ -325,22 +328,22 @@ function ProviderCardContent({
   active,
 }: Omit<ProviderCardProps, 'accent' | 'onClick'>) {
   return (
-    <div className="flex items-start justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-3">
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <div
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--nv-radius-control)] border"
           style={{
             color: active ? 'var(--nv-action-primary)' : 'var(--nv-text-tertiary)',
             background: active ? 'var(--nv-bg-active)' : 'var(--nv-bg-surface-soft)',
-            borderColor: active ? 'var(--nv-border-default)' : 'var(--nv-border-subtle)',
+            borderColor: active ? 'color-mix(in srgb, var(--nv-action-primary) 26%, transparent)' : 'var(--nv-border-subtle)',
           }}
         >
           {icon}
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold text-[var(--nv-text-primary)]">{name}</div>
           {subtitle && (
-            <div className="mt-0.5 truncate text-[11px] text-[var(--nv-text-tertiary)]">{subtitle}</div>
+            <div className="mt-0.5 truncate text-xs text-[var(--nv-text-tertiary)]">{subtitle}</div>
           )}
         </div>
       </div>
@@ -359,12 +362,15 @@ export function ProviderCard({
   active = false,
 }: ProviderCardProps) {
   const className = clsx(
-    'w-full rounded-[var(--nv-radius-card)] border bg-[var(--nv-bg-surface)] p-4 text-left transition-[background-color,border-color,transform,box-shadow] duration-200',
-    onClick && 'cursor-pointer hover:-translate-y-0.5 hover:bg-[var(--nv-bg-hover)]',
+    'w-full rounded-[var(--nv-radius-card)] border px-4 py-3.5 text-left transition-[background-color,border-color,transform,box-shadow] duration-200',
+    onClick && 'cursor-pointer hover:-translate-y-0.5 hover:border-[var(--nv-border-hover)] hover:bg-[var(--nv-bg-hover)]',
   )
   const style: CSSProperties = {
-    borderColor: active ? 'var(--nv-action-primary)' : 'var(--nv-border-subtle)',
-    boxShadow: active ? 'var(--nv-shadow-card)' : 'none',
+    background: active
+      ? 'color-mix(in srgb, var(--nv-action-primary) 5%, var(--nv-bg-surface))'
+      : 'var(--nv-bg-surface)',
+    borderColor: active ? 'var(--nv-action-primary)' : 'var(--nv-border-default)',
+    boxShadow: active ? '0 0 0 1px color-mix(in srgb, var(--nv-action-primary) 18%, transparent), var(--nv-shadow-card)' : 'none',
   }
   const content = (
     <ProviderCardContent icon={icon} name={name} subtitle={subtitle} state={state} active={active} />

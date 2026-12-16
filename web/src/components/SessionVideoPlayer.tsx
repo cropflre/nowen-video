@@ -1,3 +1,5 @@
+import { usePlayerPreferences } from '@/stores/playerPreferences'
+import { playerAction } from '@/utils/playerPreferences'
 import { useCallback, useEffect, useRef } from 'react'
 import { AlertTriangle, Loader2 } from 'lucide-react'
 import VideoPlayer from './VideoPlayer'
@@ -11,6 +13,8 @@ import { shouldIgnorePlaybackShortcut, timelineKeyPosition } from '@/utils/playb
 interface SessionVideoPlayerProps {
   mediaId: string
   title?: string
+  modeLabel?: string
+  isStrm?: boolean
   startPosition?: number
   onRetry?: () => void
   onBack?: () => void
@@ -34,6 +38,8 @@ function formatTimestamp(seconds: number): string {
 export default function SessionVideoPlayer({
   mediaId,
   title,
+  modeLabel,
+  isStrm,
   startPosition = 0,
   onRetry,
   onBack,
@@ -43,6 +49,7 @@ export default function SessionVideoPlayer({
   onPreprocessReady,
   spriteVttUrl,
 }: SessionVideoPlayerProps) {
+  const { preferences: prefs } = usePlayerPreferences()
   const rootRef = useRef<HTMLDivElement>(null)
   const absolutePositionRef = useRef(Math.max(0, startPosition))
   const seekTargetRef = useRef<number | null>(null)
@@ -206,16 +213,17 @@ export default function SessionVideoPlayer({
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
       if (target?.closest('.progress-bar')) {
-        const targetTime = timelineKeyPosition(event.key, absolutePositionRef.current, knownDuration || usePlayerStore.getState().duration)
+        const targetTime = timelineKeyPosition(event.key, absolutePositionRef.current, knownDuration || usePlayerStore.getState().duration, prefs.seekStep)
         if (targetTime === null) return
         event.preventDefault()
         event.stopImmediatePropagation()
         requestSeek(targetTime, 'keyboard_seek')
         return
       }
-      let delta = 0
-      if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'j') delta = -10
-      if (event.key === 'ArrowRight' || event.key.toLowerCase() === 'l') delta = 10
+      const action = playerAction(event, prefs.bindings)
+      const alias = action ? '' : event.key.toLowerCase()
+      const delta = action === 'rewind' || alias === 'j' ? -prefs.seekStep
+        : action === 'forward' || alias === 'l' ? prefs.seekStep : 0
       if (delta === 0) return
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -223,7 +231,7 @@ export default function SessionVideoPlayer({
     }
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [knownDuration, playback.sessionId, playback.loading, requestSeek])
+  }, [knownDuration, playback.sessionId, playback.loading, requestSeek, prefs])
 
   const handlePlayerClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement | null
@@ -247,7 +255,7 @@ export default function SessionVideoPlayer({
       event.preventDefault()
       event.stopPropagation()
       event.nativeEvent.stopImmediatePropagation()
-      requestSeek(absolutePositionRef.current + 10, 'skip_forward')
+      requestSeek(absolutePositionRef.current + prefs.seekStep, 'skip_forward')
       return
     }
     if (button.querySelector('[class*="lucide-skip-back"]')) {
@@ -255,7 +263,7 @@ export default function SessionVideoPlayer({
         event.preventDefault()
         event.stopPropagation()
         event.nativeEvent.stopImmediatePropagation()
-        requestSeek(absolutePositionRef.current - 10, 'skip_backward')
+        requestSeek(absolutePositionRef.current - prefs.seekStep, 'skip_backward')
       }
     }
   }
@@ -285,6 +293,8 @@ export default function SessionVideoPlayer({
         mode="hls"
         mediaId={mediaId}
         title={title}
+        modeLabel={modeLabel}
+        isStrm={isStrm}
         startPosition={0}
         knownDuration={knownDuration}
         onBack={handleBack}

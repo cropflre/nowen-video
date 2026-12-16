@@ -5,6 +5,7 @@ import { useWebSocket, WS_EVENTS } from '@/hooks/useWebSocket'
 import { useTranslation } from '@/i18n'
 import { usePageCache } from '@/hooks/usePageCache'
 import { useAuthStore } from '@/stores/auth'
+import { useSettingsModalStore } from '@/stores/settingsModal'
 import { episodeLabel, remainingMinutes } from '@/utils/viewing'
 import { formatProgress } from '@/utils/format'
 import type { Library, WatchHistory, RecommendedMedia, MixedItem } from '@/types'
@@ -256,7 +257,9 @@ export default function HomePage() {
             ) : import.meta.env.MODE === 'cloudflare' ? (
               <Link className="nv-button" data-variant="primary" to="/manage-library">上传第一部影片</Link>
             ) : isAdmin ? (
-              <Link className="nv-button" data-variant="primary" to="/admin#library">{libraries.length ? t('family.manageLibrary') : t('family.addFolder')}</Link>
+              <Button type="button" variant="primary" onClick={() => useSettingsModalStore.getState().openSettings('library')}>
+                {libraries.length ? t('family.manageLibrary') : t('family.addFolder')}
+              </Button>
             ) : user?.child_mode ? <Button disabled={refreshing} onClick={() => void refetch()}>再看看</Button> : undefined} />
         )}
         {!loading && !noContent && loadFailed && (

@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/stores/auth'
+import { useSettingsModalStore } from '@/stores/settingsModal'
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { mediaApi, seriesApi, libraryApi, streamApi } from '@/api'
@@ -589,7 +590,7 @@ export default function BrowsePage() {
           icon={<Film size={24} aria-hidden="true" />}
           title={hasSearchOrFilters ? '没有找到匹配的内容' : '影视库暂无内容'}
           description={hasSearchOrFilters ? '尝试调整筛选条件或使用其他关键词。' : isAdmin ? '添加影片文件夹，或查看现有文件夹的整理进度。' : '请联系家里的管理员添加影片，或确认你可以观看的内容范围。'}
-          action={hasSearchOrFilters ? <Button type="button" variant="secondary" size="sm" onClick={clearAllFilters}>清除所有筛选</Button> : isAdmin ? <Link className="nv-button" data-variant="primary" to="/admin#library">管理影片文件夹</Link> : undefined}
+          action={hasSearchOrFilters ? <Button type="button" variant="secondary" size="sm" onClick={clearAllFilters}>清除所有筛选</Button> : isAdmin ? <Button type="button" variant="primary" onClick={() => useSettingsModalStore.getState().openSettings('library')}>管理影片文件夹</Button> : undefined}
         />
       ) : viewMode === 'grid' ? (
         <MediaGrid>

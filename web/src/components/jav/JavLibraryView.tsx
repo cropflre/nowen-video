@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   javAdminApi,
@@ -8,6 +8,7 @@ import {
   type JavWorkListItem,
 } from '@/api/jav'
 import { useAuthStore } from '@/stores/auth'
+import { useJavTranslatePrefsStore } from '@/stores/javTranslatePrefs'
 import { useToast } from '@/components/Toast'
 import {
   Button,
@@ -299,13 +300,49 @@ export default function JavLibraryView({
     }
   }, [libraryId])
 
+  const translatePrefs = useJavTranslatePrefsStore((state) => state.prefs)
+  const translateRevision = useJavTranslatePrefsStore((state) => state.revision)
+  const loadTranslatePrefs = useJavTranslatePrefsStore((state) => state.load)
+  const autoTranslatedWorkIdsRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    void loadTranslatePrefs()
+  }, [loadTranslatePrefs])
+
   useEffect(() => {
     loadWorks()
-  }, [loadWorks])
+  }, [loadWorks, translateRevision])
 
   useEffect(() => {
     loadFacets()
   }, [loadFacets])
+
+  useEffect(() => {
+    if (!isAdmin || loading || activeTab !== 'works') return
+    if (!translatePrefs.title_enabled || !translatePrefs.title_auto) return
+    const missingIds = works
+      .filter((w) => !w.translated_title?.trim() && (w.orig_title || w.title)?.trim() && !autoTranslatedWorkIdsRef.current.has(w.id))
+      .slice(0, 24)
+      .map((w) => w.id)
+    if (missingIds.length === 0) return
+    missingIds.forEach((id) => autoTranslatedWorkIdsRef.current.add(id))
+    let cancelled = false
+    void javAdminApi
+      .translateWorksNow(missingIds)
+      .then((res) => {
+        const translated = res.data?.data?.translated
+        if (cancelled || !translated || Object.keys(translated).length === 0) return
+        setWorks((prev) =>
+          prev.map((item) =>
+            translated[item.id] ? { ...item, translated_title: translated[item.id] } : item,
+          ),
+        )
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isAdmin, loading, activeTab, works, translatePrefs.title_enabled, translatePrefs.title_auto])
 
   const handleRateFavorite = async (work: JavWorkListItem, rating: number) => {
     try {
@@ -858,6 +895,7 @@ export default function JavLibraryView({
                       key={w.id}
                       work={w}
                       displayMode={displayMode}
+                      preferChineseTitle={translatePrefs.title_enabled}
                       isAdmin={isAdmin}
                       assetRev={assetRev}
                       onFilterActor={(name) => updateFilter({ actor: name })}

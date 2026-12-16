@@ -42,7 +42,16 @@ func NormalizeTMDbNetworkProxy(raw string) (string, error) {
 
 // tmdbNetworkProxyFunc 每次请求都读取最新配置，保存后无需重启。
 func tmdbNetworkProxyFunc(cfg *config.Config) func(*http.Request) (*url.URL, error) {
-	return func(_ *http.Request) (*url.URL, error) {
+	return func(req *http.Request) (*url.URL, error) {
+		switch cfg.GetNetworkProxyMode() {
+		case "none":
+			return nil, nil
+		case "auto":
+			if req != nil {
+				return http.ProxyFromEnvironment(req)
+			}
+			return nil, nil
+		}
 		normalized, err := NormalizeTMDbNetworkProxy(cfg.GetTMDbNetworkProxy())
 		if err != nil || normalized == "" {
 			return nil, err
@@ -53,7 +62,12 @@ func tmdbNetworkProxyFunc(cfg *config.Config) func(*http.Request) (*url.URL, err
 
 // PingTMDbRouting 测试反向代理 Base URL 与网络出口代理组成的完整链路。
 func (s *MetadataService) PingTMDbRouting(apiBase, imageBase, networkProxy string) (bool, string, bool, string) {
-	client, err := newTMDbRoutingClient(networkProxy)
+	return s.PingTMDbRoutingWithMode(apiBase, imageBase, networkProxy, "")
+}
+
+// PingTMDbRoutingWithMode 按指定代理模式（auto / manual / none）测试 TMDb 链路连通性。
+func (s *MetadataService) PingTMDbRoutingWithMode(apiBase, imageBase, networkProxy, proxyMode string) (bool, string, bool, string) {
+	client, err := newTMDbRoutingClient(networkProxy, proxyMode)
 	if err != nil {
 		msg := "网络代理配置无效: " + err.Error()
 		return false, msg, false, msg
@@ -71,16 +85,24 @@ func (s *MetadataService) PingTMDbRouting(apiBase, imageBase, networkProxy strin
 	return apiOK, apiMsg, imageOK, imageMsg
 }
 
-func newTMDbRoutingClient(networkProxy string) (*http.Client, error) {
-	normalized, err := NormalizeTMDbNetworkProxy(networkProxy)
-	if err != nil {
-		return nil, err
-	}
+func newTMDbRoutingClient(networkProxy, proxyMode string) (*http.Client, error) {
+	mode := strings.ToLower(strings.TrimSpace(proxyMode))
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	if normalized != "" {
-		parsed, _ := url.Parse(normalized)
-		transport.Proxy = http.ProxyURL(parsed)
+	switch mode {
+	case "none":
+		// 明确直连，忽略任何代理
+	case "auto":
+		transport.Proxy = http.ProxyFromEnvironment
+	default:
+		normalized, err := NormalizeTMDbNetworkProxy(networkProxy)
+		if err != nil {
+			return nil, err
+		}
+		if normalized != "" {
+			parsed, _ := url.Parse(normalized)
+			transport.Proxy = http.ProxyURL(parsed)
+		}
 	}
 	return &http.Client{Timeout: 8 * time.Second, Transport: transport}, nil
 }
