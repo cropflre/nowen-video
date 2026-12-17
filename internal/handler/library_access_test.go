@@ -187,6 +187,54 @@ func TestLibraryAccessForNonChild(t *testing.T) {
 			t.Errorf("%s cannot see full catalog", id)
 		}
 	}
+	t.Run("collection membership is scoped to the requested library", func(t *testing.T) {
+		create(&model.Media{ID: "shared-film", LibraryID: "shared", Title: "Shared series film",
+			FilePath: "/shared-series-film.mp4", MediaType: "movie", CollectionID: "group", Year: 2019})
+		for _, tc := range []struct {
+			path, include, exclude string
+			status                 int
+		}{
+			{"/collections?library_id=shared", `"media_count":1`, "Hidden", http.StatusOK},
+			{"/collections?library_id=other", `"year_range":"2020"`, "2019", http.StatusOK},
+			{"/collections/group?library_id=shared", "Shared series film", "Public film", http.StatusOK},
+			{"/collections/group?library_id=other", "Public film", "Shared series film", http.StatusOK},
+			{"/collections/hidden-group?library_id=shared", "", "Hidden", http.StatusNotFound},
+			{"/collections?library_id=private", "", "Hidden", http.StatusForbidden},
+			{"/collections/group?library_id=private", "", "Hidden", http.StatusForbidden},
+		} {
+			resp := performChildRequest(t, r, "GET", "/api"+tc.path, token, "")
+			body := resp.Body.String()
+			if resp.Code != tc.status || !strings.Contains(body, tc.include) || strings.Contains(body, tc.exclude) {
+				t.Fatalf("%s: want status %d, inclusion %q, exclusion %q; got %d %.700s",
+					tc.path, tc.status, tc.include, tc.exclude, resp.Code, body)
+			}
+		}
+	})
+	t.Run("Chinese collection alias requires agreement inside the visible library", func(t *testing.T) {
+		create(&model.MovieCollection{ID: "pony", Name: "Moon Pony", MediaCount: 3, AutoMatched: true})
+		create(&model.Media{ID: "pony-a", LibraryID: "shared", Title: "Moon Pony 1", OrigTitle: "月光小马1",
+			FilePath: "/pony-a.mp4", MediaType: "movie", CollectionID: "pony"})
+		create(&model.Media{ID: "pony-b", LibraryID: "shared", Title: "Moon Pony 2", OrigTitle: "月光小马2",
+			FilePath: "/pony-b.mp4", MediaType: "movie", CollectionID: "pony"})
+		create(&model.Media{ID: "pony-private", LibraryID: "private", Title: "Moon Pony 3", OrigTitle: "隐藏异名3",
+			FilePath: "/pony-private.mp4", MediaType: "movie", CollectionID: "pony"})
+		for _, endpoint := range []string{"/collections?library_id=shared", "/collections", "/collections/pony?library_id=shared", "/collections/search?keyword=Moon", "/media/pony-a/collection"} {
+			resp := performChildRequest(t, r, "GET", "/api"+endpoint, token, "")
+			body := resp.Body.String()
+			if resp.Code != http.StatusOK || !strings.Contains(body, `"name":"Moon Pony"`) || !strings.Contains(body, `"name_zh":"月光小马"`) || strings.Contains(body, "隐藏异名") {
+				t.Fatalf("%s: %d %s", endpoint, resp.Code, body)
+			}
+		}
+		create(&model.Media{ID: "pony-other", LibraryID: "other", Title: "Moon Pony 4", OrigTitle: "月光小马4",
+			FilePath: "/pony-other.mp4", MediaType: "movie", CollectionID: "pony"})
+		for _, endpoint := range []string{"/collections?library_id=other", "/collections/pony?library_id=other"} {
+			resp := performChildRequest(t, r, "GET", "/api"+endpoint, token, "")
+			if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), "Moon Pony") || strings.Contains(resp.Body.String(), "name_zh") {
+				t.Fatalf("%s: %d %s", endpoint, resp.Code, resp.Body)
+			}
+		}
+	})
+
 	// Removing a library invalidates the session. Its saved entries should
 	// disappear after login even though the same user still owns them.
 	if err := permissions.UpdateUserPermission(viewer.ID, "shared", "NC-17", 0); err != nil {

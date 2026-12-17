@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react'
 import { Calendar, ChevronDown, Clock, Copy, Film, Grid3X3, LayoutList, Play, Star } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { streamApi } from '@/api'
+import { useTranslation } from '@/i18n'
+import { getMediaDetailTitles } from '@/utils/mediaDetailTitle'
 import type { CollectionMediaItem } from '@/types'
 import { groupByMovie, versionLabel, type GroupedMovieItem } from '@/utils/collectionGroup'
 import { parseMediaGenres } from '@/utils/format'
@@ -161,6 +163,8 @@ function ExpandableGenreTags({ genres }: { genres: string[] }) {
 
 function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: number }) {
   const item = group.primary
+  const { locale } = useTranslation()
+  const { title } = getMediaDetailTitles({ ...item, media_type: 'movie' }, locale)
   const navigate = useNavigate()
   const [versionsOpen, setVersionsOpen] = useState(false)
   const versions = group.versions
@@ -170,7 +174,7 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
     <article className="nv-media-card group relative">
       <MediaArtwork
         src={item.poster_path ? streamApi.getPosterUrl(item.id) : null}
-        alt={item.title}
+        alt={title}
         ratio="poster"
         className="nv-media-card-poster"
         imageClassName="nv-media-card-image"
@@ -181,7 +185,7 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
           </div>
         )}
       >
-        <Link to={`/media/${item.id}`} className="absolute inset-0 z-10 rounded-[inherit]" aria-label={`查看 ${item.title} 详情`} />
+        <Link to={`/media/${item.id}`} className="absolute inset-0 z-10 rounded-[inherit]" aria-label={`查看 ${title} 详情`} />
 
         <div className="nv-media-card-overlay z-20 pointer-events-none">
           <Button
@@ -190,7 +194,7 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
             iconOnly
             className="nv-media-card-play pointer-events-auto"
             onClick={() => navigate(`/play/${item.id}`)}
-            aria-label={`播放 ${item.title}`}
+            aria-label={`播放 ${title}`}
             title="立即播放"
           >
             <Play size={16} fill="currentColor" aria-hidden="true" />
@@ -211,7 +215,7 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
       </MediaArtwork>
 
       <div className="pb-1 pt-2">
-        <Link to={`/media/${item.id}`} className="nv-media-card-title" title={item.title}>{item.title}</Link>
+        <Link to={`/media/${item.id}`} className="nv-media-card-title" title={title}>{title}</Link>
         <div className="nv-media-card-meta mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden">
           {item.year > 0 && <span className="inline-flex shrink-0 items-center gap-1"><Calendar size={10} aria-hidden="true" />{item.year}</span>}
           {item.runtime > 0 && (
@@ -231,6 +235,8 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
 
 function MovieListCard({ group, index }: { group: GroupedMovieItem; index: number }) {
   const item = group.primary
+  const { locale } = useTranslation()
+  const { title } = getMediaDetailTitles({ ...item, media_type: 'movie' }, locale)
   const navigate = useNavigate()
   const [versionsOpen, setVersionsOpen] = useState(false)
   const versions = group.versions
@@ -240,7 +246,7 @@ function MovieListCard({ group, index }: { group: GroupedMovieItem; index: numbe
     <article className="nv-browse-list-item nv-collection-list-item group">
       <div className="nv-collection-list-row grid items-center gap-3 px-1 py-2.5">
         <span className="nv-collection-list-index text-center text-[10px] font-semibold tabular-nums text-[var(--nv-text-tertiary)]">{index}</span>
-        <Link to={`/media/${item.id}`} className="nv-collection-list-poster block h-16 w-11" aria-label={`查看 ${item.title} 详情`}>
+        <Link to={`/media/${item.id}`} className="nv-collection-list-poster block h-16 w-11" aria-label={`查看 ${title} 详情`}>
           <MediaArtwork
             src={item.poster_path ? streamApi.getPosterUrl(item.id) : null}
             alt=""
@@ -252,7 +258,7 @@ function MovieListCard({ group, index }: { group: GroupedMovieItem; index: numbe
 
         <div className="nv-collection-list-copy min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Link to={`/media/${item.id}`} className="min-w-0 truncate text-xs font-medium text-[var(--nv-text-primary)]">{item.title}</Link>
+            <Link to={`/media/${item.id}`} className="min-w-0 truncate text-xs font-medium text-[var(--nv-text-primary)]">{title}</Link>
             {versions.length > 1 && <Tag tone="brand"><Copy size={10} aria-hidden="true" />{versions.length} 个版本</Tag>}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[10px] text-[var(--nv-text-tertiary)]">
@@ -275,7 +281,7 @@ function MovieListCard({ group, index }: { group: GroupedMovieItem; index: numbe
             iconOnly
             className="nv-collection-list-play shrink-0"
             onClick={() => navigate(`/play/${item.id}`)}
-            aria-label={`播放 ${item.title}`}
+            aria-label={`播放 ${title}`}
             title="立即播放"
           >
             <Play size={13} fill="currentColor" aria-hidden="true" />

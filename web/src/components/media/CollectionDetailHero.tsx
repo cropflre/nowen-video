@@ -2,12 +2,15 @@ import { useMemo, useState } from 'react'
 import { ArrowLeft, Calendar, ChevronDown, ChevronUp, Layers, Star } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { streamApi } from '@/api'
+import { useTranslation } from '@/i18n'
+import { getCollectionTitle } from '@/utils/mediaDetailTitle'
 import type { CollectionWithMedia } from '@/types'
 import { Button, Tag } from '@/components/design-system'
 import { parseMediaGenres } from '@/utils/format'
 
 interface CollectionDetailHeroProps {
   data: CollectionWithMedia
+  libraryId?: string
   movieCount: number
   fileCount: number
   onBack: () => void
@@ -15,8 +18,10 @@ interface CollectionDetailHeroProps {
 
 const COLLAPSED_GENRE_COUNT = 8
 
-export default function CollectionDetailHero({ data, movieCount, fileCount, onBack }: CollectionDetailHeroProps) {
+export default function CollectionDetailHero({ data, libraryId, movieCount, fileCount, onBack }: CollectionDetailHeroProps) {
   const { collection, media } = data
+  const { locale } = useTranslation()
+  const collectionTitle = getCollectionTitle(collection, locale)
   const [genresExpanded, setGenresExpanded] = useState(false)
 
   const stats = useMemo(() => {
@@ -49,7 +54,7 @@ export default function CollectionDetailHero({ data, movieCount, fileCount, onBa
     <section className="nv-collection-hero relative overflow-hidden border-b border-[var(--nv-border-subtle)]">
       <div className="nv-collection-hero-backdrop absolute inset-0 overflow-hidden" aria-hidden="true">
         <img
-          src={streamApi.getCollectionPosterUrl(collection.id)}
+          src={streamApi.getCollectionPosterUrl(collection.id, undefined, libraryId)}
           alt=""
           onError={(event) => { event.currentTarget.style.display = 'none' }}
         />
@@ -67,8 +72,8 @@ export default function CollectionDetailHero({ data, movieCount, fileCount, onBa
           <div className="nv-collection-hero-poster relative shrink-0 overflow-hidden">
             <div className="absolute inset-0 flex items-center justify-center text-[var(--nv-text-tertiary)]"><Layers size={42} aria-hidden="true" /></div>
             <img
-              src={streamApi.getCollectionPosterUrl(collection.id)}
-              alt={collection.name}
+              src={streamApi.getCollectionPosterUrl(collection.id, undefined, libraryId)}
+              alt={collectionTitle}
               className="relative h-full w-full object-cover"
               onError={(event) => { event.currentTarget.style.display = 'none' }}
             />
@@ -76,7 +81,7 @@ export default function CollectionDetailHero({ data, movieCount, fileCount, onBa
 
           <div className="nv-collection-hero-summary min-w-0">
             <h1 className="nv-collection-hero-title font-display text-[var(--nv-text-primary)]">
-              {collection.name}
+              {collectionTitle}
             </h1>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <Tag tone="brand">系列合集</Tag>

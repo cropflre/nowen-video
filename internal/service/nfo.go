@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/nowen-video/nowen-video/internal/model"
@@ -124,6 +125,77 @@ type NFOMovie struct {
 	Tags         []string   `xml:"tag"`
 	Directors    []string   `xml:"director"`
 	Actors       []NFOActor `xml:"actor"`
+	// 系列信息：Jellyfin/Emby 写 <collectionnumber>（TMDb 合集 ID）；
+	// Kodi 写 <set><name/></set>，部分导出为 <set>名称</set> 或 <set tmdbcolid="">。
+	CollectionNumber string        `xml:"collectionnumber"`
+	BangumiID        string        `xml:"bangumiid"`
+	UniqueIDs        []NFOUniqueID `xml:"uniqueid"`
+	TMDbCollectionID string        `xml:"tmdbcollectionid"`
+	Set              *NFOSet       `xml:"set"`
+}
+
+// NFOUniqueID Kodi 风格 <uniqueid type="bangumi">123</uniqueid>。
+type NFOUniqueID struct {
+	Type  string `xml:"type,attr"`
+	Value string `xml:",chardata"`
+}
+
+// bangumiIDFrom 读取 NFO 明确写入的 Bangumi 作品 ID（0 表示没有）。
+func bangumiIDFrom(plain string, uniques []NFOUniqueID) int {
+	if v, err := strconv.Atoi(strings.TrimSpace(plain)); err == nil && v > 0 {
+		return v
+	}
+	for _, u := range uniques {
+		if strings.EqualFold(strings.TrimSpace(u.Type), "bangumi") {
+			if v, err := strconv.Atoi(strings.TrimSpace(u.Value)); err == nil && v > 0 {
+				return v
+			}
+		}
+	}
+	return 0
+}
+
+// NFOSet 兼容 <set>名称</set> 与 <set><name>名称</name></set> 两种写法。
+type NFOSet struct {
+	Name      string `xml:"name"`
+	Text      string `xml:",chardata"`
+	TMDbColID string `xml:"tmdbcolid,attr"`
+}
+
+// SeriesHint 返回 NFO 明确写入的系列线索：TMDb 合集 ID（0 表示没有）与 set 名称。
+func (n *NFOMovie) SeriesHint() (collID int, setName string) {
+	for _, raw := range []string{n.CollectionNumber, n.TMDbCollectionID, func() string {
+		if n.Set != nil {
+			return n.Set.TMDbColID
+		}
+		return ""
+	}()} {
+		if v, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && v > 0 {
+			collID = v
+			break
+		}
+	}
+	if n.Set != nil {
+		setName = strings.TrimSpace(n.Set.Name)
+		if setName == "" {
+			setName = strings.TrimSpace(n.Set.Text)
+		}
+	}
+	return collID, setName
+}
+
+// ParseSeriesHint 只读取 NFO 中的系列线索（不修改 Media）。
+func (s *NFOService) ParseSeriesHint(nfoPath string) (collID int, setName string, err error) {
+	data, err := s.readFile(nfoPath)
+	if err != nil {
+		return 0, "", err
+	}
+	var nfo NFOMovie
+	if err := xml.Unmarshal(data, &nfo); err != nil {
+		return 0, "", err
+	}
+	collID, setName = nfo.SeriesHint()
+	return collID, setName, nil
 }
 
 // NFOTVShow 剧集 NFO XML 根元素
@@ -423,6 +495,10 @@ func (s *NFOService) FindNFOForMedia(mediaFilePath string) string {
 // ==================== 应用 NFO 数据 ====================
 
 func (s *NFOService) applyMovieNFOToMedia(media *model.Media, nfo *NFOMovie) {
+	media.NFOCollID, media.NFOSetName = nfo.SeriesHint()
+	if id := bangumiIDFrom(nfo.BangumiID, nfo.UniqueIDs); id > 0 {
+		media.BangumiID = id
+	}
 	if nfo.Title != "" {
 		media.Title = nfo.Title
 	}

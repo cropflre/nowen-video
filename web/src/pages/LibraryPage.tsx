@@ -6,6 +6,7 @@ import { useToast } from '@/components/Toast'
 import { useServerProfileStore } from '@/stores/serverProfile'
 import type { Library, Media, MixedItem, Series } from '@/types'
 import MediaCard from '@/components/MediaCard'
+import LibraryCollectionsPanel from '@/components/media/LibraryCollectionsPanel'
 import Pagination from '@/components/Pagination'
 import { useAuthStore } from '@/stores/auth'
 import { useJavTranslatePrefsStore } from '@/stores/javTranslatePrefs'
@@ -66,7 +67,7 @@ const RATING_OPTIONS = [
 ]
 
 type LibraryViewMode = 'grid' | 'list' | 'poster'
-type LibraryViewTab = 'all' | 'series'
+type LibraryViewTab = 'all' | 'series' | 'collections'
 const MAX_CLIENT_ITEMS = 2000
 
 function parseViewMode(value: string | null): LibraryViewMode {
@@ -114,15 +115,19 @@ export default function LibraryPage() {
 }
 
 function LibraryContent({ id }: { id: string }) {
+  const childMode = useAuthStore((state) => Boolean(state.user?.child_mode))
   const isAdmin = useAuthStore((state) => state.user?.role === 'admin' && !state.user.child_mode)
   const [searchParams, setSearchParams] = useSearchParams()
   const toast = useToast()
   const adultScraperCap = useServerProfileStore((s) => s.capability('adult_scraper'))
   const [currentLibrary, setCurrentLibrary] = useState<Library | null>(null)
+  const [libraryLoaded, setLibraryLoaded] = useState(false)
 
   const page = parseInt(searchParams.get('page') || '1', 10) || 1
   const size = parseInt(searchParams.get('limit') || '30', 10) || 30
-  const viewTab: LibraryViewTab = searchParams.get('tab') === 'series' ? 'series' : 'all'
+  const requestedLibraryTab = searchParams.get('tab')
+  const collectionsActive = !childMode && requestedLibraryTab === 'collections'
+  const viewTab: LibraryViewTab = collectionsActive ? 'collections' : requestedLibraryTab === 'series' ? 'series' : 'all'
   const viewMode = parseViewMode(searchParams.get('view'))
   const searchQuery = searchParams.get('q') || ''
   const sortValue = searchParams.get('sort') || 'created_desc'
@@ -159,7 +164,13 @@ function LibraryContent({ id }: { id: string }) {
 
   const setPage = useCallback((newPage: number) => updateUrl({ page: newPage <= 1 ? null : String(newPage) }), [updateUrl])
   const setSize = useCallback((newSize: number) => updateUrl({ limit: newSize === 30 ? null : String(newSize), page: null }), [updateUrl])
-  const setViewTab = useCallback((nextTab: LibraryViewTab) => updateUrl({ tab: nextTab === 'series' ? 'series' : null, page: null }), [updateUrl])
+  const setViewTab = useCallback((nextTab: LibraryViewTab) => {
+    if (nextTab === 'collections') {
+      setSearchParams(new URLSearchParams({ tab: 'collections' }))
+      return
+    }
+    updateUrl({ tab: nextTab === 'all' ? null : nextTab, page: null })
+  }, [setSearchParams, updateUrl])
   const setViewMode = useCallback((nextMode: LibraryViewMode) => updateUrl({ view: nextMode === 'grid' ? null : nextMode }), [updateUrl])
 
   const clearAllFilters = useCallback(() => {
@@ -183,13 +194,14 @@ function LibraryContent({ id }: { id: string }) {
       .catch(() => {
         if (!cancelled) setCurrentLibrary(null)
       })
+      .finally(() => { if (!cancelled) setLibraryLoaded(true) })
     return () => { cancelled = true }
   }, [id, directoryRevision])
 
   const isJavLibrary = currentLibrary?.content_mode === 'jav' && adultScraperCap.available
   const translateRevision = useJavTranslatePrefsStore((state) => state.revision)
   const requestedTab = searchParams.get('jav_tab')
-  const showCatalog = isJavLibrary && searchParams.get('jav_view') !== 'files' &&
+  const showCatalog = !collectionsActive && isJavLibrary && searchParams.get('jav_view') !== 'files' &&
     (searchParams.get('jav_view') === 'works' || Boolean(requestedTab))
   const catalogTab = catalogTabs.find((tab) => tab.key === requestedTab)?.key ?? 'works'
 
@@ -205,7 +217,7 @@ function LibraryContent({ id }: { id: string }) {
   }
 
   useEffect(() => {
-    if (showCatalog) return
+    if (showCatalog || collectionsActive) return
     let cancelled = false
     setLoading(true)
     const load = async () => {
@@ -230,7 +242,7 @@ function LibraryContent({ id }: { id: string }) {
     }
     void load()
     return () => { cancelled = true }
-  }, [id, page, size, toast, showCatalog, directoryRevision, translateRevision])
+  }, [id, page, size, toast, showCatalog, collectionsActive, directoryRevision, translateRevision])
 
   const { allGenres, allCountries } = useMemo(() => {
     const genres = new Set<string>()
@@ -355,9 +367,9 @@ function LibraryContent({ id }: { id: string }) {
   const hasSeries = deduplicatedSeries.length > 0
 
   useEffect(() => {
-    if (showCatalog || loading || page <= 1 || totalPages <= 0 || page <= totalPages) return
+    if (showCatalog || collectionsActive || loading || page <= 1 || totalPages <= 0 || page <= totalPages) return
     updateUrl({ page: totalPages > 1 ? String(totalPages) : null })
-  }, [page, totalPages, updateUrl, showCatalog, loading])
+  }, [page, totalPages, updateUrl, showCatalog, collectionsActive, loading])
 
   const navigation = (
     <div className="nv-library-type-tabs flex flex-wrap items-center gap-1 border-b border-[var(--nv-border-subtle)] pb-3" role="group" aria-label="媒体库内容类型">
@@ -369,6 +381,9 @@ function LibraryContent({ id }: { id: string }) {
         count={loading ? currentLibrary?.media_count : total}
       />
       {hasSeries && !isJavLibrary && <ContentTabButton active={viewTab === 'series'} onClick={() => setViewTab('series')} icon={<Tv size={14} />} label="剧集合集" count={deduplicatedSeries.length} />}
+      {!childMode && currentLibrary?.id === id && (
+        <ContentTabButton active={collectionsActive} onClick={() => setViewTab('collections')} icon={<Layers size={14} />} label="系列合集" />
+      )}
       {isJavLibrary && catalogTabs.map(({ key, label, icon: Icon }) => (
         <ContentTabButton key={key} active={showCatalog && catalogTab === key}
           onClick={() => switchCatalog(key)} icon={<Icon size={14} />} label={label} />
@@ -376,6 +391,17 @@ function LibraryContent({ id }: { id: string }) {
       {isJavLibrary && isAdmin && currentLibrary?.id === id && <DirectoryToolsButton key={id} library={currentLibrary} onComplete={refreshDirectory} />}
     </div>
   )
+
+  if (collectionsActive) {
+    return (
+      <div className="nv-section-stack">
+        {navigation}
+        {currentLibrary?.id === id
+          ? <LibraryCollectionsPanel libraryId={id} />
+          : libraryLoaded ? <EmptyState icon={<Layers size={24} />} title="无法打开此媒体库" description="媒体库不存在，或当前账号无权访问。" /> : <LibrarySkeleton viewMode="grid" />}
+      </div>
+    )
+  }
 
   if (showCatalog) {
     return (

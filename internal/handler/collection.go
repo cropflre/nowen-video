@@ -48,7 +48,7 @@ func (h *CollectionHandler) GetCollectionDetail(c *gin.Context) {
 		return
 	}
 
-	result, err := h.collectionService.ForCatalog(requestCatalog(c)).GetCollectionDetail(collectionID)
+	result, err := h.collectionService.ForCatalog(requestCatalog(c)).ForLibrary(c.Query("library_id")).GetCollectionDetail(collectionID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "合集不存在"})
 		return
@@ -117,15 +117,18 @@ func (h *CollectionHandler) SearchCollections(c *gin.Context) {
 // AutoMatch 自动匹配电影系列合集
 // POST /api/admin/collections/auto-match
 func (h *CollectionHandler) AutoMatch(c *gin.Context) {
-	count, err := h.collectionService.AutoMatchCollections()
+	res, err := h.collectionService.AutoMatchCollectionsDetailed()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "自动匹配失败: " + err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": "自动匹配完成",
-		"created": count,
+		"message":   "自动匹配完成",
+		"created":   res.Created,
+		"linked":    res.Linked,
+		"conflicts": res.Conflicts,
+		"pending":   res.Pending,
 	})
 }
 
@@ -214,7 +217,8 @@ func (h *CollectionHandler) Poster(c *gin.Context) {
 	}
 
 	// 1. 尝试通过 CollectionService 获取合集自身的海报路径
-	posterPath, err := h.collectionService.ForCatalog(requestCatalog(c)).GetCollectionPosterPath(collectionID)
+	scoped := h.collectionService.ForCatalog(requestCatalog(c)).ForLibrary(c.Query("library_id"))
+	posterPath, err := scoped.GetCollectionPosterPath(collectionID)
 	if err == nil && posterPath != "" {
 		if _, statErr := os.Stat(posterPath); statErr == nil {
 			h.servePosterFile(c, posterPath)
@@ -224,7 +228,7 @@ func (h *CollectionHandler) Poster(c *gin.Context) {
 
 	// 2. 回退：通过 StreamService 获取第一部电影的海报
 	if h.streamService != nil {
-		firstMediaID, err := h.collectionService.ForCatalog(requestCatalog(c)).GetFirstMediaID(collectionID)
+		firstMediaID, err := scoped.GetFirstMediaID(collectionID)
 		if err == nil && firstMediaID != "" {
 			mediaPosterPath, err := h.streamService.GetPosterPath(firstMediaID)
 			if err == nil && mediaPosterPath != "" {
@@ -320,18 +324,20 @@ func (h *CollectionHandler) CleanupEmpty(c *gin.Context) {
 
 // Rematch 重新匹配所有电影系列合集
 // POST /api/admin/collections/rematch
-// 清除所有自动匹配的合集关联和记录，然后重新执行自动匹配
-// 手动创建的合集（auto_matched = false）及其关联会被保留
+// 不再清空任何合集：旧版/手动合集与用户编辑全部保留，只按元数据重新归组
 func (h *CollectionHandler) Rematch(c *gin.Context) {
-	created, err := h.collectionService.ReMatchCollections()
+	res, err := h.collectionService.ReMatchCollectionsDetailed()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "重新匹配失败: " + err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": fmt.Sprintf("重新匹配完成，新建 %d 个合集", created),
-		"created": created,
+		"message":   fmt.Sprintf("按元数据归组完成，新建 %d 个合集（旧合集与手动编辑均已保留）", res.Created),
+		"created":   res.Created,
+		"linked":    res.Linked,
+		"conflicts": res.Conflicts,
+		"pending":   res.Pending,
 	})
 }
 

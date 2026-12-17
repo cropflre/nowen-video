@@ -2,7 +2,7 @@ import { usePlayerPreferences } from '@/stores/playerPreferences'
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import qrcode from 'qrcode-generator'
-import { mediaApi, streamApi, seriesApi, userApi } from '@/api'
+import { mediaApi, streamApi, seriesApi, userApi, subtitleApi } from '@/api'
 import type { Media, MediaPlayInfo } from '@/types'
 import AdaptiveWebVideoPlayer, { type BrowserPlaybackMode } from '@/components/AdaptiveWebVideoPlayer'
 import WebCodecsPlayerShell from '@/components/WebCodecsPlayerShell'
@@ -12,6 +12,7 @@ import { usePlayerStore } from '@/stores/player'
 import { useChildViewing } from '@/hooks/useChildViewing'
 import { useAuthStore } from '@/stores/auth'
 import { useTranslation } from '@/i18n'
+import { getMediaDetailTitles } from '@/utils/mediaDetailTitle'
 import { episodeLabel, resumePosition } from '@/utils/viewing'
 import { isLowRemaining } from '@/utils/familyRating'
 import { Zap, Loader2, Cpu, Clapperboard, Clock } from 'lucide-react'
@@ -40,7 +41,7 @@ export default function PlayerPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const toast = useToast()
-  const { t } = useTranslation()
+  const { t, locale } = useTranslation()
   const desktopRuntime = useDesktop()
 
   const query = new URLSearchParams(window.location.search)
@@ -236,6 +237,30 @@ export default function PlayerPage() {
     toast.info('正在尝试另一种播放方式，请稍候')
   }, [toast])
 
+  // WebCodecs renders to canvas and cannot mount subtitles. Probe before
+  // selecting it, only for files that could otherwise take that path.
+  const canConsiderWebCodecs = !useDesktopPlayer && !childViewing.metered && !highlightMode && !webcodecsFailed
+    && !!playInfo && !playInfo.is_preprocessed && !playInfo.is_strm && !playInfo.can_direct_play
+    && (playInfo.file_ext === '.mp4' || playInfo.file_ext === '.m4v')
+    && !!webcodecsCap && canUseWebCodecs(playInfo.video_codec, playInfo.audio_codec, webcodecsCap)
+  const needsSubtitleProbe = canConsiderWebCodecs && preferredSubtitle === 'auto' && !prefs.autoDownload
+  const [subtitleProbe, setSubtitleProbe] = useState<{ id: string; available: boolean } | null>(null)
+  useEffect(() => {
+    if (!id || !needsSubtitleProbe || media?.id !== id) return
+    let active = true
+    const done = (available: boolean) => {
+      if (active) setSubtitleProbe({ id, available })
+      active = false
+    }
+    const timer = window.setTimeout(() => done(true), 1800)
+    void Promise.all([subtitleApi.getTracks(id), subtitleApi.getAIStatus(id), subtitleApi.listTranslated(id)]).then(([tracks, ai, translations]) => {
+      const local = tracks.data.data
+      done(!local || !!local.embedded?.some(item => !item.bitmap) || !!local.external?.length
+        || ai.data.data?.status === 'completed' || !!translations.data.data?.length)
+    }).catch(() => done(true)).finally(() => window.clearTimeout(timer))
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [id, media?.id, needsSubtitleProbe])
+
   if (loadError || childViewing.error) {
     // 桌面端儿童限时观看：不是死路，给出去网页端继续的办法。
     if (childViewing.nativeChildLimited) {
@@ -261,7 +286,7 @@ export default function PlayerPage() {
     )
   }
 
-  if (loading || !childViewing.ready || (desktopRuntime.isDesktop && !desktopRuntime.ready) || !media || media.id !== id || !playInfo || !id) {
+  if (loading || (needsSubtitleProbe && subtitleProbe?.id !== id) || !childViewing.ready || (desktopRuntime.isDesktop && !desktopRuntime.ready) || !media || media.id !== id || !playInfo || !id) {
     return (
       <div className="group/player flex h-full items-center justify-center bg-[var(--nv-player-canvas)]" role="status">
         <div className="flex flex-col items-center gap-3">
@@ -291,15 +316,9 @@ export default function PlayerPage() {
   const browserSupportsHEVC = browserCaps.video.hevc.main !== 'unsupported'
   const canDirectHEVC = isHEVCSource && browserSupportsHEVC && !isPreprocessed && playInfo.can_direct_play
 
-  const nativeCanPlay = playInfo.can_direct_play || canDirectHEVC
-  const isRandomAccessMp4 = playInfo.file_ext === '.mp4' || playInfo.file_ext === '.m4v'
-  // WebCodecs renders to canvas and cannot display external subtitles.
-  const needsSubtitles = preferredSubtitle !== 'off' && (preferredSubtitle !== 'auto' || prefs.autoDownload)
-  const canUseWC =
-    !childViewing.metered && !highlightMode && !needsSubtitles && !webcodecsFailed
-    && !isPreprocessed && !playInfo.is_strm && !nativeCanPlay && !!webcodecsCap &&
-    canUseWebCodecs(playInfo.video_codec, playInfo.audio_codec, webcodecsCap) &&
-    isRandomAccessMp4
+  const needsSubtitles = preferredSubtitle !== 'off'
+    && (preferredSubtitle !== 'auto' || prefs.autoDownload || subtitleProbe?.available !== false)
+  const canUseWC = canConsiderWebCodecs && !needsSubtitles
 
   const mode: 'direct' | 'hls' | 'remux' | 'webcodecs' = isPreprocessed
     ? 'hls'
@@ -332,7 +351,7 @@ export default function PlayerPage() {
   const browserPlaybackResetKey = `${id}:${isPreprocessed ? playInfo.preprocessed_url : 'planned'}:${webcodecsFailed ? 'wc-fallback' : 'initial'}:${highlightMode ? `${clipStart}-${clipEnd}` : 'full'}`
   const title = media.media_type === 'episode'
     ? `${media.series?.title || media.title} · ${episodeLabel(media.season_num, media.episode_num)}${media.episode_title ? ` - ${media.episode_title}` : ''}`
-    : media.title
+    : getMediaDetailTitles(media, locale).title
   const playerTitle = import.meta.env.MODE === 'demo' ? `${title} · 播放器样片` : title
   const nextTitle = nextEpisode
     ? `${episodeLabel(nextEpisode.season_num, nextEpisode.episode_num)}${nextEpisode.episode_title ? ` ${nextEpisode.episode_title}` : ''}`
@@ -413,6 +432,7 @@ export default function PlayerPage() {
 
       {useDesktopPlayer ? (
         <DesktopPlayer
+          key={id}
           mediaId={playInfo.is_strm ? undefined : id}
           streamUrl={desktopSrc}
           initialVolume={prefs.mpvVolume}

@@ -483,6 +483,7 @@ func isBitmapSubtitle(codec string) bool {
 
 // ScannerService 媒体文件扫描服务
 type ScannerService struct {
+	nfoSeriesRecorder func(mediaID string, collID int, setName string) // 入库后记录 NFO 系列线索（可选）
 	mediaRepo      *repository.MediaRepo
 	seriesRepo     *repository.SeriesRepo
 	cfg            *config.Config
@@ -515,6 +516,11 @@ func NewScannerService(mediaRepo *repository.MediaRepo, seriesRepo *repository.S
 		logger:     logger,
 		nfoService: NewNFOService(logger),
 	}
+}
+
+// SetNFOSeriesRecorder 注入 NFO 系列线索记录回调。
+func (s *ScannerService) SetNFOSeriesRecorder(fn func(mediaID string, collID int, setName string)) {
+	s.nfoSeriesRecorder = fn
 }
 
 // SetWSHub 设置WebSocket Hub（延迟注入，避免循环依赖）

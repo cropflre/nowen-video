@@ -38,6 +38,7 @@ import ConfirmDialog from '@/components/design-system/ConfirmDialog'
 import { Button, Modal, ModalBody, ModalHeader } from '@/components/design-system'
 import { bumpPosterVersion } from '@/stores/mediaRefresh'
 import { useTranslation } from '@/i18n'
+import { getMediaDetailTitles } from '@/utils/mediaDetailTitle'
 import { formatErrMsg } from '@/utils/error'
 import { parseDirectMatchId } from '@/utils/parseDirectMatchId'
 import { invalidateMediaListCaches } from '@/utils/invalidateMediaCaches'
@@ -53,7 +54,7 @@ export default function MediaDetailPage() {
   const user = useAuthStore((state) => state.user)
   const adultScraperCap = useServerProfileStore((s) => s.capability('adult_scraper'))
   const toast = useToast()
-  const { t } = useTranslation()
+  const { t, locale } = useTranslation()
 
   const [media, setMedia] = useState<Media | null>(null)
   const [playInfo, setPlayInfo] = useState<MediaPlayInfo | null>(null)
@@ -446,7 +447,7 @@ export default function MediaDetailPage() {
   const isAdmin = user?.role === 'admin'
   const isJavMedia = libraryInfo?.content_mode === 'jav'
   const canMatchByTitle = Boolean(libraryInfo) && !isJavMedia && !enhancedLoading
-  const breadcrumbLabel = media.title
+  const breadcrumbLabel = getMediaDetailTitles(media, locale).title
   const embeddedSubtitleCount = (techSpecs?.streams || []).filter((stream) => stream.codec_type === 'subtitle').length
   const externalSubtitleCount = (() => {
     const raw = media.subtitle_paths?.trim()

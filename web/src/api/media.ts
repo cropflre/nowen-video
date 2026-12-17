@@ -113,8 +113,8 @@ export const collectionApi = {
     api.get<{ data: import('@/types').CollectionWithMedia | null }>(`/media/${mediaId}/collection`),
 
   /** 获取合集详情 */
-  getDetail: (collectionId: string) =>
-    api.get<{ data: import('@/types').CollectionWithMedia }>(`/collections/${collectionId}`),
+  getDetail: (collectionId: string, libraryId?: string) =>
+    api.get<{ data: import('@/types').CollectionWithMedia }>(`/collections/${collectionId}`, { params: { library_id: libraryId } }),
 
   /** 获取合集列表（支持排序和来源筛选） */
   list: (params?: { page?: number; size?: number; sort?: string; auto?: string; library_id?: string }) =>

@@ -406,8 +406,12 @@ export const streamApi = {
   getSeriesBackdropUrl: (seriesId: string, version?: number) =>
     withToken(`/api/series/${seriesId}/backdrop${version ? `?v=${version}` : ''}`),
 
-  getCollectionPosterUrl: (collectionId: string, version?: number) =>
-    withToken(`/api/collections/${collectionId}/poster${version ? `?v=${version}` : ''}`),
+  getCollectionPosterUrl: (collectionId: string, version?: number, libraryId?: string) => {
+    const params = new URLSearchParams()
+    if (version) params.set('v', String(version))
+    if (libraryId) params.set('library_id', libraryId)
+    return withToken(`/api/collections/${collectionId}/poster${params.size ? `?${params}` : ''}`)
+  },
 
   getPersonProfileUrl: (personId: string, version?: number) =>
     withToken(`/api/persons/${personId}/profile${version ? `?v=${version}` : ''}`),

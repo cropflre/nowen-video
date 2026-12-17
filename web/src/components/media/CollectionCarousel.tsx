@@ -13,6 +13,8 @@ import {
   Star,
 } from 'lucide-react'
 import { collectionApi, streamApi } from '@/api'
+import { useTranslation } from '@/i18n'
+import { getCollectionTitle, getMediaDetailTitles } from '@/utils/mediaDetailTitle'
 import { Button, Surface, Tag } from '@/components/design-system'
 import type { CollectionMediaItem, CollectionWithMedia } from '@/types'
 import { groupByMovie, versionLabel, type GroupedMovieItem } from '@/utils/collectionGroup'
@@ -23,6 +25,7 @@ interface CollectionCarouselProps {
 }
 
 export default function CollectionCarousel({ mediaId }: CollectionCarouselProps) {
+  const { locale } = useTranslation()
   const [data, setData] = useState<CollectionWithMedia | null>(null)
   const [loading, setLoading] = useState(true)
   const [expanded, setExpanded] = useState(false)
@@ -64,6 +67,7 @@ export default function CollectionCarousel({ mediaId }: CollectionCarouselProps)
   if (loading || !data || groupedMovies.length <= 1) return null
 
   const { collection, media } = data
+  const collectionTitle = getCollectionTitle(collection, locale)
   const currentIndex = groupedMovies.findIndex((group) => group.versions.some((version) => version.is_current))
   const movieCount = groupedMovies.length
   const fileCount = media.length
@@ -81,7 +85,7 @@ export default function CollectionCarousel({ mediaId }: CollectionCarouselProps)
             className="inline-flex min-h-7 max-w-full items-center gap-1 rounded-[var(--nv-radius-pill)] border border-[var(--nv-border-default)] bg-[var(--nv-bg-active)] px-2.5 py-1 text-[10px] font-semibold text-[var(--nv-action-primary)] transition-[background-color,border-color,color] duration-200 hover:border-[var(--nv-border-hover)] hover:bg-[var(--nv-bg-hover)]"
             title="查看合集详情"
           >
-            <span className="truncate">{collection.name} · {movieCount}部</span>
+            <span className="truncate">{collectionTitle} · {movieCount}部</span>
             {fileCount > movieCount && <span className="shrink-0 text-[var(--nv-text-tertiary)]">/{fileCount}个文件</span>}
             <ChevronRight size={11} className="shrink-0" aria-hidden="true" />
           </Link>
@@ -170,6 +174,8 @@ function CollectionCard({
   isCurrent: boolean
   onClick: () => void
 }) {
+  const { locale } = useTranslation()
+  const { title } = getMediaDetailTitles({ ...item, media_type: 'movie' }, locale)
   const hasMultipleVersions = versionCount > 1
 
   return (
@@ -190,7 +196,7 @@ function CollectionCard({
         </div>
         <img
           src={streamApi.getPosterUrl(item.id)}
-          alt={item.title}
+          alt={title}
           className="relative z-10 h-full w-full object-cover transition-[transform,filter] duration-300 ease-out group-hover:scale-[1.025] group-hover:brightness-90"
           loading="lazy"
           onError={(event) => { event.currentTarget.style.display = 'none' }}
@@ -220,7 +226,7 @@ function CollectionCard({
 
       <div className="p-2.5">
         <h4 className={`truncate text-xs font-semibold transition-colors ${isCurrent ? 'text-[var(--nv-action-primary)]' : 'text-[var(--nv-text-primary)] group-hover:text-[var(--nv-action-primary)]'}`}>
-          {item.title}
+          {title}
         </h4>
         <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[var(--nv-text-tertiary)]">
           {item.year > 0 && <span>{item.year}</span>}
@@ -249,6 +255,8 @@ function CollectionListItem({
   isCurrent: boolean
 }) {
   const item = group.primary
+  const { locale } = useTranslation()
+  const { title } = getMediaDetailTitles({ ...item, media_type: 'movie' }, locale)
   const hasMultipleVersions = group.versions.length > 1
   const [showVersions, setShowVersions] = useState(false)
 
@@ -281,7 +289,7 @@ function CollectionListItem({
           </div>
           <img
             src={streamApi.getPosterUrl(item.id)}
-            alt={item.title}
+            alt={title}
             className="relative z-10 h-full w-full object-cover"
             loading="lazy"
             onError={(event) => { event.currentTarget.style.display = 'none' }}
@@ -291,7 +299,7 @@ function CollectionListItem({
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h4 className={`truncate text-sm font-semibold ${isCurrent ? 'text-[var(--nv-action-primary)]' : 'text-[var(--nv-text-primary)] group-hover:text-[var(--nv-action-primary)]'}`}>
-              {item.title}
+              {title}
             </h4>
             {isCurrent && <Tag tone="brand">当前</Tag>}
             {hasMultipleVersions && (

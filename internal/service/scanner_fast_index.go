@@ -311,12 +311,25 @@ func (s *ScannerService) enrichFastMovieItem(pm *pendingMedia, dirCache *scanDir
 	}
 }
 
+// recordNFOSeries 入库后把 NFO 里的系列线索写入证据表（只增不删）。
+func (s *ScannerService) recordNFOSeries(items []*model.Media) {
+	if s.nfoSeriesRecorder == nil {
+		return
+	}
+	for _, m := range items {
+		if m != nil && (m.NFOCollID > 0 || m.NFOSetName != "") {
+			s.nfoSeriesRecorder(m.ID, m.NFOCollID, m.NFOSetName)
+		}
+	}
+}
+
 // createMediaBatchInDB 批量写入媒体记录；若批量事务失败（如偶发唯一约束冲突），自动降级为逐条写入以最大化入库成功率。
 func (s *ScannerService) createMediaBatchInDB(items []*model.Media) []*model.Media {
 	if len(items) == 0 || s.mediaRepo == nil {
 		return nil
 	}
 	if err := s.mediaRepo.CreateInBatches(items, 15); err == nil {
+		s.recordNFOSeries(items)
 		return items
 	}
 	created := make([]*model.Media, 0, len(items))
@@ -328,6 +341,7 @@ func (s *ScannerService) createMediaBatchInDB(items []*model.Media) []*model.Med
 			continue
 		}
 		created = append(created, m)
+		s.recordNFOSeries([]*model.Media{m})
 	}
 	return created
 }

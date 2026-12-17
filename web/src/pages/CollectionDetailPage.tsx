@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Layers } from 'lucide-react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { collectionApi } from '@/api'
 import { usePageCache } from '@/hooks/usePageCache'
 import type { CollectionWithMedia } from '@/types'
@@ -14,11 +14,14 @@ import '@/styles/ui-collection-detail.css'
 export default function CollectionDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const libraryId = searchParams.get('library_id') || undefined
+  const collectionsPath = libraryId ? `/library/${encodeURIComponent(libraryId)}?tab=collections` : '/collections'
 
   const { data, loading, error } = usePageCache<CollectionWithMedia>(
-    id ? `collection:detail:${id}` : null,
+    id ? `collection:detail:${id}:lib=${libraryId || ''}` : null,
     async () => {
-      const res = await collectionApi.getDetail(id!)
+      const res = await collectionApi.getDetail(id!, libraryId)
       return res.data.data
     },
     { ttl: 60_000 },
@@ -47,7 +50,7 @@ export default function CollectionDetailPage() {
           icon={<Layers size={24} />}
           title={error ? '合集不存在或加载失败' : '合集不存在'}
           description="返回合集列表后可以继续浏览其他系列合集。"
-          action={<Button type="button" variant="secondary" onClick={() => navigate('/collections')}>返回合集列表</Button>}
+          action={<Button type="button" variant="secondary" onClick={() => navigate(collectionsPath)}>返回合集列表</Button>}
         />
       </Surface>
     )
@@ -57,11 +60,12 @@ export default function CollectionDetailPage() {
     <div className="nv-collection-detail-page nv-detail-content-ready">
       <CollectionDetailHero
         data={data}
+        libraryId={libraryId}
         movieCount={movieCount}
         fileCount={fileCount}
         onBack={() => {
-          if (window.history.length > 1) navigate(-1)
-          else navigate('/collections')
+          if (!libraryId && window.history.length > 1) navigate(-1)
+          else navigate(collectionsPath)
         }}
       />
 

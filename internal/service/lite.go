@@ -221,6 +221,9 @@ func NewLiteServices(repos *repository.Repositories, cfg *config.Config, logger 
 	svcs.Series.SetMediaPersonRepo(repos.MediaPerson)
 	svcs.Library.SetSeriesService(svcs.Series)
 	svcs.Library.SetCollectionService(collectionService)
+	collectionService.SetNFOService(nfoService)
+	metadata.SetCollectionEvidence(collectionService.RecordTMDbCollection)
+	scanner.SetNFOSeriesRecorder(collectionService.RecordNFOSeries)
 
 	// Scanning in the lite profile performs indexing and metadata matching only.
 	// Expensive video/subtitle preprocessing and AI organization workers are not

@@ -133,15 +133,15 @@ type Library struct {
 	LastScan        *time.Time `json:"last_scan"`
 	LastScanFailure string     `json:"-" gorm:"type:text;default:''"`
 	// 高级设置
-	PreferLocalNFO    bool   `json:"prefer_local_nfo" gorm:"default:true"`         // 优先读取本地NFO和图片
-	MinFileSize       int    `json:"min_file_size" gorm:"default:3"`               // 排除小于此大小(MB)的视频文件
-	EnableFileFilter  bool   `json:"enable_file_filter" gorm:"default:true"`       // 启用文件过滤
-	MetadataLang      string `json:"metadata_lang" gorm:"type:text;default:zh-CN"` // 媒体元数据下载语言
-	AllowAdultContent bool   `json:"allow_adult_content" gorm:"default:false"`     // 允许成人内容（兼容字段）
+	PreferLocalNFO    bool   `json:"prefer_local_nfo" gorm:"default:true"`             // 优先读取本地NFO和图片
+	MinFileSize       int    `json:"min_file_size" gorm:"default:3"`                   // 排除小于此大小(MB)的视频文件
+	EnableFileFilter  bool   `json:"enable_file_filter" gorm:"default:true"`           // 启用文件过滤
+	MetadataLang      string `json:"metadata_lang" gorm:"type:text;default:zh-CN"`     // 媒体元数据下载语言
+	AllowAdultContent bool   `json:"allow_adult_content" gorm:"default:false"`         // 允许成人内容（兼容字段）
 	ContentMode       string `json:"content_mode" gorm:"type:text;default:'standard'"` // standard / jav
-	IsPrivate         bool   `json:"is_private" gorm:"default:false"`              // 私密库：默认仅管理员与显式授权非儿童账号可见
-	AdultOnlineScrape bool   `json:"adult_online_scrape" gorm:"default:true"`      // 番号库是否启用联网按番号补全（false=仅本地NFO）
-	AutoDownloadSub   bool   `json:"auto_download_sub" gorm:"default:false"`       // 自动下载字幕
+	IsPrivate         bool   `json:"is_private" gorm:"default:false"`                  // 私密库：默认仅管理员与显式授权非儿童账号可见
+	AdultOnlineScrape bool   `json:"adult_online_scrape" gorm:"default:true"`          // 番号库是否启用联网按番号补全（false=仅本地NFO）
+	AutoDownloadSub   bool   `json:"auto_download_sub" gorm:"default:false"`           // 自动下载字幕
 	// 扫描行为设置
 	AutoScrapeMetadata bool `json:"auto_scrape_metadata" gorm:"default:true"` // 扫描后自动刮削元数据
 	// AI 自动整理（扫描后处理：识别 + 虚拟归类 + 命名映射，仅写 DB）
@@ -251,13 +251,13 @@ type Series struct {
 	TMDbRatingData string `json:"tmdb_rating_data" gorm:"type:text"` // 剧集官方分级参考
 	// 字段锁定：JSON 数组，存 LockableScrapeFields 中的字段名；刮削时跳过这些字段。
 	LockedFields string `json:"locked_fields" gorm:"type:text"`
-	TVDbID         int    `json:"tvdb_id" gorm:"index"`
-	IMDbID         string `json:"imdb_id" gorm:"index;type:text"` // IMDB ID (tt开头)
-	DoubanID       string `json:"douban_id" gorm:"type:text"`
-	BangumiID      int    `json:"bangumi_id" gorm:"index"` // Bangumi 条目 ID
-	Country        string `json:"country" gorm:"type:text"`
-	Language       string `json:"language" gorm:"type:text"`
-	Studio         string `json:"studio" gorm:"type:text"`
+	TVDbID       int    `json:"tvdb_id" gorm:"index"`
+	IMDbID       string `json:"imdb_id" gorm:"index;type:text"` // IMDB ID (tt开头)
+	DoubanID     string `json:"douban_id" gorm:"type:text"`
+	BangumiID    int    `json:"bangumi_id" gorm:"index"` // Bangumi 条目 ID
+	Country      string `json:"country" gorm:"type:text"`
+	Language     string `json:"language" gorm:"type:text"`
+	Studio       string `json:"studio" gorm:"type:text"`
 	// 刮削状态：pending / scraped / partial / failed / manual（C 方案新增）
 	ScrapeStatus string     `json:"scrape_status" gorm:"type:text;default:pending;index"`
 	LastScrapeAt *time.Time `json:"last_scrape_at,omitempty"`
@@ -279,19 +279,82 @@ func (s *Series) BeforeCreate(tx *gorm.DB) error {
 
 // MovieCollection 电影系列合集（如"逃学威龙"系列、"速度与激情"系列）
 type MovieCollection struct {
-	ID          string    `json:"id" gorm:"primaryKey;type:text"`
-	Name        string    `json:"name" gorm:"index;type:text;not null"` // 合集名称（如"逃学威龙"）
-	Overview    string    `json:"overview" gorm:"type:text"`            // 合集简介
-	PosterPath  string    `json:"poster_path" gorm:"type:text"`         // 合集海报（取第一部的海报）
-	TMDbCollID  int       `json:"tmdb_coll_id" gorm:"index"`            // TMDb Collection ID
-	MediaCount  int       `json:"media_count"`                          // 去重后的电影数量（同一部电影的不同版本算一部）
-	FileCount   int       `json:"file_count"`                           // 原始文件总数（每个版本各算一个）
-	AutoMatched bool      `json:"auto_matched" gorm:"default:true"`     // 是否自动匹配生成
-	YearRange   string    `json:"year_range" gorm:"type:text"`          // 年份范围（如"1991-1993"或"2020"）
-	CreatedAt   time.Time `json:"created_at" gorm:"index"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          string `json:"id" gorm:"primaryKey;type:text"`
+	Name        string `json:"name" gorm:"index;type:text;not null"` // 合集名称（如"逃学威龙"）
+	NameZh      string `json:"name_zh,omitempty" gorm:"-"`           // Display-only alias inferred from visible film metadata
+	Overview    string `json:"overview" gorm:"type:text"`            // 合集简介
+	PosterPath  string `json:"poster_path" gorm:"type:text"`         // 合集海报（取第一部的海报）
+	TMDbCollID  int    `json:"tmdb_coll_id" gorm:"index"`            // TMDb Collection ID
+	MediaCount  int    `json:"media_count"`                          // 去重后的电影数量（同一部电影的不同版本算一部）
+	FileCount   int    `json:"file_count"`                           // 原始文件总数（每个版本各算一个）
+	AutoMatched bool   `json:"auto_matched" gorm:"default:true"`     // 是否自动匹配生成
+	// Source 合集身份来源："" = 旧版按片名生成（旧版自动归组）；manual = 用户创建；
+	// tmdb = TMDb 合集 ID；nfo_set = 仅有名称的 NFO set（身份限定在单个媒体库）。
+	Source     string    `json:"source" gorm:"index;type:text"`
+	SeriesKey  string    `json:"series_key,omitempty" gorm:"index;type:text"` // 外部系列身份：来源+外部 ID(+库范围)
+	NameLocked bool      `json:"name_locked"`                                 // 用户改过名，后台刮削不得覆盖
+	YearRange  string    `json:"year_range" gorm:"type:text"`                 // 年份范围（如"1991-1993"或"2020"）
+	CreatedAt  time.Time `json:"created_at" gorm:"index"`
+	UpdatedAt  time.Time `json:"updated_at"`
 
 	Media []Media `json:"media,omitempty" gorm:"foreignKey:CollectionID"`
+}
+
+// 合集来源常量。
+const (
+	CollectionSourceLegacy  = ""        // 旧版按片名生成
+	CollectionSourceManual  = "manual"  // 用户手动创建
+	CollectionSourceTMDb    = "tmdb"    // TMDb belongs_to_collection.id / NFO 明确 ID
+	CollectionSourceNFOSet  = "nfo_set" // 仅有名称的 NFO set，限定当前媒体库
+	CollectionSourceBangumi = "bangumi" // Bangumi 明确标注的 前传/续集 关系（作品之间）
+)
+
+// Media.CollectionOrigin 取值：空 = 旧版（或升级前未知，一律按受保护处理）。
+const (
+	CollectionOriginManual   = "manual"
+	CollectionOriginMetadata = "metadata"
+)
+
+// IsMetadataSource 是否为由元数据身份驱动的合集。
+func (mc *MovieCollection) IsMetadataSource() bool {
+	return mc.Source == CollectionSourceTMDb || mc.Source == CollectionSourceNFOSet || mc.Source == CollectionSourceBangumi
+}
+
+// MediaSeriesEvidence 记录某部影片的系列证据（只增不删：缺失/失败的刮削不会清空）。
+type MediaSeriesEvidence struct {
+	MediaID      string    `json:"media_id" gorm:"primaryKey;type:text"`
+	TMDbMovieID  int       `json:"tmdb_movie_id"`                   // 取得合集 ID 时影片匹配的 TMDb 电影 ID
+	TMDbCollID   int       `json:"tmdb_coll_id"`                    // belongs_to_collection.id
+	TMDbCollName string    `json:"tmdb_coll_name" gorm:"type:text"` // 刮削源返回的合集名（zh-CN 请求）
+	NFOCollID    int       `json:"nfo_coll_id"`                     // NFO 明确写入的 TMDb 合集 ID
+	NFOSetName   string    `json:"nfo_set_name" gorm:"type:text"`
+	NFOChecked   bool      `json:"nfo_checked"`                    // 已读取过 NFO（回填只做一次）
+	ConflictNote string    `json:"conflict_note" gorm:"type:text"` // TMDb 与 NFO ID 冲突等
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// WorkSubject 本地保存的 Bangumi 作品条目（名称与关系抓取时间），页面打开时不再联网。
+type WorkSubject struct {
+	ID        int       `json:"id" gorm:"primaryKey;autoIncrement:false"`
+	Name      string    `json:"name" gorm:"type:text"`
+	NameCN    string    `json:"name_cn" gorm:"type:text"`
+	FetchedAt time.Time `json:"fetched_at"`
+}
+
+// WorkRelation 作品之间的明确关系（Bangumi subject relations）。只增不删。
+// 仅「前传/续集」参与系列合集；外传、总集篇、重制/不同演绎等只保存，不自动合并。
+type WorkRelation struct {
+	FromID    int       `json:"from_id" gorm:"primaryKey;autoIncrement:false"`
+	ToID      int       `json:"to_id" gorm:"primaryKey;autoIncrement:false"`
+	Relation  string    `json:"relation" gorm:"type:text"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// CollectionExclusion 用户明确移除/删除的系列关联；后台归组不得再加回。
+type CollectionExclusion struct {
+	MediaID   string    `json:"media_id" gorm:"primaryKey;type:text"`
+	SeriesKey string    `json:"series_key" gorm:"primaryKey;type:text"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func (mc *MovieCollection) BeforeCreate(tx *gorm.DB) error {
@@ -353,13 +416,13 @@ type Media struct {
 	TMDbRatingData string `json:"tmdb_rating_data" gorm:"type:text"` // 原始官方分级，仅供家长参考
 	// 字段锁定：JSON 数组，存 LockableScrapeFields 中的字段名；刮削时跳过这些字段。
 	LockedFields string `json:"locked_fields" gorm:"type:text"`
-	CountryCode    string `json:"country_code" gorm:"type:text"`     // 国家代码（JP/CN/US），取自 NFO <countrycode>
-	Maker          string `json:"maker" gorm:"index;type:text"`      // 制作商，取自 NFO <maker>
-	Publisher      string `json:"publisher" gorm:"index;type:text"`  // 发行商，取自 NFO <publisher>
-	Label          string `json:"label" gorm:"index;type:text"`      // 厂牌，取自 NFO <label>
-	Tags           string `json:"tags" gorm:"type:text"`             // 用户标签（逗号分隔），取自 NFO <tag>，与 genres 并列
-	Website        string `json:"website" gorm:"type:text"`          // 官方网站，取自 NFO <website>
-	ReleaseDate    string `json:"release_date" gorm:"type:text"`     // 发行日期（可独立于首映日期），取自 NFO <releasedate>
+	CountryCode  string `json:"country_code" gorm:"type:text"`    // 国家代码（JP/CN/US），取自 NFO <countrycode>
+	Maker        string `json:"maker" gorm:"index;type:text"`     // 制作商，取自 NFO <maker>
+	Publisher    string `json:"publisher" gorm:"index;type:text"` // 发行商，取自 NFO <publisher>
+	Label        string `json:"label" gorm:"index;type:text"`     // 厂牌，取自 NFO <label>
+	Tags         string `json:"tags" gorm:"type:text"`            // 用户标签（逗号分隔），取自 NFO <tag>，与 genres 并列
+	Website      string `json:"website" gorm:"type:text"`         // 官方网站，取自 NFO <website>
+	ReleaseDate  string `json:"release_date" gorm:"type:text"`    // 发行日期（可独立于首映日期），取自 NFO <releasedate>
 	// 多CD堆叠 & 多版本聚合（P2）
 	StackGroup   string `json:"stack_group" gorm:"index;type:text"`   // 堆叠组 ID（cd1/cd2 共享同一组 ID）
 	StackOrder   int    `json:"stack_order"`                          // 堆叠顺序（1=cd1, 2=cd2...）
@@ -372,6 +435,13 @@ type Media struct {
 	MetadataRevision int        `json:"metadata_revision" gorm:"default:0"`             // 元数据修订号（乐观锁/撤销基准）
 	// 电影系列合集
 	CollectionID string `json:"collection_id" gorm:"index;type:text"` // 所属电影合集 ID
+	// CollectionOrigin 记录 CollectionID 由谁写入：manual / metadata；空 = 旧版，受保护不被后台改动
+	CollectionOrigin string `json:"collection_origin" gorm:"type:text"`
+	// WorkKey 「同一部作品」标识：分集共享同一个值，系列合集按它计数（3 话 = 1 部）
+	WorkKey string `json:"work_key,omitempty" gorm:"index;type:text"`
+	// NFO 解析时的瞬时系列提示（不入库，由扫描器在入库后写入证据表）
+	NFOCollID  int    `json:"-" gorm:"-"`
+	NFOSetName string `json:"-" gorm:"-"`
 	// 重复媒体检测
 	DuplicateOf    string `json:"duplicate_of" gorm:"index;type:text"`    // 重复的原始媒体 ID（为空表示非重复）
 	DuplicateGroup string `json:"duplicate_group" gorm:"index;type:text"` // 重复组标识（相同标题+年份的媒体共享此标识）
@@ -424,9 +494,9 @@ func (m *Media) DescriptiveTitle() string {
 
 // Person 演职人员
 type Person struct {
-	ID         string `json:"id" gorm:"primaryKey;type:text"`
-	Name       string `json:"name" gorm:"index;type:text;not null"`
-	OrigName   string `json:"orig_name" gorm:"type:text"`
+	ID          string `json:"id" gorm:"primaryKey;type:text"`
+	Name        string `json:"name" gorm:"index;type:text;not null"`
+	OrigName    string `json:"orig_name" gorm:"type:text"`
 	ProfileURL  string `json:"profile_url" gorm:"type:text"` // 头像路径
 	TMDbID      int    `json:"tmdb_id" gorm:"index"`
 	Aliases     string `json:"aliases" gorm:"type:text;default:''"`      // 演员别名（JSON 数组）
@@ -928,6 +998,10 @@ func AutoMigrate(db *gorm.DB) error {
 		&SubtitlePreprocessTask{},
 		// 电影系列合集
 		&MovieCollection{},
+		&MediaSeriesEvidence{},
+		&CollectionExclusion{},
+		&WorkSubject{},
+		&WorkRelation{},
 		// 系统日志
 		&SystemLog{},
 		// 文件管理操作日志

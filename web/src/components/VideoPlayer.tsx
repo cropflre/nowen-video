@@ -1,3 +1,4 @@
+import { defaultSubtitleCandidates } from '@/utils/defaultSubtitles'
 import { useAutoSubtitle } from '@/hooks/useAutoSubtitle'
 import ShortcutHint from './player/ShortcutHint'
 import { usePlayerPreferences } from '@/stores/playerPreferences'
@@ -40,7 +41,6 @@ import { prepareChildViewing } from '@/hooks/useChildViewing'
 import SubtitleSearchPanel from './SubtitleSearchPanel'
 import SubtitleContentSearch from './SubtitleContentSearch'
 import { Tag } from '@/components/design-system'
-import { subtitleMatchesLanguage } from '@/utils/viewing'
 import { parseWebVtt, type ParsedSubtitleCue } from '@/utils/webVtt'
 import {
   DANMAKU_STYLE_STORAGE_KEY,
@@ -139,6 +139,7 @@ export default function VideoPlayer({
   const subtitleLoadControllerRef = useRef<AbortController | null>(null)
   const userDisabledSubtitleRef = useRef(subtitleLanguage === 'off')
   const [autoReady, setAutoReady] = useState(false)
+  const [failedDefaultSubtitles, setFailedDefaultSubtitles] = useState<Set<string>>(() => new Set())
   const [started, setStarted] = useState(false)
   const initialVolume = useRef<number | null>(prefs.webVolume / 100)
   const [manualSubtitle, setManualSubtitle] = useState(false)
@@ -423,7 +424,7 @@ export default function VideoPlayer({
     const translations = subtitleApi.listTranslated(mediaId).then((res) => {
       if (active && Array.isArray(res.data.data)) setTranslatedSubs(res.data.data)
     }).catch(() => {})
-    void Promise.all([tracks, ai, translations]).then(([ok]) => { if (active && ok) setAutoReady(true) })
+    void Promise.all([tracks, ai, translations]).then(() => { if (active) setAutoReady(true) })
 
     subtitlePreprocessApi.getMediaStatus(mediaId).then((res) => {
       if (active && res.data.data) setSubtitlePreprocessStatus(res.data.data)
@@ -513,7 +514,9 @@ export default function VideoPlayer({
         setActiveSubtitle(`${type}:${id}`)
       })
       .catch(error => {
-        if (error instanceof DOMException && error.name === 'AbortError') return
+        if (controller.signal.aborted || subtitleLoadControllerRef.current !== controller) return
+        subtitleLoadControllerRef.current = null
+        if (!manual) setFailedDefaultSubtitles(previous => new Set([...previous, `${type}:${id}`]))
         if (trackEl.parentNode) trackEl.parentNode.removeChild(trackEl)
         setSubtitleCues([])
         setActiveSubtitle(null)
@@ -526,31 +529,27 @@ export default function VideoPlayer({
   useEffect(() => {
     if (subtitlePreferenceRef.current === subtitleLanguage) return
     subtitlePreferenceRef.current = subtitleLanguage
+    if (manualSubtitle) return
+    setFailedDefaultSubtitles(new Set())
     // Account preferences may arrive after the player has mounted. Clear the
     // previous request and track before applying the newly loaded language.
-    setManualSubtitle(false)
     loadSubtitle('off', '', false)
     userDisabledSubtitleRef.current = subtitleLanguage === 'off'
-  }, [subtitleLanguage, loadSubtitle])
+  }, [subtitleLanguage, manualSubtitle, loadSubtitle])
 
-  const localSubtitle = useMemo(() => {
-    if (subtitleLanguage === 'off') return
-    const matches = (name: string) => subtitleLanguage === 'auto' || subtitleMatchesLanguage(name, subtitleLanguage)
-    const external = externalSubs.find(track => matches(track.language + ' ' + track.filename))
-    if (external) return { type: 'external', id: external.path }
-    const embedded = embeddedSubs.find(track => !track.bitmap && matches(track.language + ' ' + track.title))
-    if (embedded) return { type: 'embedded', id: String(embedded.index) }
-    if (subtitleLanguage === 'auto' && aiSubtitleStatus?.status === 'completed') return { type: 'ai', id: '' }
-    const translated = translatedSubs.find(track => matches(track.language))
-    if (translated) return { type: 'translated', id: translated.language }
-  }, [externalSubs, embeddedSubs, aiSubtitleStatus?.status, translatedSubs, subtitleLanguage])
+  const localSubtitle = useMemo(() => defaultSubtitleCandidates(
+    embeddedSubs, externalSubs, aiSubtitleStatus?.status === 'completed', translatedSubs, subtitleLanguage,
+  ).find(track => !failedDefaultSubtitles.has(`${track.type}:${track.id}`)),
+  [embeddedSubs, externalSubs, aiSubtitleStatus?.status, translatedSubs, subtitleLanguage, failedDefaultSubtitles])
 
   useEffect(() => {
-    if (!mediaId || activeSubtitle || manualSubtitle || userDisabledSubtitleRef.current || !localSubtitle) return
+    if (!mediaId || !autoReady || activeSubtitle || manualSubtitle || userDisabledSubtitleRef.current || !localSubtitle) return
+    const current = subtitleLoadControllerRef.current
+    if (current && !current.signal.aborted) return
     loadSubtitle(localSubtitle.type, localSubtitle.id, false)
-  }, [mediaId, activeSubtitle, manualSubtitle, localSubtitle, loadSubtitle])
+  }, [mediaId, autoReady, activeSubtitle, manualSubtitle, localSubtitle, loadSubtitle])
 
-  const downloaded = useAutoSubtitle(mediaId, started && autoReady && !isStrm && !manualSubtitle
+  const downloaded = useAutoSubtitle(mediaId, started && autoReady && subtitleLanguage !== 'off' && !isStrm && !manualSubtitle
     && !activeSubtitle && !localSubtitle && !showSubtitleSearch)
   useEffect(() => {
     if (!downloaded || manualSubtitle || userDisabledSubtitleRef.current) return

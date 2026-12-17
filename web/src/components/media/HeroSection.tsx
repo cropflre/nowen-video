@@ -12,6 +12,7 @@ import { commentApi } from '@/api'
 import { HeroContent, MediaArtwork } from '@/ui'
 import { useTranslation } from '@/i18n'
 import { episodeLabel, resumePosition } from '@/utils/viewing'
+import { getMediaDetailTitles } from '@/utils/mediaDetailTitle'
 import { formatDuration, formatDurationShort, getDisplayDurationSeconds, parseMediaGenres } from '@/utils/format'
 import type { Media, MediaPlayInfo, Playlist, WatchHistory } from '@/types'
 import type { JavHeroActions } from '@/components/jav/JavMediaPanel'
@@ -155,9 +156,10 @@ export default function HeroSection({
     setShowMoreMenu(false)
   }
 
+  const { title: movieTitle, originalTitle } = getMediaDetailTitles(media, locale)
   const title = media.media_type === 'episode'
     ? (media.episode_title || t('hero.episodeNum', { num: String(media.episode_num) }))
-    : media.title
+    : movieTitle
 
   const { preferences: prefs } = usePlayerPreferences()
   const resume = desktop.isDesktop && !prefs.preferWeb ? prefs.mpvResume : prefs.webResume
@@ -187,9 +189,9 @@ export default function HeroSection({
     </Link>
   ) : undefined
 
-  const subtitle = media.media_type !== 'episode' && (media.orig_title || media.tagline) ? (
+  const subtitle = media.media_type !== 'episode' && (originalTitle || media.tagline) ? (
     <div className="space-y-1">
-      {media.orig_title && media.orig_title !== media.title && <div>{media.orig_title}</div>}
+      {originalTitle && <div>{originalTitle}</div>}
       {media.tagline && <div className="text-[var(--nv-text-tertiary)] italic">{media.tagline}</div>}
     </div>
   ) : undefined
@@ -201,7 +203,7 @@ export default function HeroSection({
         className={buttonClassName({ variant: 'primary', size: 'lg' })}
         data-variant="primary"
         data-size="lg"
-        aria-label={isResume ? t('hero.continuePlay', { title: media.title }) : t('hero.playTitle', { title: media.title })}
+        aria-label={isResume ? t('hero.continuePlay', { title: movieTitle }) : t('hero.playTitle', { title: movieTitle })}
       >
         <Play size={18} fill="currentColor" aria-hidden="true" />
         {playLabel}
@@ -594,7 +596,7 @@ export default function HeroSection({
         <div className="nv-detail-poster-slot">
           <MediaArtwork
             src={streamApi.getPosterUrl(media.id, effectivePosterVersion)}
-            alt={media.title}
+            alt={movieTitle}
             ratio="poster"
             loading="eager"
             className="nv-detail-poster w-full shadow-[var(--nv-shadow-card)] transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-[var(--nv-border-hover)] hover:shadow-[var(--nv-shadow-card-hover)]"

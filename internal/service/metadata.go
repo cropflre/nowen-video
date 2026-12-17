@@ -25,6 +25,7 @@ import (
 
 // MetadataService 元数据刮削服务
 type MetadataService struct {
+	collEvidence    func(mediaID string, tmdbMovieID, collID int, name string) // 系列证据记录（可选）
 	mediaRepo       *repository.MediaRepo
 	seriesRepo      *repository.SeriesRepo
 	libraryRepo     *repository.LibraryRepo
@@ -329,6 +330,11 @@ func (s *MetadataService) SetTheTVDBService(thetvdb *TheTVDBService) {
 	s.thetvdb = thetvdb
 }
 
+// SetCollectionEvidence 注入系列证据记录回调（TMDb belongs_to_collection）。
+func (s *MetadataService) SetCollectionEvidence(fn func(mediaID string, tmdbMovieID, collID int, name string)) {
+	s.collEvidence = fn
+}
+
 // SetNFOService 设置 NFO 写入服务（延迟注入）。
 func (s *MetadataService) SetNFOService(nfo *NFOService) {
 	s.nfoService = nfo
@@ -377,6 +383,11 @@ type TMDbMovieDetail struct {
 	Genres        []TMDbGenre       `json:"genres"`
 	ReleaseDates  *TMDbReleaseDates `json:"release_dates,omitempty"`
 	Videos        *TMDbVideosWrap   `json:"videos,omitempty"` // append_to_response=videos
+	// BelongsToCollection 随详情一并返回，无需额外请求；缺失时为 nil（不代表影片不属于任何合集）
+	BelongsToCollection *struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	} `json:"belongs_to_collection,omitempty"`
 }
 
 // TMDbReleaseDates records country-specific classifications returned with a movie.
@@ -1746,6 +1757,10 @@ func (s *MetadataService) applyMovieDetail(media *model.Media, detail *TMDbMovie
 		media.TMDbRatingData = ""
 	}
 	media.TMDbID = detail.ID
+	// 只在源明确返回合集 ID 时记录证据；字段缺失/空响应不会清除既有关系。
+	if detail.BelongsToCollection != nil && detail.BelongsToCollection.ID > 0 && s.collEvidence != nil {
+		s.collEvidence(media.ID, detail.ID, detail.BelongsToCollection.ID, detail.BelongsToCollection.Name)
+	}
 	if detail.ReleaseDates != nil {
 		raw, _ := json.Marshal(detail.ReleaseDates)
 		media.TMDbRatingData = string(raw)

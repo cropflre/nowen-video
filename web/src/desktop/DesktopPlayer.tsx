@@ -2,6 +2,8 @@ import { useAutoSubtitle } from '@/hooks/useAutoSubtitle'
 import { useAuthStore } from '@/stores/auth'
 import { usePlayerPreferences } from '@/stores/playerPreferences'
 import { subtitleApi } from '@/api'
+import type { ExternalSubtitle } from '@/types'
+import { subtitleMatchesLanguage } from '@/utils/viewing'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import {
   AudioLines,
@@ -79,8 +81,11 @@ function DesktopPlayerInner(
   ref: React.Ref<DesktopPlayerHandle>,
 ) {
   const { preferences: prefs } = usePlayerPreferences()
-  const subtitlesOff = useAuthStore(state => state.user?.viewing_preferences?.subtitle_language === 'off')
+  const subtitleLanguage = useAuthStore(state => state.user?.viewing_preferences?.subtitle_language || 'auto')
   const [manualSubtitle, setManualSubtitle] = useState(false)
+  const manualSubtitleRef = useRef(false)
+  const automaticSubtitleRef = useRef('')
+  const [localSidecars, setLocalSidecars] = useState<ExternalSubtitle[] | null>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const syncSurfaceRef = useRef<(() => void) | null>(null)
   const autoEnteredFullscreenRef = useRef(false)
@@ -154,15 +159,47 @@ function DesktopPlayerInner(
     [mediaInfo.tracks],
   )
 
-  const autoSubtitle = useAutoSubtitle(mediaId, ready && !!videoInfo?.duration && !manualSubtitle, true)
   useEffect(() => {
-    if (!ready || manualSubtitle) return
-    if (subtitlesOff) void setProperty('sid', 'no')
-    else if (autoSubtitle) {
-      void command('sub-add', [subtitleApi.getExternalUrl(autoSubtitle.path), 'select', autoSubtitle.filename, autoSubtitle.language])
-        .then(scheduleMediaInfoRefresh)
+    if (!ready || !mediaId || subtitleLanguage === 'off') return
+    let active = true
+    void subtitleApi.getTracks(mediaId).then(response => {
+      if (active) setLocalSidecars(response.data.data?.external || [])
+    }).catch(() => { if (active) setLocalSidecars([]) })
+    return () => { active = false }
+  }, [ready, mediaId, subtitleLanguage])
+
+  const firstNativeTrack = subtitleTracks.find(track =>
+    subtitleLanguage !== 'auto' && subtitleMatchesLanguage(track.language + ' ' + track.title, subtitleLanguage))
+  const firstMatchingSidecar = localSidecars?.find(track =>
+    subtitleLanguage !== 'auto' && subtitleMatchesLanguage(track.language + ' ' + track.filename, subtitleLanguage))
+  const nativeChoice = firstNativeTrack || (!firstMatchingSidecar ? subtitleTracks[0] : undefined)
+  const localSidecar = !nativeChoice ? firstMatchingSidecar || localSidecars?.[0] : undefined
+  const autoSubtitle = useAutoSubtitle(mediaId, ready && !!videoInfo?.duration && localSidecars !== null
+    && !nativeChoice && !localSidecar && !manualSubtitle)
+
+  useEffect(() => {
+    if (!ready || manualSubtitle || manualSubtitleRef.current) return
+    if (subtitleLanguage === 'off') {
+      automaticSubtitleRef.current = 'off'
+      void setProperty('sid', 'no')
+      return
     }
-  }, [autoSubtitle, ready, manualSubtitle, subtitlesOff, setProperty, command, scheduleMediaInfoRefresh])
+    if (!videoInfo?.duration || (mediaId && localSidecars === null && (subtitleLanguage !== 'auto' || !nativeChoice))) return
+    const sidecar = localSidecar || autoSubtitle
+    const key = nativeChoice ? `track:${nativeChoice.id}` : sidecar ? `external:${sidecar.path}` : ''
+    if (!key || automaticSubtitleRef.current === key
+      || (automaticSubtitleRef.current.startsWith('external:') && !sidecar)) return
+    // A sidecar added by this effect will appear in MPV's track list shortly
+    // afterwards; don't add the same file again or switch a manual choice.
+    automaticSubtitleRef.current = key
+    if (nativeChoice) {
+      void setProperty('sid', String(nativeChoice.id)).then(scheduleMediaInfoRefresh)
+    } else if (sidecar) {
+      const url = new URL(subtitleApi.getExternalUrl(sidecar.path), streamUrl).toString()
+      void command('sub-add', [url, 'select', sidecar.filename, sidecar.language]).then(scheduleMediaInfoRefresh)
+    }
+  }, [autoSubtitle, ready, manualSubtitle, subtitleLanguage, setProperty, command, scheduleMediaInfoRefresh,
+    mediaId, localSidecars, localSidecar, nativeChoice, streamUrl, videoInfo?.duration])
 
   useImperativeHandle(ref, (): DesktopPlayerHandle => ({
     async play() {
@@ -189,6 +226,7 @@ function DesktopPlayerInner(
       setMuted(value)
     },
     async setSubtitle(sid) {
+      manualSubtitleRef.current = true
       setManualSubtitle(true)
       await setProperty('sid', String(sid))
       scheduleMediaInfoRefresh()
@@ -462,7 +500,10 @@ function DesktopPlayerInner(
   }, [command, resetHideTimer])
 
   const selectTrack = useCallback(async (kind: 'audio' | 'subtitle', trackId: number | 'no') => {
-    if (kind === 'subtitle') setManualSubtitle(true)
+    if (kind === 'subtitle') {
+      manualSubtitleRef.current = true
+      setManualSubtitle(true)
+    }
     await setProperty(kind === 'audio' ? 'aid' : 'sid', String(trackId))
     scheduleMediaInfoRefresh()
     setPicker(null)

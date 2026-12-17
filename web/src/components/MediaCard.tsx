@@ -13,6 +13,7 @@ export type MediaCardVariant = 'poster' | 'landscape' | 'compact' | 'recommendat
 
 interface MediaCardProps {
   media?: Media
+  displayTitle?: string
   series?: Series
   eyebrow?: string
   className?: string
@@ -24,6 +25,7 @@ interface MediaCardProps {
 
 export default function MediaCard({
   media,
+  displayTitle,
   series,
   eyebrow,
   className,
@@ -54,7 +56,7 @@ export default function MediaCard({
     : media!.series_id
       ? `/series/${media!.series_id}`
       : `/play/${media!.id}`
-  const title = series ? series.title : media!.title
+  const title = displayTitle ?? (series ? series.title : media!.title)
   const year = series ? series.year : media!.year
   const rating = series ? series.rating : media!.rating
   const posterUrl = series

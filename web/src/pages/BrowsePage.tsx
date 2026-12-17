@@ -13,6 +13,8 @@ import Pagination from '@/components/Pagination'
 import { Button, EmptyState, SearchField, Select, Surface, Tag as SemanticTag } from '@/components/design-system'
 import { MediaArtwork, MediaGrid } from '@/ui'
 import { parseMediaGenres } from '@/utils/format'
+import { getMediaDetailTitles } from '@/utils/mediaDetailTitle'
+import { useTranslation } from '@/i18n'
 import {
   X,
   Grid3X3,
@@ -79,6 +81,8 @@ interface BrowseData {
 }
 
 const getItemTitle = (item: MixedItem) => item.type === 'series' ? (item.series?.title || '') : (item.media?.title || '')
+const getItemDisplayTitle = (item: MixedItem, locale: string) =>
+  item.type !== 'series' && item.media ? getMediaDetailTitles(item.media, locale).title : getItemTitle(item)
 const getItemOrigTitle = (item: MixedItem) => item.type === 'series' ? (item.series?.orig_title || '') : (item.media?.orig_title || '')
 const getItemOverview = (item: MixedItem) => item.type === 'series' ? (item.series?.overview || '') : (item.media?.overview || '')
 const getItemGenres = (item: MixedItem) => item.type === 'series' ? (item.series?.genres || '') : (item.media?.genres || '')
@@ -154,6 +158,7 @@ function ViewButton({ active, title, onClick, children }: { active: boolean; tit
 }
 
 export default function BrowsePage() {
+  const { locale } = useTranslation()
   const [searchParams, setSearchParams] = useSearchParams()
   const toast = useToast()
   const isAdmin = useAuthStore((state) => state.user?.role === 'admin')
@@ -596,15 +601,15 @@ export default function BrowsePage() {
         <MediaGrid>
           {pagedItems.map((item) => item.type === 'series' && item.series
             ? <MediaCard key={`s-${item.series.id}`} series={item.series} />
-            : item.media ? <MediaCard key={`m-${item.media.id}`} media={item.media} /> : null)}
+            : item.media ? <MediaCard key={`m-${item.media.id}`} media={item.media} displayTitle={getItemDisplayTitle(item, locale)} /> : null)}
         </MediaGrid>
       ) : viewMode === 'list' ? (
         <div className="nv-browse-list divide-y divide-[var(--nv-border-subtle)] border-y border-[var(--nv-border-subtle)]">
-          {pagedItems.map((item) => <BrowseListItem key={item.type === 'series' ? `s-${item.series?.id}` : `m-${item.media?.id}`} item={item} />)}
+          {pagedItems.map((item) => <BrowseListItem title={getItemDisplayTitle(item, locale)} key={item.type === 'series' ? `s-${item.series?.id}` : `m-${item.media?.id}`} item={item} />)}
         </div>
       ) : (
         <MediaGrid variant="poster">
-          {pagedItems.map((item) => <PosterWallItem key={item.type === 'series' ? `s-${item.series?.id}` : `m-${item.media?.id}`} item={item} />)}
+          {pagedItems.map((item) => <PosterWallItem title={getItemDisplayTitle(item, locale)} key={item.type === 'series' ? `s-${item.series?.id}` : `m-${item.media?.id}`} item={item} />)}
         </MediaGrid>
       )}
 
@@ -641,13 +646,12 @@ function BrowseSkeleton({ viewMode }: { viewMode: ViewMode }) {
   )
 }
 
-function BrowseListItem({ item }: { item: MixedItem }) {
+function BrowseListItem({ item, title }: { item: MixedItem; title: string }) {
   const [tagsExpanded, setTagsExpanded] = useState(false)
   const posterVersion = usePosterVersion()
   const isSeries = item.type === 'series'
   const media = isSeries ? undefined : item.media
   const series = isSeries ? item.series : undefined
-  const title = series?.title || media?.title || ''
   const year = series?.year || media?.year || 0
   const rating = series?.rating || media?.rating || 0
   const genres = series?.genres || media?.genres || ''
@@ -691,12 +695,11 @@ function BrowseListItem({ item }: { item: MixedItem }) {
   )
 }
 
-function PosterWallItem({ item }: { item: MixedItem }) {
+function PosterWallItem({ item, title }: { item: MixedItem; title: string }) {
   const posterVersion = usePosterVersion()
   const isSeries = item.type === 'series'
   const media = isSeries ? undefined : item.media
   const series = isSeries ? item.series : undefined
-  const title = series?.title || media?.title || ''
   const rating = series?.rating || media?.rating || 0
   const linkTo = series ? `/series/${series.id}` : media?.series_id ? `/series/${media.series_id}` : `/media/${media?.id}`
   const posterUrl = getItemPosterUrl(item, posterVersion)

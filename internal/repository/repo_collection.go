@@ -3,6 +3,7 @@ package repository
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/nowen-video/nowen-video/internal/model"
@@ -24,6 +25,14 @@ func (r *MovieCollectionRepo) mediaQuery() *gorm.DB {
 	return r.db
 }
 
+// ForLibrary narrows the existing visibility filter; it never grants access.
+func (r *MovieCollectionRepo) ForLibrary(libraryID string) *MovieCollectionRepo {
+	if libraryID == "" {
+		return r
+	}
+	return &MovieCollectionRepo{db: r.db, visibleMedia: r.mediaQuery().Where("library_id = ?", libraryID).Session(&gorm.Session{})}
+}
+
 // Collections can span libraries. Derive counts, years and artwork from
 // visible members only, without saving a user's view as the global summary.
 func (r *MovieCollectionRepo) collectionQuery() *gorm.DB {
@@ -32,7 +41,7 @@ func (r *MovieCollectionRepo) collectionQuery() *gorm.DB {
 	}
 	members := r.visibleMedia.Model(&model.Media{}).Where("collection_id <> ''").
 		Select(`collection_id, COUNT(*) AS file_count,
-			COUNT(DISTINCT COALESCE(NULLIF(version_group, ''), id)) AS media_count,
+			COUNT(DISTINCT COALESCE(NULLIF(work_key, ''), NULLIF(version_group, ''), id)) AS media_count,
 			MIN(NULLIF(year, 0)) AS first_year, MAX(NULLIF(year, 0)) AS last_year,
 			MIN(NULLIF(poster_path, '')) AS poster_path`).
 		Group("collection_id")
@@ -42,7 +51,19 @@ func (r *MovieCollectionRepo) collectionQuery() *gorm.DB {
 			v.media_count, v.file_count, v.poster_path,
 			CASE WHEN v.first_year = v.last_year THEN CAST(v.first_year AS TEXT)
 			ELSE v.first_year || '-' || v.last_year END AS year_range`)
-	return r.db.Table("(?) AS movie_collections", visible)
+	// 元数据系列需要本库可见的至少两部不同影片才展示；旧版/手动合集保持原行为。
+	return r.db.Table("(?) AS movie_collections", visible).Where(metadataThresholdSQL)
+}
+
+const metadataThresholdSQL = "(COALESCE(source, '') NOT IN ('tmdb', 'nfo_set', 'bangumi') OR media_count >= 2)"
+
+// ListTitleMetadata loads just the titles for a page of visible collections.
+func (r *MovieCollectionRepo) ListTitleMetadata(ids []string) ([]model.Media, error) {
+	var media []model.Media
+	err := r.mediaQuery().Model(&model.Media{}).
+		Select("collection_id", "title", "orig_title", "tmdb_id", "version_group").
+		Where("collection_id IN ?", ids).Find(&media).Error
+	return media, err
 }
 
 // Create 创建合集
@@ -62,6 +83,18 @@ func (r *MovieCollectionRepo) FindByID(id string) (*model.MovieCollection, error
 	return &coll, err
 }
 
+// FindRawByID 读取合集原始行（不套用可见性/统计），仅供写路径使用。
+func (r *MovieCollectionRepo) FindRawByID(id string) (*model.MovieCollection, error) {
+	var coll model.MovieCollection
+	err := r.db.First(&coll, "id = ?", id).Error
+	return &coll, err
+}
+
+// UpdateNameOverview 只更新用户可编辑的字段，避免把某个用户视角的统计写回。
+func (r *MovieCollectionRepo) UpdateNameOverview(id string, fields map[string]interface{}) error {
+	return r.db.Model(&model.MovieCollection{}).Where("id = ?", id).Updates(fields).Error
+}
+
 // FindByIDWithMedia 根据 ID 查找合集并预加载关联的电影（按首映日期排序）
 func (r *MovieCollectionRepo) FindByIDWithMedia(id string) (*model.MovieCollection, error) {
 	var coll model.MovieCollection
@@ -77,7 +110,7 @@ func (r *MovieCollectionRepo) FindByIDWithMedia(id string) (*model.MovieCollecti
 // FindByName 根据名称精确查找合集（返回第一个匹配的）
 func (r *MovieCollectionRepo) FindByName(name string) (*model.MovieCollection, error) {
 	var coll model.MovieCollection
-	err := r.db.Where("name = ?", name).First(&coll).Error
+	err := r.db.Where("name = ? AND COALESCE(source, '') = ''", name).First(&coll).Error
 	return &coll, err
 }
 
@@ -92,7 +125,7 @@ func (r *MovieCollectionRepo) FindByNameFuzzy(name string) (*model.MovieCollecti
 
 	// 2. 精确匹配失败，使用标准化名称在所有合集中查找
 	var allColls []model.MovieCollection
-	if err := r.db.Find(&allColls).Error; err != nil {
+	if err := r.db.Where("COALESCE(source, '') = ''").Find(&allColls).Error; err != nil {
 		return nil, err
 	}
 
@@ -139,7 +172,7 @@ func isIgnoredPunct(r rune) bool {
 // FindAllByName 根据名称精确查找所有同名合集
 func (r *MovieCollectionRepo) FindAllByName(name string) ([]model.MovieCollection, error) {
 	var colls []model.MovieCollection
-	err := r.db.Where("name = ?", name).Order("created_at ASC").Find(&colls).Error
+	err := r.db.Where("name = ? AND COALESCE(source, '') = ''", name).Order("created_at ASC").Find(&colls).Error
 	return colls, err
 }
 
@@ -174,7 +207,8 @@ func (r *MovieCollectionRepo) CleanupEmptyCollections() (int64, error) {
 	}
 
 	// 删除实际无关联电影的空壳合集
-	result := r.db.Where("media_count = 0").Delete(&model.MovieCollection{})
+	// 只清理旧版/手动空壳；元数据系列保留身份，避免被用户移除的关联在重建后加回。
+	result := r.db.Where("media_count = 0 AND COALESCE(source, '') NOT IN ('tmdb', 'nfo_set', 'bangumi')").Delete(&model.MovieCollection{})
 	return result.RowsAffected, result.Error
 }
 
@@ -183,6 +217,7 @@ func (r *MovieCollectionRepo) FindDuplicateNames() ([]string, error) {
 	var names []string
 	err := r.db.Model(&model.MovieCollection{}).
 		Select("name").
+		Where("COALESCE(source, '') = ''").
 		Group("name").
 		Having("COUNT(*) > 1").
 		Pluck("name", &names).Error
@@ -209,7 +244,7 @@ func (r *MovieCollectionRepo) ListWithOptions(page, size int, sort, autoFilter, 
 	var colls []model.MovieCollection
 	var total int64
 
-	query := r.collectionQuery().Model(&model.MovieCollection{}).Where("media_count > 0")
+	query := r.collectionQuery().Model(&model.MovieCollection{}).Where("media_count > 0").Where(metadataThresholdSQL)
 	if autoFilter == "true" {
 		query = query.Where("auto_matched = ?", true)
 	} else if autoFilter == "false" {
@@ -263,7 +298,7 @@ func (r *MovieCollectionRepo) ListAll() ([]model.MovieCollection, error) {
 // Delete 删除合集（不删除关联的电影，只清除关联关系）
 func (r *MovieCollectionRepo) Delete(id string) error {
 	// 先清除所有关联电影的 collection_id
-	r.db.Model(&model.Media{}).Where("collection_id = ?", id).Update("collection_id", "")
+	r.db.Model(&model.Media{}).Where("collection_id = ?", id).Updates(map[string]interface{}{"collection_id": "", "collection_origin": ""})
 	return r.db.Delete(&model.MovieCollection{}, "id = ?", id).Error
 }
 
@@ -298,10 +333,8 @@ func (r *MovieCollectionRepo) UpdateMediaCount(collectionID string) error {
 	// 去重电影数：有 version_group 的按 version_group 聚合成 1 部；
 	// 无 version_group（空字符串）的每条独立算 1 部，用 id 兜底保证互不合并。
 	var movieCount int64
-	r.db.Model(&model.Media{}).
-		Where("collection_id = ?", collectionID).
-		Distinct("CASE WHEN version_group IS NULL OR version_group = '' THEN id ELSE version_group END").
-		Count(&movieCount)
+	r.db.Raw(`SELECT COUNT(DISTINCT CASE WHEN work_key IS NOT NULL AND work_key <> '' THEN work_key WHEN version_group IS NULL OR version_group = '' THEN id ELSE version_group END)
+		FROM media WHERE collection_id = ? AND deleted_at IS NULL`, collectionID).Scan(&movieCount)
 
 	// 计算年份范围
 	yearRange := r.computeYearRange(collectionID)
@@ -354,7 +387,7 @@ func (r *MovieCollectionRepo) ListMoviesWithoutCollection() ([]model.Media, erro
 // Search 搜索合集（排除空壳合集）
 func (r *MovieCollectionRepo) Search(keyword string, limit int) ([]model.MovieCollection, error) {
 	var colls []model.MovieCollection
-	err := r.collectionQuery().Where("name LIKE ? AND media_count > 0", "%"+keyword+"%").
+	err := r.collectionQuery().Where("name LIKE ? AND media_count > 0", "%"+keyword+"%").Where(metadataThresholdSQL).
 		Order("media_count DESC").
 		Limit(limit).
 		Find(&colls).Error
@@ -367,7 +400,7 @@ func (r *MovieCollectionRepo) ClearAutoMatchedAssociations() (int64, error) {
 	// 获取所有自动匹配的合集 ID
 	var autoMatchedIDs []string
 	if err := r.db.Model(&model.MovieCollection{}).
-		Where("auto_matched = true").
+		Where("auto_matched = true AND COALESCE(source, '') = ''").
 		Pluck("id", &autoMatchedIDs).Error; err != nil {
 		return 0, err
 	}
@@ -386,6 +419,216 @@ func (r *MovieCollectionRepo) ClearAutoMatchedAssociations() (int64, error) {
 // DeleteAutoMatchedCollections 删除所有自动匹配的合集记录
 // 仅删除 auto_matched = true 的合集，保留手动创建的
 func (r *MovieCollectionRepo) DeleteAutoMatchedCollections() (int64, error) {
-	result := r.db.Where("auto_matched = true").Delete(&model.MovieCollection{})
+	result := r.db.Where("auto_matched = true AND COALESCE(source, '') = ''").Delete(&model.MovieCollection{})
 	return result.RowsAffected, result.Error
+}
+
+// ==================== 元数据系列：证据 / 身份 / 排除 ====================
+
+// FindBySeriesKey 按外部系列身份查找合集。
+func (r *MovieCollectionRepo) FindBySeriesKey(key string) (*model.MovieCollection, error) {
+	var coll model.MovieCollection
+	err := r.db.Where("series_key = ?", key).Order("created_at ASC").First(&coll).Error
+	return &coll, err
+}
+
+// UpsertTMDbEvidence 只在刮削成功且返回了合集 ID 时调用；不会清除已有证据。
+func (r *MovieCollectionRepo) UpsertTMDbEvidence(mediaID string, tmdbMovieID, collID int, collName string) error {
+	if mediaID == "" || collID <= 0 || tmdbMovieID <= 0 {
+		return nil
+	}
+	return r.mutateEvidence(mediaID, func(e *model.MediaSeriesEvidence) {
+		e.TMDbMovieID, e.TMDbCollID, e.TMDbCollName = tmdbMovieID, collID, strings.TrimSpace(collName)
+	})
+}
+
+// UpsertNFOEvidence 记录 NFO 的明确系列线索；空线索只标记 NFO 已读取，不会清除旧值。
+func (r *MovieCollectionRepo) UpsertNFOEvidence(mediaID string, collID int, setName string) error {
+	if mediaID == "" {
+		return nil
+	}
+	return r.mutateEvidence(mediaID, func(e *model.MediaSeriesEvidence) {
+		e.NFOChecked = true
+		if collID > 0 {
+			e.NFOCollID = collID
+		}
+		if n := strings.TrimSpace(setName); n != "" {
+			e.NFOSetName = n
+		}
+	})
+}
+
+func (r *MovieCollectionRepo) mutateEvidence(mediaID string, fn func(*model.MediaSeriesEvidence)) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var e model.MediaSeriesEvidence
+		if err := tx.Limit(1).Find(&e, "media_id = ?", mediaID).Error; err != nil {
+			return err
+		}
+		e.MediaID = mediaID
+		fn(&e)
+		e.UpdatedAt = time.Now()
+		return tx.Save(&e).Error
+	})
+}
+
+// SetEvidenceConflict 记录冲突说明（仅用于排查，不改变关系）。
+func (r *MovieCollectionRepo) SetEvidenceConflict(mediaID, note string) {
+	r.db.Model(&model.MediaSeriesEvidence{}).Where("media_id = ?", mediaID).Update("conflict_note", note)
+}
+
+// ListEvidence 返回所有证据。
+func (r *MovieCollectionRepo) ListEvidence() ([]model.MediaSeriesEvidence, error) {
+	var list []model.MediaSeriesEvidence
+	err := r.db.Order("media_id ASC").Find(&list).Error
+	return list, err
+}
+
+// ListMoviesNeedingNFOCheck 返回尚未读取过 NFO 的电影（跳过 JAV 库）。
+func (r *MovieCollectionRepo) ListMoviesNeedingNFOCheck() ([]model.Media, error) {
+	codeLibraries := r.db.Model(&model.Library{}).Select("id").Where("LOWER(TRIM(content_mode)) = ?", "jav")
+	checked := r.db.Model(&model.MediaSeriesEvidence{}).Select("media_id").Where("nfo_checked = ?", true)
+	var media []model.Media
+	err := r.db.Select("id", "file_path", "library_id").
+		Where("media_type = 'movie' AND file_path <> ''").
+		Where("library_id NOT IN (?)", codeLibraries).
+		Where("id NOT IN (?)", checked).Find(&media).Error
+	return media, err
+}
+
+// ListMediaByIDs 取得归组所需的影片字段（已排除软删除）。
+func (r *MovieCollectionRepo) ListMediaByIDs(ids []string) ([]model.Media, error) {
+	var out []model.Media
+	for i := 0; i < len(ids); i += 500 {
+		end := i + 500
+		if end > len(ids) {
+			end = len(ids)
+		}
+		var part []model.Media
+		// 不手写列名：Media.TMDbID 的实际列名由 gorm 命名策略决定（tm_db_id），整行读取最稳妥
+		err := r.db.Where("id IN ? AND media_type = 'movie'", ids[i:end]).Find(&part).Error
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, part...)
+	}
+	return out, nil
+}
+
+// JavLibraryIDs 返回按番号管理的库（不参与元数据归组）。
+func (r *MovieCollectionRepo) JavLibraryIDs() map[string]bool {
+	var ids []string
+	r.db.Model(&model.Library{}).Where("LOWER(TRIM(content_mode)) = ?", "jav").Pluck("id", &ids)
+	out := map[string]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out
+}
+
+// ListExclusions 返回 media_id|series_key 集合。
+func (r *MovieCollectionRepo) ListExclusions() (map[string]bool, error) {
+	var list []model.CollectionExclusion
+	if err := r.db.Find(&list).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(list))
+	for _, e := range list {
+		out[e.MediaID+"|"+e.SeriesKey] = true
+	}
+	return out, nil
+}
+
+// AddExclusion 记录用户明确移除的关联（幂等）。
+func (r *MovieCollectionRepo) AddExclusion(mediaID, seriesKey string) error {
+	if mediaID == "" || seriesKey == "" {
+		return nil
+	}
+	return r.db.Save(&model.CollectionExclusion{MediaID: mediaID, SeriesKey: seriesKey, CreatedAt: time.Now()}).Error
+}
+
+// RemoveExclusion 用户重新手动加入时撤销排除。
+func (r *MovieCollectionRepo) RemoveExclusion(mediaID, seriesKey string) error {
+	return r.db.Where("media_id = ? AND series_key = ?", mediaID, seriesKey).Delete(&model.CollectionExclusion{}).Error
+}
+
+// ==================== 作品关系（Bangumi） ====================
+
+// UpsertSubjectRelations 保存一次成功抓取的结果；只新增/更新，绝不删除已有关系。
+func (r *MovieCollectionRepo) UpsertSubjectRelations(subj model.WorkSubject, rels []model.WorkRelation) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		subj.FetchedAt = time.Now()
+		if err := tx.Save(&subj).Error; err != nil {
+			return err
+		}
+		for _, rel := range rels {
+			rel.UpdatedAt = time.Now()
+			if err := tx.Save(&rel).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (r *MovieCollectionRepo) ListRelations() ([]model.WorkRelation, error) {
+	var out []model.WorkRelation
+	err := r.db.Find(&out).Error
+	return out, err
+}
+
+func (r *MovieCollectionRepo) ListSubjects() (map[int]model.WorkSubject, error) {
+	var list []model.WorkSubject
+	if err := r.db.Find(&list).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int]model.WorkSubject, len(list))
+	for _, s := range list {
+		out[s.ID] = s
+	}
+	return out, nil
+}
+
+// ListBangumiWorks 返回带明确 Bangumi ID 的影片/分集（自身或所属剧集），以及相关剧集。
+func (r *MovieCollectionRepo) ListBangumiWorks() ([]model.Media, map[string]model.Series, error) {
+	var series []model.Series
+	if err := r.db.Where("bangumi_id > 0").Find(&series).Error; err != nil {
+		return nil, nil, err
+	}
+	seriesByID := make(map[string]model.Series, len(series))
+	ids := make([]string, 0, len(series))
+	for _, s := range series {
+		seriesByID[s.ID] = s
+		ids = append(ids, s.ID)
+	}
+	var media []model.Media
+	q := r.db.Where("media_type IN ('movie', 'episode')")
+	if len(ids) > 0 {
+		q = q.Where("bangumi_id > 0 OR series_id IN ?", ids)
+	} else {
+		q = q.Where("bangumi_id > 0")
+	}
+	return media, seriesByID, q.Find(&media).Error
+}
+
+// ListEpisodicWorks 用于「建议」：没有 ID 的剧集 / 带集号的影片（只读）。
+func (r *MovieCollectionRepo) ListSuggestionSources() ([]model.Media, map[string]model.Series, error) {
+	var media []model.Media
+	if err := r.db.Where("media_type IN ('movie','episode') AND (collection_id = '' OR collection_id IS NULL) AND (series_id <> '' OR episode_num > 0)").
+		Limit(5000).Find(&media).Error; err != nil {
+		return nil, nil, err
+	}
+	var series []model.Series
+	r.db.Find(&series)
+	m := make(map[string]model.Series, len(series))
+	for _, s := range series {
+		m[s.ID] = s
+	}
+	return media, m, nil
+}
+
+// ListMetadataMemberIDs 返回某合集中由元数据写入的成员。
+func (r *MovieCollectionRepo) ListMetadataMemberIDs(collectionID string) ([]string, error) {
+	var ids []string
+	err := r.db.Model(&model.Media{}).Where("collection_id = ? AND collection_origin = ?", collectionID, model.CollectionOriginMetadata).Pluck("id", &ids).Error
+	return ids, err
 }

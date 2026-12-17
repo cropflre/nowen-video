@@ -2118,6 +2118,7 @@ export interface SubExtractProgressData {
 export interface MovieCollection {
   id: string
   name: string
+  name_zh?: string
   overview: string
   poster_path: string
   tmdb_coll_id: number
@@ -2125,6 +2126,9 @@ export interface MovieCollection {
   /** 原始文件总数（每个版本副本各算一个）；老数据可能为 0，此时等同于 media_count */
   file_count?: number
   auto_matched: boolean
+  /** 合集来源：空/缺省=旧版按片名生成；manual=用户创建；tmdb=TMDb 合集 ID；nfo_set=仅有名称的 NFO set（限定本库） */
+  source?: '' | 'manual' | 'tmdb' | 'nfo_set' | 'bangumi'
+  name_locked?: boolean
   year_range: string
   created_at: string
   updated_at: string
