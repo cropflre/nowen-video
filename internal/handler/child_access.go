@@ -114,6 +114,9 @@ func (h childRequest) filter() service.ChildCatalogFilter {
 		f.YearMax, _ = strconv.Atoi(c.Query("year_max"))
 	}
 	f.MinRating, _ = strconv.ParseFloat(c.Query("min_rating"), 64)
+	f.Genres = c.Query("genres")
+	f.Country = c.Query("country")
+	f.IncludeFacets = c.Query("facets") == "1"
 	return f
 }
 func (h childRequest) paged(data interface{}, total int64, err error) bool {
@@ -198,7 +201,7 @@ func (h childRequest) dispatch() bool {
 		if err != nil {
 			return h.respond(nil, err)
 		}
-		c.JSON(http.StatusOK, gin.H{"data": result.Items, "total": result.Total, "movie_count": result.MovieCount, "series_count": result.SeriesCount, "page": page, "size": size})
+		c.JSON(http.StatusOK, gin.H{"data": result.Items, "total": result.Total, "movie_count": result.MovieCount, "series_count": result.SeriesCount, "facets": result.Facets, "page": page, "size": size})
 		return false
 	case "/api/search/mixed", "/api/media/recent/aggregated":
 		filter.Type = "movie"

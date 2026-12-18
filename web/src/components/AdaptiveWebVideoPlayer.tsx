@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import VideoPlayer from './VideoPlayer'
-import PlaybackFailure from './player/PlaybackFailure'
+import PlaybackFailure, { type PlaybackFailureKind } from './player/PlaybackFailure'
 import SessionVideoPlayer from './SessionVideoPlayer'
 import { streamApi, type PlaybackMethod, type PlaybackPlan } from '@/api/stream'
 import { usePlayerStore } from '@/stores/player'
@@ -52,8 +52,27 @@ const PLAYBACK_MODE_RANK: Record<BrowserPlaybackMode, number> = {
   hls: 3,
 }
 
-const MAX_NETWORK_RETRIES = 1
-const NETWORK_RETRY_DELAY_MS = 500
+const MAX_SAME_SOURCE_RETRIES = 1
+const SAME_SOURCE_RETRY_DELAY_MS = 500
+const DIRECT_BUFFER_TIMEOUT_MS = 15_000
+
+// Browser media errors often conceal the HTTP status. Check one byte from
+// the original same-origin endpoint only after retries fail; never trigger
+// a new playback plan or follow redirects to third-party storage.
+async function classifyDirectFailure(src: string, signal: AbortSignal, fallback: PlaybackFailureKind): Promise<PlaybackFailureKind> {
+  if (!navigator.onLine) return 'offline'
+  try {
+    const url = new URL(src, window.location.href)
+    if (url.origin !== window.location.origin || !/^\/api\/stream\/[^/]+\/direct$/.test(url.pathname)) return fallback
+    const response = await fetch(url, { headers: { Range: 'bytes=0-0' }, signal, redirect: 'error', cache: 'no-store' })
+    void response.body?.cancel().catch(() => {})
+    if (response.status === 401 || response.status === 403) return 'unavailable'
+    if ([404, 410, 500, 502, 503, 504].includes(response.status)) return 'source'
+  } catch {
+    if (!navigator.onLine) return 'offline'
+  }
+  return fallback
+}
 
 function modeForMethod(method?: PlaybackMethod): BrowserPlaybackMode | null {
   switch (method) {
@@ -111,7 +130,7 @@ export default function AdaptiveWebVideoPlayer({
   const operationRef = useRef(0)
   const transitionInFlightRef = useRef(false)
   const failedModesRef = useRef<Set<BrowserPlaybackMode>>(new Set())
-  const networkRetryCountRef = useRef<Map<BrowserPlaybackMode, number>>(new Map())
+  const sameSourceRetryCountRef = useRef<Map<BrowserPlaybackMode, number>>(new Map())
   const snapshotRef = useRef<PlaybackSnapshot | null>(null)
   const resetConfigRef = useRef({ initialPlan, startPosition })
   resetConfigRef.current = { initialPlan, startPosition }
@@ -119,15 +138,17 @@ export default function AdaptiveWebVideoPlayer({
   const [activePlan, setActivePlan] = useState<PlaybackPlan | undefined>(initialPlan)
   const [resumePosition, setResumePosition] = useState(Math.max(0, startPosition))
   const [transitioning, setTransitioning] = useState(false)
-  const [terminalError, setTerminalError] = useState<string | null>(null)
+  const [terminalError, setTerminalError] = useState<{ detail: string; kind: PlaybackFailureKind } | null>(null)
+  const sourceProbeRef = useRef<AbortController | null>(null)
   const [retryVersion, setRetryVersion] = useState(0)
 
   useEffect(() => {
     const resetConfig = resetConfigRef.current
     operationRef.current += 1
+    sourceProbeRef.current?.abort()
     transitionInFlightRef.current = false
     failedModesRef.current.clear()
-    networkRetryCountRef.current.clear()
+    sameSourceRetryCountRef.current.clear()
     snapshotRef.current = null
     setActivePlan(resetConfig.initialPlan)
     setResumePosition(Math.max(0, resetConfig.startPosition))
@@ -149,7 +170,7 @@ export default function AdaptiveWebVideoPlayer({
 
   useEffect(() => { onModeChange?.(activeMode, activePlan) }, [activeMode, activePlan, onModeChange])
 
-  const requestFallback = useCallback(async (video: HTMLVideoElement) => {
+  const requestFallback = useCallback(async (video: HTMLVideoElement, timedOut = false) => {
     const from = activeMode
     if (from === 'hls' || transitionInFlightRef.current || failedModesRef.current.has(from)) return
 
@@ -159,10 +180,18 @@ export default function AdaptiveWebVideoPlayer({
     const store = usePlayerStore.getState()
     const storePosition = Number.isFinite(store.currentTime) ? Math.max(0, store.currentTime) : 0
     const elementPosition = Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime) : 0
-    const position = Math.max(storePosition, elementPosition, video.readyState === 0 ? resumePosition : 0)
-    const reason = mediaErrorReason(video.error)
+    const position = from === 'direct'
+      ? ((video.readyState > 0 || elementPosition > 0) ? elementPosition : snapshotRef.current?.position ?? resumePosition)
+      : Math.max(storePosition, elementPosition, video.readyState === 0 ? resumePosition : 0)
+    const reason = timedOut ? '媒体缓冲超时' : mediaErrorReason(video.error)
     const caps = getMediaCapabilities()
     const analysis = analyzeMediaError(video.error, caps)
+    const kind: PlaybackFailureKind = !navigator.onLine ? 'offline' : timedOut ? 'timeout' : analysis.errorType === 'aborted' ? 'unknown' : analysis.errorType
+    if (!timedOut && analysis.errorType === 'aborted') {
+      failedModesRef.current.delete(from)
+      transitionInFlightRef.current = false
+      return
+    }
 
     snapshotRef.current = {
       position,
@@ -175,43 +204,48 @@ export default function AdaptiveWebVideoPlayer({
     setTransitioning(true)
     setTerminalError(null)
 
-    if (analysis.errorType === 'aborted') {
-      failedModesRef.current.delete(from)
-      transitionInFlightRef.current = false
-      setTransitioning(false)
-      return
-    }
-
-    if (analysis.suggestedFallback === 'retry') {
-      const retries = networkRetryCountRef.current.get(from) ?? 0
-      if (retries < MAX_NETWORK_RETRIES) {
-        networkRetryCountRef.current.set(from, retries + 1)
-        failedModesRef.current.delete(from)
-        transitionInFlightRef.current = false
-        setTransitioning(false)
+    // Once direct playback is selected, a browser error must not start
+    // a transcoding session. Retry the original stream before showing failure.
+    if (from === 'direct' || analysis.suggestedFallback === 'retry') {
+      const retries = sameSourceRetryCountRef.current.get(from) ?? 0
+      if (retries < MAX_SAME_SOURCE_RETRIES) {
+        sameSourceRetryCountRef.current.set(from, retries + 1)
         window.setTimeout(() => {
           if (operationRef.current === operation) {
+            failedModesRef.current.delete(from)
+            transitionInFlightRef.current = false
+            setTransitioning(false)
             setRetryVersion((value) => value + 1)
           }
-        }, NETWORK_RETRY_DELAY_MS)
+        }, SAME_SOURCE_RETRY_DELAY_MS)
         return
       }
-      failedModesRef.current.delete(from)
+      let failureKind: PlaybackFailureKind = kind
+      if (from === 'direct' && kind !== 'decode') {
+        const probe = new AbortController()
+        sourceProbeRef.current = probe
+        const timer = window.setTimeout(() => probe.abort(), 2_500)
+        try {
+          failureKind = await classifyDirectFailure(activeSrc, probe.signal, kind)
+        } finally {
+          window.clearTimeout(timer)
+          if (sourceProbeRef.current === probe) sourceProbeRef.current = null
+        }
+      }
+      if (operationRef.current !== operation) return
       transitionInFlightRef.current = false
       setTransitioning(false)
-      setTerminalError(`${reason}；网络重试失败，请检查网络或媒体存储连接后重试`)
+      setTerminalError({ kind: failureKind, detail: from === 'direct'
+        ? `${reason}；直接播放重试失败，未启动转码`
+        : `${reason}；网络重试失败` })
       return
     }
 
     try {
-      const nextDirect = false
-      const nextRemux = from === 'direct'
-      const nextForceTranscode = from !== 'direct'
-
       const response = await streamApi.getPlaybackPlan(mediaId, {
-        supportsDirect: nextDirect,
-        supportsRemux: nextRemux,
-        forceTranscode: nextForceTranscode,
+        supportsDirect: false,
+        supportsRemux: false,
+        forceTranscode: true,
       })
       if (operationRef.current !== operation) return
 
@@ -225,14 +259,14 @@ export default function AdaptiveWebVideoPlayer({
       setActivePlan(nextPlan)
       onTransition?.(transition)
     } catch (cause) {
-      if (operationRef.current === operation) setTerminalError(`${reason}；${errorMessage(cause)}`)
+      if (operationRef.current === operation) setTerminalError({ kind, detail: `${reason}；${errorMessage(cause)}` })
     } finally {
       if (operationRef.current === operation) {
         setTransitioning(false)
         transitionInFlightRef.current = false
       }
     }
-  }, [activeMode, mediaId, onTransition, resumePosition])
+  }, [activeMode, activeSrc, mediaId, onTransition, resumePosition])
 
   useEffect(() => {
     const root = rootRef.current
@@ -244,6 +278,35 @@ export default function AdaptiveWebVideoPlayer({
     root.addEventListener('error', handleMediaError, true)
     return () => root.removeEventListener('error', handleMediaError, true)
   }, [activeMode, requestFallback, terminalError, retryVersion])
+
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root || activeMode !== 'direct') return
+    let timer: number | undefined
+    const clear = () => { window.clearTimeout(timer); timer = undefined }
+    const watch = (event: Event) => {
+      const video = event.target
+      if (!(video instanceof HTMLVideoElement) || timer !== undefined || document.hidden || video.ended) return
+      if (video.paused && video.readyState > HTMLMediaElement.HAVE_NOTHING) return
+      timer = window.setTimeout(() => {
+        clear()
+        if (!document.hidden && root.contains(video) && !video.ended && !video.error &&
+          video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA &&
+          (!video.paused || video.readyState === HTMLMediaElement.HAVE_NOTHING)) {
+          void requestFallback(video, true)
+        }
+      }, DIRECT_BUFFER_TIMEOUT_MS)
+    }
+    const startEvents = ['loadstart', 'waiting', 'stalled']
+    const stopEvents = ['canplay', 'playing', 'pause', 'ended', 'error']
+    startEvents.forEach(event => root.addEventListener(event, watch, true))
+    stopEvents.forEach(event => root.addEventListener(event, clear, true))
+    return () => {
+      clear()
+      startEvents.forEach(event => root.removeEventListener(event, watch, true))
+      stopEvents.forEach(event => root.removeEventListener(event, clear, true))
+    }
+  }, [activeMode, requestFallback, retryVersion, terminalError])
 
   useEffect(() => {
     const root = rootRef.current
@@ -268,23 +331,25 @@ export default function AdaptiveWebVideoPlayer({
 
   useEffect(() => () => {
     operationRef.current += 1
+    sourceProbeRef.current?.abort()
     transitionInFlightRef.current = false
   }, [])
 
   const handleRetry = () => {
     // Keep the absolute playhead, including session offsets, when remounting.
     const current = usePlayerStore.getState().currentTime
-    if (Number.isFinite(current) && current > 0) setResumePosition(current)
+    if (activeMode !== 'direct' && Number.isFinite(current) && current > 0) setResumePosition(current)
     operationRef.current += 1
+    sourceProbeRef.current?.abort()
     transitionInFlightRef.current = false
     failedModesRef.current.clear()
-    networkRetryCountRef.current.clear()
+    sameSourceRetryCountRef.current.clear()
     setTerminalError(null)
     setTransitioning(false)
     setRetryVersion((value) => value + 1)
   }
 
-  if (terminalError) return <PlaybackFailure detail={terminalError} onRetry={handleRetry} onBack={onBack} />
+  if (terminalError) return <PlaybackFailure detail={terminalError.detail} kind={terminalError.kind} directOnly={activeMode === 'direct'} onRetry={handleRetry} onBack={onBack} />
 
   return (
     <div ref={rootRef} className="group/player relative h-full w-full bg-[var(--nv-player-canvas)]">
@@ -319,7 +384,7 @@ export default function AdaptiveWebVideoPlayer({
           nextTitle={nextTitle}
           isStrm={isStrm}
           knownDuration={knownDuration}
-          onPreprocessReady={onPreprocessReady}
+          onPreprocessReady={activeMode === 'direct' ? undefined : onPreprocessReady}
           spriteVttUrl={spriteVttUrl}
         />
       )}
@@ -327,7 +392,7 @@ export default function AdaptiveWebVideoPlayer({
       {transitioning && (
         <div className="absolute inset-0 z-[70] flex flex-col items-center justify-center gap-3 bg-[color-mix(in_srgb,var(--nv-player-canvas)_80%,transparent)] text-[var(--nv-player-text-primary)] backdrop-blur-sm" role="status">
           <Loader2 className="animate-spin text-[var(--nv-player-accent)]" size={32} aria-hidden="true" />
-          <p className="text-sm text-[var(--nv-player-text-secondary)]">正在尝试另一种播放方式，请稍候…</p>
+          <p className="text-sm text-[var(--nv-player-text-secondary)]">{activeMode === 'direct' ? '正在重试直接播放…' : '正在尝试另一种播放方式，请稍候…'}</p>
         </div>
       )}
     </div>

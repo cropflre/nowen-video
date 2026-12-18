@@ -127,10 +127,11 @@ type MixedItem struct {
 
 // MixedListResult 混合列表查询结果
 type MixedListResult struct {
-	Items       []MixedItem `json:"items"`
-	Total       int64       `json:"total"`
-	MovieCount  int         `json:"movie_count"`
-	SeriesCount int         `json:"series_count"`
+	Items       []MixedItem      `json:"items"`
+	Total       int64            `json:"total"`
+	MovieCount  int              `json:"movie_count"`
+	SeriesCount int              `json:"series_count"`
+	Facets      *MixedListFacets `json:"facets,omitempty"`
 }
 
 // ListMixed 获取电影与合集的混合列表（Emby风格：电影+合集混合展示，按时间排序）
@@ -146,9 +147,6 @@ func (s *MediaService) ListMixed(page, size int, libraryID string) (*MixedListRe
 	if err != nil {
 		return nil, err
 	}
-
-	// 2.5 对同名 Series 去重：标准化标题相同的多个 Series 只展示元数据最丰富的那个
-	seriesList = deduplicateSeriesByTitle(seriesList)
 
 	movieCount := len(movies)
 	seriesCount := len(seriesList)

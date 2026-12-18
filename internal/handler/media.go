@@ -144,6 +144,7 @@ func (h *MediaHandler) ListMixed(c *gin.Context) {
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
 	yearFrom, _ := strconv.Atoi(c.Query("year_from"))
 	yearTo, _ := strconv.Atoi(c.Query("year_to"))
+	minRating, _ := strconv.ParseFloat(c.Query("min_rating"), 64)
 
 	if page < 1 {
 		page = 1
@@ -157,11 +158,12 @@ func (h *MediaHandler) ListMixed(c *gin.Context) {
 		LibraryID:   c.Query("library_id"),
 		ContentType: c.Query("type"),
 		Genre:       c.Query("genre"),
-		Query:       c.Query("q"),
-		YearFrom:    yearFrom,
-		YearTo:      yearTo,
-		Sort:        c.Query("sort"),
-		Order:       c.Query("order"),
+		Genres:      c.Query("genres"), Country: c.Query("country"), MinRating: minRating, IncludeFacets: c.Query("facets") == "1",
+		Query:    c.Query("q"),
+		YearFrom: yearFrom,
+		YearTo:   yearTo,
+		Sort:     c.Query("sort"),
+		Order:    c.Query("order"),
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取混合列表失败"})
@@ -170,6 +172,7 @@ func (h *MediaHandler) ListMixed(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"data":         result.Items,
+		"facets":       result.Facets,
 		"total":        result.Total,
 		"movie_count":  result.MovieCount,
 		"series_count": result.SeriesCount,

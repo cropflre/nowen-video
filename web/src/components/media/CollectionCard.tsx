@@ -7,27 +7,48 @@ import { getCollectionOriginLabel, getCollectionTitle } from '@/utils/mediaDetai
 import type { MovieCollection } from '@/types'
 import { Button, Tag } from '@/components/design-system'
 import { MediaArtwork } from '@/ui'
+import MediaGenreTags from './MediaGenreTags'
 
 interface CollectionCardProps {
   collection: MovieCollection
   libraryId?: string
-  variant?: 'grid' | 'list'
+  libraryPage?: number
+  browseReturn?: string
+  libraryReturn?: string
+  sourceLabel?: string
+  variant?: 'grid' | 'list' | 'poster'
   className?: string
 }
 
-export default function CollectionCard({ collection, variant = 'grid', className, libraryId }: CollectionCardProps) {
+export default function CollectionCard({ collection, variant = 'grid', className, libraryId, libraryPage = 1, browseReturn, libraryReturn, sourceLabel }: CollectionCardProps) {
   const { locale } = useTranslation()
   const collectionTitle = getCollectionTitle(collection, locale)
-  const query = libraryId ? `?${new URLSearchParams({ library_id: libraryId })}` : ''
-  const detailTo = `/collections/${collection.id}${query}`
+  const params = new URLSearchParams()
+  if (libraryId) {
+    params.set('library_id', libraryId)
+    if (libraryPage > 1) params.set('collection_page', String(libraryPage))
+  }
+  if (browseReturn) params.set('browse_return', browseReturn)
+  if (libraryReturn) params.set('library_return', libraryReturn)
+  const detailTo = `/collections/${collection.id}${params.size ? `?${params}` : ''}`
   const poster = collection.poster_path ? streamApi.getCollectionPosterUrl(collection.id, undefined, libraryId) : null
-  if (variant === 'list') return <CollectionListCard collection={collection} collectionTitle={collectionTitle} detailTo={detailTo} poster={poster} />
-  return <CollectionGridCard collection={collection} collectionTitle={collectionTitle} detailTo={detailTo} poster={poster} className={className} />
+  if (variant === 'list') return <CollectionListCard collection={collection} collectionTitle={collectionTitle} detailTo={detailTo} poster={poster} sourceLabel={sourceLabel} />
+  if (variant === 'poster') return (
+    <Link to={detailTo} className="nv-browse-poster-card block min-w-0" aria-label={collectionTitle}>
+      <MediaArtwork src={poster} alt="" ratio="poster" className="nv-browser-poster-artwork"
+        fallback={<Layers size={22} aria-hidden="true" />}>
+        <Tag tone="quality" className="absolute right-2 top-2 z-30">{collection.media_count} 部</Tag>
+      </MediaArtwork>
+      <p className="mt-1.5 truncate text-[11px] font-medium text-[var(--nv-text-primary)]" title={collectionTitle}>{collectionTitle}</p>
+      {sourceLabel && <p className="mt-0.5 truncate text-[11px] text-[var(--nv-text-secondary)]" title={sourceLabel}>{sourceLabel}</p>}
+    </Link>
+  )
+  return <CollectionGridCard collection={collection} collectionTitle={collectionTitle} detailTo={detailTo} poster={poster} className={className} sourceLabel={sourceLabel} />
 }
 
-type CollectionCardViewProps = { collection: MovieCollection; collectionTitle: string; detailTo: string; poster: string | null }
+type CollectionCardViewProps = { collection: MovieCollection; collectionTitle: string; detailTo: string; poster: string | null; sourceLabel?: string }
 
-function CollectionGridCard({ collection, collectionTitle, detailTo, poster, className }: CollectionCardViewProps & { className?: string }) {
+function CollectionGridCard({ collection, collectionTitle, detailTo, poster, className, sourceLabel }: CollectionCardViewProps & { className?: string }) {
   const navigate = useNavigate()
   const originLabel = collection.auto_matched ? getCollectionOriginLabel(collection) : ''
 
@@ -91,18 +112,18 @@ function CollectionGridCard({ collection, collectionTitle, detailTo, poster, cla
             </>
           )}
         </div>
+        {sourceLabel && <p className="mt-0.5 truncate text-[11px] text-[var(--nv-text-secondary)]" title={sourceLabel}>{sourceLabel}</p>}
       </div>
     </article>
   )
 }
 
-function CollectionListCard({ collection, collectionTitle, detailTo, poster }: CollectionCardViewProps) {
+function CollectionListCard({ collection, collectionTitle, detailTo, poster, sourceLabel }: CollectionCardViewProps) {
   const originLabel = getCollectionOriginLabel(collection)
   return (
-    <Link
-      to={detailTo}
-      className="nv-collection-list-card flex min-w-0 items-center gap-3 px-1 py-2.5"
-    >
+    <article className="nv-collection-list-card nv-browser-result-row relative flex min-w-0 items-center gap-3">
+      <Link to={detailTo} aria-label={collectionTitle}
+        className="absolute inset-0 z-10 rounded-[var(--nv-radius-control)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--nv-action-primary)]" />
       <MediaArtwork
         src={poster}
         alt=""
@@ -119,10 +140,12 @@ function CollectionListCard({ collection, collectionTitle, detailTo, poster }: C
         <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[10px] text-[var(--nv-text-tertiary)]">
           {collection.year_range && <span>{collection.year_range}</span>}
           <span>{collection.media_count} 部电影</span>
+          {sourceLabel && <span className="max-w-full truncate" title={sourceLabel}>{sourceLabel}</span>}
           {collection.file_count != null && collection.file_count > collection.media_count && (
             <span>{collection.file_count} 文件</span>
           )}
         </div>
+        <MediaGenreTags genres={collection.genres ?? []} className="relative z-20 pointer-events-none" />
       </div>
 
       <ChevronRight
@@ -130,6 +153,6 @@ function CollectionListCard({ collection, collectionTitle, detailTo, poster }: C
         className="nv-collection-list-chevron shrink-0 text-[var(--nv-text-tertiary)]"
         aria-hidden="true"
       />
-    </Link>
+    </article>
   )
 }

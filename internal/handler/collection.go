@@ -77,7 +77,28 @@ func (h *CollectionHandler) ListCollections(c *gin.Context) {
 		autoFilter = ""
 	}
 
-	colls, total, err := h.collectionService.ForCatalog(requestCatalog(c)).ListCollectionsWithOptions(page, size, sort, autoFilter, libraryID)
+	collections := h.collectionService.ForCatalog(requestCatalog(c))
+	if c.Query("scope") == "library" {
+		keyword := c.Query("keyword")
+		decade, decadeErr := strconv.Atoi(c.DefaultQuery("decade", "0"))
+		minCount, countErr := strconv.Atoi(c.DefaultQuery("min_count", "0"))
+		if page > 100_000 || len([]rune(keyword)) > 200 || decadeErr != nil || countErr != nil ||
+			(decade != 0 && (decade < 1900 || decade > 2090 || decade%10 != 0)) || minCount < 0 || minCount > 100 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "合集查询参数超出范围"})
+			return
+		}
+		rows, total, err := collections.ListLibraryCollections(page, size, libraryID, keyword, decade, minCount, sort, c.Query("locale"))
+		if err == nil && c.Query("include_genres") == "1" {
+			err = collections.PopulateLibraryCollectionGenres(rows, libraryID)
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "获取合集列表失败"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": rows, "total": total, "page": page, "size": size})
+		return
+	}
+	colls, total, err := collections.ListCollectionsWithOptions(page, size, sort, autoFilter, libraryID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取合集列表失败"})
 		return

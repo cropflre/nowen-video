@@ -6,6 +6,7 @@ import (
 
 	"github.com/nowen-video/nowen-video/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ==================== MediaRepo ====================
@@ -171,10 +172,10 @@ func (r *MediaRepo) Search(keyword string, page, size int) ([]model.Media, int64
 	query = r.excludeDuplicates(query)
 	query.Count(&total)
 	// 优先显示标题精确匹配的结果，然后按评分降序
-	err := query.Order(
-		fmt.Sprintf("CASE WHEN title = '%s' THEN 0 WHEN title LIKE '%s%%' THEN 1 ELSE 2 END, rating DESC, created_at DESC",
-			keyword, keyword),
-	).Offset((page - 1) * size).Limit(size).Find(&media).Error
+	err := query.Clauses(clause.OrderBy{Expression: clause.Expr{
+		SQL:  "CASE WHEN title = ? THEN 0 WHEN instr(lower(title), lower(?)) = 1 THEN 1 ELSE 2 END, rating DESC, created_at DESC, id ASC",
+		Vars: []interface{}{keyword, keyword},
+	}}).Offset((page - 1) * size).Limit(size).Find(&media).Error
 	return media, total, err
 }
 
@@ -414,14 +415,18 @@ func (r *MediaRepo) RecentNonEpisode(limit int) ([]model.Media, error) {
 	return media, err
 }
 
-func (r *MediaRepo) RecentNonEpisodeAll(libraryID string) ([]model.Media, error) {
-	var media []model.Media
-	query := r.db.Where("(series_id = '' OR series_id IS NULL) AND library_id != '' AND (media_type IS NULL OR media_type = '' OR media_type != 'episode')")
+// NonEpisodeCatalogQuery preserves the existing catalog scope and duplicate rules.
+func (r *MediaRepo) NonEpisodeCatalogQuery(libraryID string) *gorm.DB {
+	query := r.db.Model(&model.Media{}).Where("(series_id = '' OR series_id IS NULL) AND library_id != '' AND (media_type IS NULL OR media_type = '' OR media_type != 'episode')")
 	if libraryID != "" {
 		query = query.Where("library_id = ?", libraryID)
 	}
-	query = r.excludeDuplicates(query)
-	err := query.Order("created_at DESC").Find(&media).Error
+	return r.excludeDuplicates(query).Session(&gorm.Session{})
+}
+
+func (r *MediaRepo) RecentNonEpisodeAll(libraryID string) ([]model.Media, error) {
+	var media []model.Media
+	err := r.NonEpisodeCatalogQuery(libraryID).Order("created_at DESC, id ASC").Find(&media).Error
 	return media, err
 }
 

@@ -179,6 +179,78 @@ func (s *CollectionService) ListCollectionsWithOptions(page, size int, sort, aut
 	return colls, total, nil
 }
 
+// ListLibraryCollections returns one card per visible (library, collection) pair.
+func (s *CollectionService) ListLibraryCollections(page, size int, libraryID, keyword string, decade, minCount int, sortKey, locale string) ([]repository.LibraryCollection, int64, error) {
+	repo := s.collRepo.ForLibrary(libraryID)
+	keyword = strings.ToLower(strings.TrimSpace(keyword))
+	queryPage := page
+	sortByTitle := sortKey == "title_asc" || sortKey == "title_desc"
+	if keyword != "" || sortByTitle {
+		queryPage = 0 // Resolve display aliases before slicing search or title-sorted results.
+	}
+	rows, total, err := repo.ListLibraryCollections(queryPage, size, decade, minCount, sortKey)
+	if err != nil || len(rows) == 0 {
+		return rows, total, err
+	}
+	type key struct{ libraryID, collectionID string }
+	pairs := make(map[key][]model.Media, len(rows))
+	ids := make([]string, 0, len(rows))
+	seen := make(map[string]bool)
+	for _, row := range rows {
+		if !collectionNeedsChineseName(row.MovieCollection) {
+			continue
+		}
+		pairs[key{row.LibraryID, row.ID}] = nil
+		if !seen[row.ID] {
+			seen[row.ID] = true
+			ids = append(ids, row.ID)
+		}
+	}
+	// Keep each batch below SQLite's parameter limit even in a large library.
+	for start := 0; start < len(ids); start += 400 {
+		members, err := repo.ListLibraryTitleMetadata(ids[start:min(start+400, len(ids))])
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, m := range members {
+			k := key{m.LibraryID, m.CollectionID}
+			if _, wanted := pairs[k]; wanted {
+				pairs[k] = append(pairs[k], m)
+			}
+		}
+	}
+	for i := range rows {
+		row := &rows[i]
+		row.NameZh = localizedCollectionName(row.MovieCollection, pairs[key{row.LibraryID, row.ID}])
+	}
+	if keyword == "" && !sortByTitle {
+		return rows, total, nil
+	}
+	matches := rows[:0]
+	for _, row := range rows {
+		if strings.Contains(strings.ToLower(row.Name), keyword) || strings.Contains(strings.ToLower(row.NameZh), keyword) {
+			matches = append(matches, row)
+		}
+	}
+	if sortByTitle {
+		displayName := func(row repository.LibraryCollection) string {
+			if strings.HasPrefix(locale, "zh") && row.NameZh != "" {
+				return row.NameZh
+			}
+			return row.Name
+		}
+		sort.SliceStable(matches, func(i, j int) bool {
+			diff := strings.Compare(strings.ToLower(displayName(matches[i])), strings.ToLower(displayName(matches[j])))
+			if sortKey == "title_desc" {
+				return diff > 0
+			}
+			return diff < 0
+		})
+	}
+	start := min((page-1)*size, len(matches))
+	return matches[start:min(start+size, len(matches))], int64(len(matches)), nil
+}
+
 // GetCollectionPosterPath 获取合集封面海报的文件路径
 // 策略：
 // 1. 优先使用合集自身的 PosterPath

@@ -1,6 +1,6 @@
 import type { Media, MovieCollection } from '@/types'
 
-type DetailTitleMedia = Pick<Media, 'title' | 'orig_title' | 'media_type'>
+type DetailTitleMedia = Pick<Media, 'title' | 'orig_title'> & Partial<Pick<Media, 'media_type'>>
 
 const hasHan = /\p{Script=Han}/u
 const hasKanaOrHangul = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\uFF66-\uFF9F]/u
@@ -28,6 +28,18 @@ export function getMediaDetailTitles(media: DetailTitleMedia, locale: string) {
     title: chineseTitle,
     originalTitle: title || candidates.find((candidate) => candidate && !isChineseTitleCandidate(candidate)) || '',
   }
+}
+
+/** NFO providers sometimes put a title alias in <outline> instead of a synopsis. */
+export function getDistinctMediaOutline(media: Pick<Media, 'title' | 'orig_title' | 'overview' | 'outline'>) {
+  const outline = media.outline?.trim() || ''
+  if (!outline) return ''
+  const normalize = (value?: string) => (value ?? '').normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase()
+  const aliases = (media.orig_title || '').split(/[/／|｜]/u)
+  const normalized = normalize(outline)
+  return [media.title, media.orig_title, ...aliases, media.overview].some(value => normalize(value) === normalized)
+    ? ''
+    : outline
 }
 
 /** Series names are separate from movie titles and never derived from a synopsis. */

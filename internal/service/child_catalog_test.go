@@ -230,3 +230,69 @@ func TestChildDailyLimitDoesNotTreatStorageFailureAsUnusedTime(t *testing.T) {
 		t.Fatal("storage failure treated as unused viewing time")
 	}
 }
+
+func TestChildCatalogYearSortKeepsUnknownAfterAllDatedPages(t *testing.T) {
+	catalog, _ := setupChildCatalog(t)
+	p, err := catalog.Policy("child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		order string
+		years []int
+	}{{"asc", []int{2020, 2021, 0}}, {"desc", []int{2021, 2020, 0}}} {
+		t.Run(tc.order, func(t *testing.T) {
+			for i, want := range tc.years {
+				res, err := catalog.Mixed(p, ChildCatalogFilter{LibraryID: "kids", Sort: "year", Order: tc.order}, i+1, 1)
+				if err != nil || res.Total != 3 || len(res.Items) != 1 || mixedItemYear(res.Items[0]) != want {
+					t.Fatalf("page %d: want year %d, got %+v, err=%v", i+1, want, res, err)
+				}
+			}
+		})
+	}
+}
+
+func TestChildMixedFiltersAndFacetsRespectScope(t *testing.T) {
+	c, db := setupChildCatalog(t)
+	if err := db.Model(&model.Media{}).Where("id = ?", "safe-b").Updates(map[string]interface{}{"genres": "Adventure, Drama", "country": "US, UK", "rating": 9, "overview": "rare phrase"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Media{}).Where("id = ?", "DO_NOT_LEAK_PRIVATE").Update("genres", "Restricted").Error; err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.Policy("child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Mixed(p, ChildCatalogFilter{LibraryID: "kids", Query: "rare phrase", Genres: "Drama, Adventure", Country: "UK", MinRating: 8, IncludeFacets: true}, 1, 1)
+	if err != nil || out.Total != 1 || out.Items[0].Media.ID != "safe-b" || out.Facets.Total != 3 || out.Facets.SeriesCount != 1 {
+		t.Fatalf("out=%+v err=%v", out, err)
+	}
+	for _, genre := range out.Facets.Genres {
+		if genre == "Restricted" {
+			t.Fatal("restricted facet leaked")
+		}
+	}
+	no, err := c.Mixed(p, ChildCatalogFilter{LibraryID: "kids", Genres: "Vent"}, 1, 20)
+	if err != nil || no.Total != 0 {
+		t.Fatalf("partial genre should not match: %+v %v", no, err)
+	}
+}
+
+func TestChildMixedRelevancePrioritizesExactNumber(t *testing.T) {
+	c, db := setupChildCatalog(t)
+	if err := db.Model(&model.Media{}).Where("id = ?", "safe-a").Update("title", "TEST-042").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Media{}).Where("id = ?", "safe-b").Update("num", "TEST-042").Error; err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.Policy("child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Mixed(p, ChildCatalogFilter{Query: "TEST-042", Sort: "relevance"}, 1, 1)
+	if err != nil || out.Total != 2 || len(out.Items) != 1 || out.Items[0].Media.ID != "safe-b" {
+		t.Fatalf("out=%+v err=%v", out, err)
+	}
+}

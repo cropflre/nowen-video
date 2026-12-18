@@ -1,35 +1,42 @@
+import { LibraryContentTab, LibraryContentTabs } from '@/components/library/LibraryContentTabs'
 import DirectoryToolsButton from '@/components/jav/DirectoryToolsButton'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { libraryApi, mediaApi, seriesApi, streamApi } from '@/api'
+import { libraryApi, mediaApi, streamApi } from '@/api'
 import { useToast } from '@/components/Toast'
 import { useServerProfileStore } from '@/stores/serverProfile'
 import type { Library, Media, MixedItem, Series } from '@/types'
 import MediaCard from '@/components/MediaCard'
 import LibraryCollectionsPanel from '@/components/media/LibraryCollectionsPanel'
+import MediaGenreTags from '@/components/media/MediaGenreTags'
+import { LibraryFilterChip as FilterChip, LibraryFilterGroup as FilterGroup } from '@/components/library/LibraryFilterGroups'
+import LibraryBrowseToolbar, {
+  LIBRARY_DEFAULT_PAGE_SIZE, LIBRARY_DEFAULT_SORT, LIBRARY_PAGE_SIZES,
+  parseLibraryPageSize, parseLibrarySort, parseLibraryViewMode, type LibraryViewMode,
+} from '@/components/library/LibraryBrowseToolbar'
 import Pagination from '@/components/Pagination'
 import { useAuthStore } from '@/stores/auth'
 import { useJavTranslatePrefsStore } from '@/stores/javTranslatePrefs'
 import {
   Building2,
   Calendar,
+  ChevronRight,
   Layers,
   Users,
   Film,
   Globe,
-  Grid3X3,
-  LayoutGrid,
-  LayoutList,
   Play,
-  SlidersHorizontal,
   Star,
   Tag as TagIcon,
   Tv,
   X,
 } from 'lucide-react'
-import { Button, EmptyState, SearchField, Select, Surface, Tag } from '@/components/design-system'
+import { Button, EmptyState, Surface, Tag } from '@/components/design-system'
 import { MediaArtwork, MediaGrid as SharedMediaGrid } from '@/ui'
 import { parseMediaGenres } from '@/utils/format'
+import { getMediaDetailTitles } from '@/utils/mediaDetailTitle'
+import { useTranslation } from '@/i18n'
+import { parseMixedMediaSort } from '@/utils/mediaYearSort'
 
 const JavLibraryView = lazy(() => import('@/components/jav/JavLibraryView'))
 
@@ -39,15 +46,6 @@ const catalogTabs = [
   { key: 'studios', label: '片商', icon: Building2 },
   { key: 'series', label: '系列', icon: Tv },
 ] as const
-
-const SORT_OPTIONS = [
-  { value: 'created_desc', label: '最近添加' },
-  { value: 'rating_desc', label: '评分最高' },
-  { value: 'year_desc', label: '年份最新' },
-  { value: 'year_asc', label: '年份最早' },
-  { value: 'title_asc', label: '名称 A-Z' },
-  { value: 'title_desc', label: '名称 Z-A' },
-]
 
 const YEAR_RANGES = [
   { label: '全部', min: 0, max: 0 },
@@ -66,48 +64,7 @@ const RATING_OPTIONS = [
   { label: '≥9分', value: 9 },
 ]
 
-type LibraryViewMode = 'grid' | 'list' | 'poster'
 type LibraryViewTab = 'all' | 'series' | 'collections'
-const MAX_CLIENT_ITEMS = 2000
-
-function parseViewMode(value: string | null): LibraryViewMode {
-  return value === 'list' || value === 'poster' ? value : 'grid'
-}
-
-function FilterChip({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button type="button" onClick={onClick} aria-pressed={selected} className="nv-button nv-browser-filter-chip" data-variant={selected ? 'secondary' : 'ghost'} data-size="sm">
-      {children}
-    </button>
-  )
-}
-
-function FilterGroup({ icon, label, count, children }: { icon: ReactNode; label: string; count?: number; children: ReactNode }) {
-  return (
-    <div className="nv-browser-filter-group">
-      <div className="nv-browser-filter-label">
-        <span aria-hidden="true">{icon}</span><span>{label}</span>{!!count && <Tag tone="brand">{count}</Tag>}
-      </div>
-      <div className="nv-browser-filter-options">{children}</div>
-    </div>
-  )
-}
-
-function ContentTabButton({ active, icon, label, count, onClick }: { active: boolean; icon: ReactNode; label: string; count?: number; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} aria-pressed={active} className="nv-button" data-variant={active ? 'secondary' : 'ghost'} data-size="sm">
-      {icon}<span>{label}</span>{count !== undefined && <span className="text-[10px] text-[var(--nv-text-tertiary)]">{count}</span>}
-    </button>
-  )
-}
-
-function ViewButton({ active, title, onClick, children }: { active: boolean; title: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <Button type="button" variant="ghost" size="sm" iconOnly onClick={onClick} title={title} aria-label={title} aria-pressed={active} className={active ? '!bg-[var(--nv-fill-active)] !text-[var(--nv-text-primary)]' : undefined}>
-      {children}
-    </Button>
-  )
-}
 
 export default function LibraryPage() {
   const { id } = useParams<{ id: string }>()
@@ -115,6 +72,7 @@ export default function LibraryPage() {
 }
 
 function LibraryContent({ id }: { id: string }) {
+  const { locale, t } = useTranslation()
   const childMode = useAuthStore((state) => Boolean(state.user?.child_mode))
   const isAdmin = useAuthStore((state) => state.user?.role === 'admin' && !state.user.child_mode)
   const [searchParams, setSearchParams] = useSearchParams()
@@ -124,13 +82,14 @@ function LibraryContent({ id }: { id: string }) {
   const [libraryLoaded, setLibraryLoaded] = useState(false)
 
   const page = parseInt(searchParams.get('page') || '1', 10) || 1
-  const size = parseInt(searchParams.get('limit') || '30', 10) || 30
+  const size = parseLibraryPageSize(searchParams.get('limit'))
   const requestedLibraryTab = searchParams.get('tab')
   const collectionsActive = !childMode && requestedLibraryTab === 'collections'
   const viewTab: LibraryViewTab = collectionsActive ? 'collections' : requestedLibraryTab === 'series' ? 'series' : 'all'
-  const viewMode = parseViewMode(searchParams.get('view'))
+  const viewMode = parseLibraryViewMode(searchParams.get('view'))
   const searchQuery = searchParams.get('q') || ''
-  const sortValue = searchParams.get('sort') || 'created_desc'
+  const sortValue = parseLibrarySort(searchParams.get('sort'))
+  const serverSort = useMemo(() => parseMixedMediaSort(sortValue), [sortValue])
   const selectedGenres = useMemo(() => {
     const genres = searchParams.get('genres') || searchParams.get('genre') || ''
     return genres.split(',').map((value) => value.trim()).filter(Boolean)
@@ -143,9 +102,8 @@ function LibraryContent({ id }: { id: string }) {
   const minRating = parseInt(searchParams.get('rating') || '0', 10) || 0
 
   const [mixedItems, setMixedItems] = useState<MixedItem[]>([])
-  const [seriesList, setSeriesList] = useState<Series[]>([])
+  const [facets, setFacets] = useState<{ genres: string[]; countries: string[]; total: number; series_count: number } | null>(null)
   const [total, setTotal] = useState(0)
-  const [serverPaginated, setServerPaginated] = useState(false)
   const [loading, setLoading] = useState(true)
   const [directoryRevision, setDirectoryRevision] = useState(0)
   const refreshDirectory = useCallback(() => setDirectoryRevision((value) => value + 1), [])
@@ -163,14 +121,20 @@ function LibraryContent({ id }: { id: string }) {
   }, [searchParams, setSearchParams])
 
   const setPage = useCallback((newPage: number) => updateUrl({ page: newPage <= 1 ? null : String(newPage) }), [updateUrl])
-  const setSize = useCallback((newSize: number) => updateUrl({ limit: newSize === 30 ? null : String(newSize), page: null }), [updateUrl])
+  const setSize = useCallback((newSize: number) => updateUrl({ limit: newSize === LIBRARY_DEFAULT_PAGE_SIZE ? null : String(newSize), page: null }), [updateUrl])
   const setViewTab = useCallback((nextTab: LibraryViewTab) => {
     if (nextTab === 'collections') {
-      setSearchParams(new URLSearchParams({ tab: 'collections' }))
+      if (collectionsActive) return
+      setSearchParams(previous => {
+        const next = new URLSearchParams(previous)
+        next.set('tab', 'collections')
+        next.delete('page')
+        return next
+      })
       return
     }
     updateUrl({ tab: nextTab === 'all' ? null : nextTab, page: null })
-  }, [setSearchParams, updateUrl])
+  }, [collectionsActive, setSearchParams, updateUrl])
   const setViewMode = useCallback((nextMode: LibraryViewMode) => updateUrl({ view: nextMode === 'grid' ? null : nextMode }), [updateUrl])
 
   const clearAllFilters = useCallback(() => {
@@ -198,6 +162,7 @@ function LibraryContent({ id }: { id: string }) {
     return () => { cancelled = true }
   }, [id, directoryRevision])
 
+
   const isJavLibrary = currentLibrary?.content_mode === 'jav' && adultScraperCap.available
   const translateRevision = useJavTranslatePrefsStore((state) => state.revision)
   const requestedTab = searchParams.get('jav_tab')
@@ -216,155 +181,45 @@ function LibraryContent({ id }: { id: string }) {
     setSearchParams(next)
   }
 
+  const genresQuery = selectedGenres.join(',')
+  const isSeriesTab = viewTab === 'series'
   useEffect(() => {
     if (showCatalog || collectionsActive) return
     let cancelled = false
     setLoading(true)
-    const load = async () => {
-      try {
-        const probe = await mediaApi.listMixed({ page: 1, size: 1, library_id: id })
-        const totalCount = probe.data.total || 0
-        const shouldPaginateOnServer = totalCount > MAX_CLIENT_ITEMS
-        const [mixedRes, seriesRes] = await Promise.all([
-          mediaApi.listMixed({ page: shouldPaginateOnServer ? page : 1, size: shouldPaginateOnServer ? size : Math.max(totalCount, 1), library_id: id }),
-          seriesApi.list({ library_id: id }),
-        ])
-        if (cancelled) return
-        setMixedItems(mixedRes.data.data || [])
-        setSeriesList(seriesRes.data.data || [])
-        setTotal(totalCount)
-        setServerPaginated(shouldPaginateOnServer)
-      } catch {
-        if (!cancelled) toast.error('加载媒体库内容失败')
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-    void load()
+    void mediaApi.listMixed({
+      library_id: id, page: Math.max(1, page), size, ...serverSort,
+      type: isSeriesTab ? 'series' : undefined,
+      q: searchQuery.trim() || undefined,
+      genres: genresQuery || undefined,
+      country: selectedCountry || undefined,
+      year_from: yearRange.min || undefined,
+      year_to: yearRange.max || undefined,
+      min_rating: minRating || undefined,
+      facets: 1,
+    }).then(({ data }) => {
+      if (cancelled) return
+      setMixedItems(data.data || [])
+      setTotal(data.total || 0)
+      setFacets(data.facets || null)
+    }).catch(() => {
+      if (!cancelled) toast.error('加载媒体库内容失败')
+    }).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
     return () => { cancelled = true }
-  }, [id, page, size, toast, showCatalog, collectionsActive, directoryRevision, translateRevision])
+  }, [id, page, size, toast, showCatalog, collectionsActive, directoryRevision, translateRevision, serverSort, isSeriesTab, searchQuery, genresQuery, selectedCountry, yearRange.min, yearRange.max, minRating])
 
-  const { allGenres, allCountries } = useMemo(() => {
-    const genres = new Set<string>()
-    const countries = new Set<string>()
-    const collect = (genreText?: string, countryText?: string) => {
-      parseMediaGenres(genreText).forEach((genre) => genres.add(genre))
-      if (countryText) countryText.split(',').forEach((country) => { const value = country.trim(); if (value) countries.add(value) })
-    }
-    mixedItems.forEach((item) => item.type === 'series' && item.series ? collect(item.series.genres, item.series.country) : item.media && collect(item.media.genres, item.media.country))
-    seriesList.forEach((series) => collect(series.genres, series.country))
-    return { allGenres: Array.from(genres).sort(), allCountries: Array.from(countries).sort() }
-  }, [mixedItems, seriesList])
-
-  const getItemTitle = (item: MixedItem) => item.type === 'series' ? (item.series?.title || '') : (item.media?.title || '')
-  const getItemOrigTitle = (item: MixedItem) => item.type === 'series' ? (item.series?.orig_title || '') : (item.media?.orig_title || '')
-  const getItemOverview = (item: MixedItem) => item.type === 'series' ? (item.series?.overview || '') : (item.media?.overview || '')
-  const getItemGenres = (item: MixedItem) => item.type === 'series' ? (item.series?.genres || '') : (item.media?.genres || '')
-  const getItemCountry = (item: MixedItem) => item.type === 'series' ? (item.series?.country || '') : (item.media?.country || '')
-  const getItemYear = (item: MixedItem) => item.type === 'series' ? (item.series?.year || 0) : (item.media?.year || 0)
-  const getItemRating = (item: MixedItem) => item.type === 'series' ? (item.series?.rating || 0) : (item.media?.rating || 0)
-  const getItemTime = (item: MixedItem) => item.type === 'series' ? (item.series?.created_at || '') : (item.media?.created_at || '')
-
-  const filteredMixed = useMemo(() => {
-    let items = [...mixedItems]
-    if (searchQuery.trim()) {
-      const query = searchQuery.trim().toLowerCase()
-      const normalizedCode = query.replace(/[-_ ]/g, '')
-      items = items.filter((item) =>
-        getItemTitle(item).toLowerCase().includes(query) ||
-        getItemOrigTitle(item).toLowerCase().includes(query) ||
-        getItemOverview(item).toLowerCase().includes(query) ||
-        (normalizedCode && item.media?.num?.toLowerCase().replace(/[-_ ]/g, '').includes(normalizedCode)),
-      )
-    }
-    if (selectedGenres.length > 0) items = items.filter((item) => selectedGenres.every((genre) => getItemGenres(item).includes(genre)))
-    if (selectedCountry) items = items.filter((item) => getItemCountry(item).includes(selectedCountry))
-    if (yearRange.min > 0 || yearRange.max > 0) items = items.filter((item) => {
-      const year = getItemYear(item)
-      if (year === 0) return false
-      if (yearRange.min > 0 && year < yearRange.min) return false
-      if (yearRange.max > 0 && year > yearRange.max) return false
-      return true
-    })
-    if (minRating > 0) items = items.filter((item) => getItemRating(item) >= minRating)
-    const [field, direction] = sortValue.split('_')
-    items.sort((a, b) => {
-      let comparison = 0
-      if (field === 'title') comparison = getItemTitle(a).localeCompare(getItemTitle(b))
-      else if (field === 'year') comparison = getItemYear(a) - getItemYear(b)
-      else if (field === 'rating') comparison = getItemRating(a) - getItemRating(b)
-      else comparison = new Date(getItemTime(a)).getTime() - new Date(getItemTime(b)).getTime()
-      return direction === 'desc' ? -comparison : comparison
-    })
-    return items
-  }, [mixedItems, searchQuery, selectedGenres, selectedCountry, yearRange, minRating, sortValue])
-
-  const deduplicatedSeries = useMemo(() => {
-    const normalize = (title: string) => title
-      .replace(/\s*S\d{1,2}\s*$/i, '')
-      .replace(/\s*Season\s*\d{1,2}\s*$/i, '')
-      .replace(/\s*第\s*[一二三四五六七八九十\d]+\s*季\s*$/, '')
-      .replace(/\s*第\s*[一二三四五六七八九十\d]+\s*部\s*$/, '')
-      .replace(/\s*[\(（]\s*Season\s*\d{1,2}\s*[\)）]\s*$/i, '')
-      .replace(/\s*【\s*第?\s*[一二三四五六七八九十\d]+\s*季?\s*】\s*$/, '')
-      .trim() || title
-    const groups = new Map<string, { best: Series; totalSeasons: number; totalEps: number }>()
-    const order: string[] = []
-    for (const series of seriesList) {
-      const key = `${series.library_id}:${normalize(series.title)}`
-      const existing = groups.get(key)
-      if (existing) {
-        existing.totalSeasons += series.season_count
-        existing.totalEps += series.episode_count
-        const score = (candidate: Series) => (candidate.overview ? 3 : 0) + (candidate.poster_path ? 3 : 0) + (candidate.rating > 0 ? 2 : 0) + (candidate.tmdb_id > 0 ? 2 : 0) + candidate.episode_count
-        if (score(series) > score(existing.best)) existing.best = series
-      } else {
-        groups.set(key, { best: series, totalSeasons: series.season_count, totalEps: series.episode_count })
-        order.push(key)
-      }
-    }
-    return order.map((key) => {
-      const group = groups.get(key)!
-      return { ...group.best, season_count: group.totalSeasons, episode_count: group.totalEps }
-    })
-  }, [seriesList])
-
-  const filteredSeries = useMemo(() => {
-    let items = [...deduplicatedSeries]
-    if (searchQuery.trim()) {
-      const query = searchQuery.trim().toLowerCase()
-      items = items.filter((series) => series.title.toLowerCase().includes(query) || series.orig_title?.toLowerCase().includes(query) || series.overview?.toLowerCase().includes(query))
-    }
-    if (selectedGenres.length > 0) items = items.filter((series) => selectedGenres.every((genre) => (series.genres || '').includes(genre)))
-    if (selectedCountry) items = items.filter((series) => (series.country || '').includes(selectedCountry))
-    if (yearRange.min > 0 || yearRange.max > 0) items = items.filter((series) => {
-      const year = series.year || 0
-      if (year === 0) return false
-      if (yearRange.min > 0 && year < yearRange.min) return false
-      if (yearRange.max > 0 && year > yearRange.max) return false
-      return true
-    })
-    if (minRating > 0) items = items.filter((series) => (series.rating || 0) >= minRating)
-    const [field, direction] = sortValue.split('_')
-    items.sort((a, b) => {
-      let comparison = 0
-      if (field === 'title') comparison = a.title.localeCompare(b.title)
-      else if (field === 'year') comparison = (a.year || 0) - (b.year || 0)
-      else if (field === 'rating') comparison = (a.rating || 0) - (b.rating || 0)
-      else comparison = new Date(a.created_at || '').getTime() - new Date(b.created_at || '').getTime()
-      return direction === 'desc' ? -comparison : comparison
-    })
-    return items
-  }, [deduplicatedSeries, searchQuery, selectedGenres, selectedCountry, yearRange, minRating, sortValue])
-
-  const pagedMixed = useMemo(() => serverPaginated ? filteredMixed : filteredMixed.slice((page - 1) * size, page * size), [serverPaginated, filteredMixed, page, size])
-  const pagedSeries = useMemo(() => filteredSeries.slice((page - 1) * size, page * size), [filteredSeries, page, size])
+  const allGenres = facets?.genres ?? []
+  const allCountries = facets?.countries ?? []
+  const pagedMixed = mixedItems
+  const pagedSeries = mixedItems.flatMap(item => item.type === 'series' && item.series ? [item.series] : [])
   const activeFilterCount = [selectedGenres.length > 0, selectedCountry !== '', yearRange.min > 0 || yearRange.max > 0, minRating > 0].filter(Boolean).length
   const hasLocalFilter = Boolean(searchQuery) || activeFilterCount > 0
-  const allTotal = serverPaginated && !hasLocalFilter ? total : filteredMixed.length
-  const resultCount = viewTab === 'all' ? allTotal : filteredSeries.length
+  const resultCount = total
   const totalPages = Math.ceil(resultCount / size)
-  const hasSeries = deduplicatedSeries.length > 0
+  const seriesCount = facets?.series_count ?? pagedSeries.length
+  const hasSeries = seriesCount > 0 || isSeriesTab
 
   useEffect(() => {
     if (showCatalog || collectionsActive || loading || page <= 1 || totalPages <= 0 || page <= totalPages) return
@@ -372,24 +227,31 @@ function LibraryContent({ id }: { id: string }) {
   }, [page, totalPages, updateUrl, showCatalog, collectionsActive, loading])
 
   const navigation = (
-    <div className="nv-library-type-tabs flex flex-wrap items-center gap-1 border-b border-[var(--nv-border-subtle)] pb-3" role="group" aria-label="媒体库内容类型">
-      <ContentTabButton
-        active={!showCatalog && viewTab === 'all'}
-        onClick={() => showCatalog ? switchCatalog() : setViewTab('all')}
-        icon={<Film size={14} />}
-        label="全部内容"
-        count={loading ? currentLibrary?.media_count : total}
-      />
-      {hasSeries && !isJavLibrary && <ContentTabButton active={viewTab === 'series'} onClick={() => setViewTab('series')} icon={<Tv size={14} />} label="剧集合集" count={deduplicatedSeries.length} />}
-      {!childMode && currentLibrary?.id === id && (
-        <ContentTabButton active={collectionsActive} onClick={() => setViewTab('collections')} icon={<Layers size={14} />} label="系列合集" />
-      )}
-      {isJavLibrary && catalogTabs.map(({ key, label, icon: Icon }) => (
-        <ContentTabButton key={key} active={showCatalog && catalogTab === key}
-          onClick={() => switchCatalog(key)} icon={<Icon size={14} />} label={label} />
-      ))}
-      {isJavLibrary && isAdmin && currentLibrary?.id === id && <DirectoryToolsButton key={id} library={currentLibrary} onComplete={refreshDirectory} />}
-    </div>
+    <>
+      <div className="flex min-w-0 items-center gap-2">
+        <Link to="/library" className="shrink-0 text-sm text-[var(--nv-text-secondary)] hover:underline">{t('nav.libraryHub')}</Link>
+        <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-[var(--nv-text-tertiary)]" />
+        <h1 className="min-w-0 truncate text-lg font-semibold text-[var(--nv-text-primary)]">{currentLibrary?.name || t('nav.libraryHub')}</h1>
+      </div>
+      <LibraryContentTabs className="nv-library-type-tabs" label="媒体库内容类型">
+        <LibraryContentTab
+          active={!showCatalog && viewTab === 'all'}
+          onClick={() => showCatalog ? switchCatalog() : setViewTab('all')}
+          icon={<Film size={14} />}
+          label="全部内容"
+          count={facets?.total ?? currentLibrary?.media_count}
+        />
+        {hasSeries && !isJavLibrary && <LibraryContentTab active={viewTab === 'series'} onClick={() => setViewTab('series')} icon={<Tv size={14} />} label="剧集合集" count={seriesCount} />}
+        {!childMode && currentLibrary?.id === id && (
+          <LibraryContentTab active={collectionsActive} onClick={() => setViewTab('collections')} icon={<Layers size={14} />} label="系列合集" />
+        )}
+        {isJavLibrary && catalogTabs.map(({ key, label, icon: Icon }) => (
+          <LibraryContentTab key={key} active={showCatalog && catalogTab === key}
+            onClick={() => switchCatalog(key)} icon={<Icon size={14} />} label={label} />
+        ))}
+        {isJavLibrary && isAdmin && currentLibrary?.id === id && <DirectoryToolsButton key={id} library={currentLibrary} onComplete={refreshDirectory} />}
+      </LibraryContentTabs>
+    </>
   )
 
   if (collectionsActive) {
@@ -418,20 +280,13 @@ function LibraryContent({ id }: { id: string }) {
     <div className="nv-section-stack">
       {navigation}
 
-      <div className="nv-library-toolbar nv-browser-toolbar">
-        <SearchField value={searchQuery} onChange={(event) => updateUrl({ q: event.target.value || null })} placeholder="筛选此媒体库" wrapperClassName="nv-browser-search" aria-label="筛选此媒体库" />
-        <Select value={sortValue} onChange={(event) => updateUrl({ sort: event.target.value === 'created_desc' ? null : event.target.value })} aria-label="媒体库排序" className="nv-browser-sort">
-          {SORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </Select>
-        <Button type="button" variant={showFilters || activeFilterCount > 0 ? 'secondary' : 'ghost'} size="sm" className="nv-browser-filter-toggle" onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls={showFilters ? 'library-filter-panel' : undefined}>
-          <SlidersHorizontal size={14} aria-hidden="true" />筛选{activeFilterCount > 0 && <Tag tone="brand">{activeFilterCount}</Tag>}
-        </Button>
-        <div className="nv-browser-views" role="group" aria-label="媒体库视图">
-          <ViewButton active={viewMode === 'grid'} title="网格视图" onClick={() => setViewMode('grid')}><Grid3X3 size={14} /></ViewButton>
-          <ViewButton active={viewMode === 'list'} title="列表视图" onClick={() => setViewMode('list')}><LayoutList size={14} /></ViewButton>
-          <ViewButton active={viewMode === 'poster'} title="海报墙视图" onClick={() => setViewMode('poster')}><LayoutGrid size={14} /></ViewButton>
-        </div>
-      </div>
+      <LibraryBrowseToolbar
+        search={searchQuery} searchLabel="筛选此媒体库" onSearch={(q) => updateUrl({ q: q || null })}
+        sort={sortValue} onSort={(sort) => updateUrl({ sort: sort === LIBRARY_DEFAULT_SORT ? null : sort })}
+        view={viewMode} onView={setViewMode}
+        filtersOpen={showFilters} filterCount={activeFilterCount} filterPanelId="library-filter-panel"
+        onToggleFilters={() => setShowFilters((value) => !value)}
+      />
 
       {showFilters && (
         <Surface variant="glass" id="library-filter-panel" className="space-y-2.5 p-3 sm:p-4">
@@ -461,7 +316,7 @@ function LibraryContent({ id }: { id: string }) {
         pagedMixed.length === 0 ? (
           <EmptyState icon={<Film size={24} />} title={hasLocalFilter ? '没有找到匹配的内容' : '此媒体库暂无内容'} description={hasLocalFilter ? '尝试调整筛选条件或使用其他关键词。' : '扫描媒体文件后，内容会显示在这里。'} action={hasLocalFilter ? <Button variant="secondary" size="sm" onClick={clearAllFilters}>清除所有筛选</Button> : undefined} />
         ) : viewMode === 'grid' ? (
-          <SharedMediaGrid>{pagedMixed.map((item) => item.type === 'series' && item.series ? <MediaCard key={`s-${item.series.id}`} series={item.series} /> : item.media ? <MediaCard key={`m-${item.media.id}`} media={item.media} /> : null)}</SharedMediaGrid>
+          <SharedMediaGrid>{pagedMixed.map((item) => item.type === 'series' && item.series ? <MediaCard key={`s-${item.series.id}`} series={item.series} displayTitle={getMediaDetailTitles(item.series, locale).title} /> : item.media ? <MediaCard key={`m-${item.media.id}`} media={item.media} displayTitle={getMediaDetailTitles(item.media, locale).title} /> : null)}</SharedMediaGrid>
         ) : viewMode === 'list' ? (
           <div className="divide-y divide-[var(--nv-border-subtle)] border-y border-[var(--nv-border-subtle)]">{pagedMixed.map((item) => <LibraryListItem key={item.type === 'series' ? `s-${item.series?.id}` : `m-${item.media?.id}`} item={item} />)}</div>
         ) : (
@@ -470,14 +325,14 @@ function LibraryContent({ id }: { id: string }) {
       ) : pagedSeries.length === 0 ? (
         <EmptyState icon={<Tv size={24} />} title={hasLocalFilter ? '没有找到匹配的剧集' : '此媒体库暂无剧集合集'} description={hasLocalFilter ? '尝试调整筛选条件或使用其他关键词。' : '识别到剧集后，合集会显示在这里。'} action={hasLocalFilter ? <Button variant="secondary" size="sm" onClick={clearAllFilters}>清除所有筛选</Button> : undefined} />
       ) : viewMode === 'grid' ? (
-        <SharedMediaGrid>{pagedSeries.map((series) => <MediaCard key={series.id} series={series} />)}</SharedMediaGrid>
+        <SharedMediaGrid>{pagedSeries.map((series) => <MediaCard key={series.id} series={series} displayTitle={getMediaDetailTitles(series, locale).title} />)}</SharedMediaGrid>
       ) : viewMode === 'list' ? (
         <div className="divide-y divide-[var(--nv-border-subtle)] border-y border-[var(--nv-border-subtle)]">{pagedSeries.map((series) => <LibraryListItem key={series.id} series={series} />)}</div>
       ) : (
         <SharedMediaGrid variant="poster">{pagedSeries.map((series) => <LibraryPosterItem key={series.id} series={series} />)}</SharedMediaGrid>
       )}
 
-      <Pagination page={page} totalPages={totalPages} total={resultCount} pageSize={size} pageSizeOptions={[20, 30, 50, 100]} onPageChange={setPage} onPageSizeChange={setSize} />
+      <Pagination page={page} totalPages={totalPages} total={resultCount} pageSize={size} pageSizeOptions={LIBRARY_PAGE_SIZES} onPageChange={setPage} onPageSizeChange={setSize} />
     </div>
   )
 }
@@ -518,11 +373,12 @@ function formatDuration(seconds: number) {
 }
 
 function LibraryListItem({ item, series: seriesProp }: { item?: MixedItem; series?: Series }) {
-  const [tagsExpanded, setTagsExpanded] = useState(false)
+  const { locale } = useTranslation()
   const isSeries = Boolean(seriesProp) || item?.type === 'series'
   const series = seriesProp || (item?.type === 'series' ? item.series : undefined)
   const media = isSeries ? undefined : item?.media
-  const title = series?.title || media?.title || ''
+  const titleMetadata = series ?? media
+  const title = titleMetadata ? getMediaDetailTitles(titleMetadata, locale).title : ''
   const year = series?.year || media?.year || 0
   const rating = series?.rating || media?.rating || 0
   const genres = series?.genres || media?.genres || ''
@@ -530,7 +386,6 @@ function LibraryListItem({ item, series: seriesProp }: { item?: MixedItem; serie
   const overview = series?.overview || media?.overview || ''
   const duration = media?.duration || 0
   const genreList = parseMediaGenres(genres)
-  const visibleTags = tagsExpanded ? genreList : genreList.slice(0, 3)
   const linkTo = series ? `/series/${series.id}` : media?.series_id ? `/series/${media.series_id}` : `/media/${media?.id}`
   const posterUrl = series ? streamApi.getSeriesPosterUrl(series.id) : media?.series_id ? streamApi.getSeriesPosterUrl(media.series_id) : streamApi.getPosterUrl(media?.id || '')
   const hasPoster = series ? !!series.poster_path : media?.series_id ? !!media.series?.poster_path || !!media.poster_path : !!media?.poster_path
@@ -550,12 +405,7 @@ function LibraryListItem({ item, series: seriesProp }: { item?: MixedItem; serie
           {isSeries && <Tag className="shrink-0">剧集</Tag>}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[10px] text-[var(--nv-text-tertiary)]">{year > 0 && <span>{year}</span>}{country && <span>{country}</span>}{duration > 0 && <span>{formatDuration(duration)}</span>}{series && <span>{series.season_count} 季 · {series.episode_count} 集</span>}</div>
-        {genreList.length > 0 && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1">
-            {visibleTags.map((genre) => <Tag key={genre}>{genre}</Tag>)}
-            {genreList.length > 3 && <button type="button" onClick={() => setTagsExpanded((value) => !value)} className="nv-browser-row-toggle" aria-expanded={tagsExpanded}>{tagsExpanded ? '收起类型' : `+${genreList.length - 3} 类型`}</button>}
-          </div>
-        )}
+        <MediaGenreTags genres={genreList} />
         {overview && <p className="mt-1 line-clamp-1 text-[10px] text-[var(--nv-text-tertiary)]">{overview}</p>}
       </div>
       {rating > 0 && <Tag tone="rating" className="shrink-0"><Star size={10} fill="currentColor" />{rating.toFixed(1)}</Tag>}
@@ -564,10 +414,12 @@ function LibraryListItem({ item, series: seriesProp }: { item?: MixedItem; serie
 }
 
 function LibraryPosterItem({ item, series: seriesProp }: { item?: MixedItem; series?: Series }) {
+  const { locale } = useTranslation()
   const isSeries = Boolean(seriesProp) || item?.type === 'series'
   const series = seriesProp || (item?.type === 'series' ? item.series : undefined)
   const media: Media | undefined = isSeries ? undefined : item?.media
-  const title = series?.title || media?.title || ''
+  const titleMetadata = series ?? media
+  const title = titleMetadata ? getMediaDetailTitles(titleMetadata, locale).title : ''
   const rating = series?.rating || media?.rating || 0
   const linkTo = series ? `/series/${series.id}` : media?.series_id ? `/series/${media.series_id}` : `/media/${media?.id}`
   const posterUrl = series ? streamApi.getSeriesPosterUrl(series.id) : media?.series_id ? streamApi.getSeriesPosterUrl(media.series_id) : streamApi.getPosterUrl(media?.id || '')

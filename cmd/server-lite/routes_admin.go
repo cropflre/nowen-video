@@ -52,6 +52,7 @@ func registerAdminAPI(r *gin.Engine, cfg *config.Config, handlers *handler.Handl
 	admin.DELETE("/invite-codes/:id", handlers.Admin.DeleteInviteCode)
 
 	admin.GET("/system", handlers.Admin.SystemInfo)
+	admin.GET("/library-health", handlers.Admin.LibraryHealth)
 
 	admin.GET("/settings/tmdb", handlers.Admin.GetTMDbConfig)
 	admin.PUT("/settings/tmdb", handlers.Admin.UpdateTMDbConfig)

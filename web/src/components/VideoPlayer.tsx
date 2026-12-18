@@ -35,7 +35,7 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import CastPanel from './CastPanel'
-import PlaybackFailure from './player/PlaybackFailure'
+import PlaybackFailure, { type PlaybackFailureKind } from './player/PlaybackFailure'
 import CaptionStyleEditor from './player/CaptionStyleEditor'
 import { prepareChildViewing } from '@/hooks/useChildViewing'
 import SubtitleSearchPanel from './SubtitleSearchPanel'
@@ -125,7 +125,7 @@ export default function VideoPlayer({
   const [showQuality, setShowQuality] = useState(false)
   const [qualities, setQualities] = useState<{ index: number; label: string; bitrate?: number; height?: number }[]>([])
   const [currentQuality, setCurrentQuality] = useState(-1)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<{ detail: string; kind?: PlaybackFailureKind } | null>(null)
   const [buffering, setBuffering] = useState(false)
   const bufferingTimerRef = useRef<number>(0)
   const [currentBitrate, setCurrentBitrate] = useState(0)
@@ -581,12 +581,13 @@ export default function VideoPlayer({
       }, { once: true })
       video.addEventListener('error', () => {
         const error = video.error
+        if (error && error.code === error.MEDIA_ERR_ABORTED) return
         if ((mode === 'remux' || mode === 'smart_remux') && onRemuxFallback) {
           console.warn('Remux 播放失败，自动降级到 HLS 转码:', error?.message)
           onRemuxFallback()
           return
         }
-        setLoadError(`播放失败: ${error?.message || '未知错误'}`)
+        setLoadError({ detail: `播放失败: ${error?.message || '未知错误'}` })
       }, { once: true })
     } else if (Hls.isSupported()) {
       const hls = new Hls({
@@ -641,28 +642,42 @@ export default function VideoPlayer({
         if (estimate > 0) setBandwidthEstimate(estimate)
       }
       hls.on(Hls.Events.FRAG_LOADED, updateBandwidthEstimate)
+      let lastNetworkRecovery = -Infinity
+      let lastDecodeRecovery = -Infinity
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal) return
-        switch (data.type) {
-          case Hls.ErrorTypes.NETWORK_ERROR:
-            hls.startLoad()
-            break
-          case Hls.ErrorTypes.MEDIA_ERROR:
-            hls.recoverMediaError()
-            break
-          default:
-            setLoadError('转码播放失败，请稍后重试')
-            hls.destroy()
-            break
+        const now = performance.now()
+        const network = data.type === Hls.ErrorTypes.NETWORK_ERROR
+        const decode = data.type === Hls.ErrorTypes.MEDIA_ERROR
+        // Recover a transient error once; repeated fatal errors in the same
+        // 30-second window become actionable instead of spinning indefinitely.
+        if (network && now - lastNetworkRecovery >= 30_000) {
+          lastNetworkRecovery = now
+          hls.startLoad()
+          return
         }
+        if (decode && now - lastDecodeRecovery >= 30_000) {
+          lastDecodeRecovery = now
+          hls.recoverMediaError()
+          return
+        }
+        const kind: PlaybackFailureKind = !navigator.onLine ? 'offline' : network ? 'network' : decode ? 'decode' : 'unknown'
+        setLoadError({ detail: `兼容播放失败（${data.details}）`, kind })
+        hls.destroy()
       })
       hlsRef.current = hls
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.addEventListener('error', () => {
+        const error = video.error
+        if (error && error.code === error.MEDIA_ERR_ABORTED) return
+        setLoadError({ detail: '浏览器原生 HLS 播放失败', kind: !navigator.onLine ? 'offline'
+          : error?.code === 2 ? 'network' : error?.code === 3 ? 'decode' : 'unsupported' })
+      }, { once: true })
       video.src = src
       if (startPosition > 0) video.currentTime = startPosition
       video.play().catch(() => {})
     } else {
-      setLoadError('当前浏览器不支持HLS播放')
+      setLoadError({ detail: '当前浏览器不支持 HLS 播放', kind: 'unsupported' })
     }
 
     return () => {
@@ -1193,7 +1208,7 @@ export default function VideoPlayer({
 
       {loadError && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-[color-mix(in_srgb,var(--nv-player-canvas)_90%,transparent)] p-4 backdrop-blur-sm">
-          <PlaybackFailure detail={loadError} onRetry={onRetry} onBack={onBack} />
+          <PlaybackFailure detail={loadError.detail} kind={loadError.kind} directOnly={mode === 'direct'} onRetry={onRetry} onBack={onBack} />
         </div>
       )}
 

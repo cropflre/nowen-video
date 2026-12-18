@@ -1,19 +1,19 @@
 import { useAuthStore } from '@/stores/auth'
-import { cacheState } from '@/utils/pageCache'
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { aiApi, mediaApi, personApi, streamApi } from '@/api'
 import { useToast } from '@/components/Toast'
-import type { Media, MixedItem, Person, SearchIntent, Series } from '@/types'
+import type { MixedItem, Person, SearchIntent } from '@/types'
 import MediaGrid from '@/components/MediaGrid'
 import Pagination from '@/components/Pagination'
-import { Button, EmptyState, SearchField, Surface, Tag } from '@/components/design-system'
+import LibraryBrowseToolbar from '@/components/library/LibraryBrowseToolbar'
+import { LibraryFilterChip as FilterChip, LibraryFilterGroup as FilterRow } from '@/components/library/LibraryFilterGroups'
+import { Button, EmptyState, Surface, Tag } from '@/components/design-system'
 import {
   ArrowUpDown,
   Calendar,
   Film,
   Search as SearchIcon,
-  SlidersHorizontal,
   Sparkles,
   Star,
   User,
@@ -38,9 +38,6 @@ const YEAR_RANGES = [
   { labelKey: 'search.yearEarlier', min: 0, max: 1999 },
 ]
 
-const SEARCH_BATCH_SIZE = 500
-const SEARCH_FETCH_CONCURRENCY = 4
-const SEARCH_CACHE_TTL = 30_000
 
 type SearchType = '' | 'movie' | 'series'
 type SearchSort = typeof SORT_OPTIONS[number]['value']
@@ -55,45 +52,6 @@ type EffectiveSearch = {
   sort: SearchSort
 }
 
-type SearchUniverse = {
-  media: Media[]
-  series: Series[]
-}
-
-type SearchUniverseCacheEntry = SearchUniverse & {
-  loadedAt: number
-}
-
-const searchUniverseCache = new Map<string, SearchUniverseCacheEntry>()
-const searchUniverseInFlight = new Map<string, Promise<SearchUniverse>>()
-
-function FilterChip({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="nv-button nv-search-filter-chip"
-      data-variant={selected ? 'secondary' : 'ghost'}
-      data-size="sm"
-      aria-pressed={selected}
-    >
-      {children}
-    </button>
-  )
-}
-
-function FilterRow({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
-  return (
-    <div className="nv-search-filter-row flex flex-wrap items-center gap-1.5">
-      <span className="mr-1 inline-flex min-w-20 items-center gap-1.5 text-xs font-medium text-[var(--nv-text-tertiary)]">
-        {icon}
-        {label}
-      </span>
-      <div className="nv-search-filter-options">{children}</div>
-    </div>
-  )
-}
-
 function normalizeIntentType(value?: string): 'movie' | 'series' | undefined {
   const normalized = (value || '').trim().toLowerCase()
   if (normalized === 'movie') return 'movie'
@@ -105,154 +63,12 @@ function normalizeIntentSort(value?: string): SearchSort {
   return SORT_OPTIONS.some((option) => option.value === value) ? value as SearchSort : 'relevance'
 }
 
-function normalizeText(value?: string) {
-  return (value || '').trim().toLocaleLowerCase()
-}
-
-function includesFold(value: string | undefined, query: string | undefined) {
-  if (!query) return true
-  return normalizeText(value).includes(normalizeText(query))
-}
-
-function getMixedTitle(item: MixedItem) {
-  return item.type === 'series' ? item.series?.title || '' : item.media?.title || ''
-}
-
-function getMixedOrigTitle(item: MixedItem) {
-  return item.type === 'series' ? item.series?.orig_title || '' : item.media?.orig_title || ''
-}
-
-function getMixedGenres(item: MixedItem) {
-  return item.type === 'series' ? item.series?.genres || '' : item.media?.genres || ''
-}
-
-function getMixedYear(item: MixedItem) {
-  return item.type === 'series' ? item.series?.year || 0 : item.media?.year || 0
-}
-
-function getMixedRating(item: MixedItem) {
-  return item.type === 'series' ? item.series?.rating || 0 : item.media?.rating || 0
-}
-
-function getMixedCreatedAt(item: MixedItem) {
-  return item.type === 'series' ? item.series?.created_at || '' : item.media?.created_at || ''
-}
-
-function relevanceScore(item: MixedItem, query: string) {
-  const needle = normalizeText(query)
-  const title = normalizeText(getMixedTitle(item))
-  const origTitle = normalizeText(getMixedOrigTitle(item))
-  const genres = normalizeText(getMixedGenres(item))
-
-  if (title === needle) return 100
-  if (origTitle === needle) return 95
-  if (title.startsWith(needle)) return 85
-  if (origTitle.startsWith(needle)) return 80
-  if (title.includes(needle)) return 70
-  if (origTitle.includes(needle)) return 65
-  if (genres.includes(needle)) return 40
-  return 0
-}
-
-function uniqueById<T extends { id: string }>(items: T[]) {
-  const seen = new Set<string>()
-  return items.filter((item) => {
-    if (!item.id || seen.has(item.id)) return false
-    seen.add(item.id)
-    return true
-  })
-}
-
-async function loadSearchUniverse(rawQuery: string): Promise<SearchUniverse> {
-  const query = rawQuery.trim()
-  // Logging back into the same account can follow a library permission change.
-  const epoch = cacheState.epoch
-  const { user } = useAuthStore.getState()
-  const cacheKey = `${epoch}:${user?.id || 'guest'}:${user?.role || 'guest'}:${normalizeText(query)}`
-  const cached = searchUniverseCache.get(cacheKey)
-  if (cached && Date.now() - cached.loadedAt <= SEARCH_CACHE_TTL) {
-    return { media: cached.media, series: cached.series }
-  }
-
-  const existing = searchUniverseInFlight.get(cacheKey)
-  if (existing) return existing
-
-  const promise = (async () => {
-    const first = await mediaApi.searchMixed(query, 1, SEARCH_BATCH_SIZE)
-    const media = [...(first.data.media || [])]
-    const series = [...(first.data.series || [])]
-    const mediaPages = Math.ceil((first.data.media_total || 0) / SEARCH_BATCH_SIZE)
-    const seriesPages = Math.ceil((first.data.series_total || 0) / SEARCH_BATCH_SIZE)
-    const totalPages = Math.max(1, mediaPages, seriesPages)
-
-    if (totalPages > 1) {
-      const remainingPages = Array.from({ length: totalPages - 1 }, (_, index) => index + 2)
-      for (let index = 0; index < remainingPages.length; index += SEARCH_FETCH_CONCURRENCY) {
-        const batch = remainingPages.slice(index, index + SEARCH_FETCH_CONCURRENCY)
-        const responses = await Promise.all(batch.map((page) => mediaApi.searchMixed(query, page, SEARCH_BATCH_SIZE)))
-        for (const response of responses) {
-          media.push(...(response.data.media || []))
-          series.push(...(response.data.series || []))
-        }
-      }
-    }
-
-    const result = {
-      media: uniqueById(media.filter((item) => item.media_type !== 'episode')),
-      series: uniqueById(series),
-    }
-    if (epoch !== cacheState.epoch) return { media: [], series: [] }
-    searchUniverseCache.set(cacheKey, { ...result, loadedAt: Date.now() })
-    return result
-  })().finally(() => {
-    searchUniverseInFlight.delete(cacheKey)
-  })
-
-  searchUniverseInFlight.set(cacheKey, promise)
-  return promise
-}
-
-function applySearchCriteria(universe: SearchUniverse, criteria: EffectiveSearch) {
-  let items: MixedItem[] = [
-    ...universe.media.map((media) => ({ type: 'movie' as const, media })),
-    ...universe.series.map((series) => ({ type: 'series' as const, series })),
-  ]
-
-  if (criteria.type) items = items.filter((item) => item.type === criteria.type)
-  if (criteria.genre) items = items.filter((item) => includesFold(getMixedGenres(item), criteria.genre))
-  if (criteria.yearMin) items = items.filter((item) => getMixedYear(item) >= criteria.yearMin!)
-  if (criteria.yearMax) items = items.filter((item) => getMixedYear(item) <= criteria.yearMax!)
-  if (criteria.minRating > 0) items = items.filter((item) => getMixedRating(item) >= criteria.minRating)
-
-  items.sort((left, right) => {
-    if (criteria.sort === 'rating_desc') {
-      return getMixedRating(right) - getMixedRating(left) || getMixedYear(right) - getMixedYear(left)
-    }
-    if (criteria.sort === 'year_desc') {
-      return getMixedYear(right) - getMixedYear(left) || getMixedRating(right) - getMixedRating(left)
-    }
-    if (criteria.sort === 'year_asc') {
-      return getMixedYear(left) - getMixedYear(right) || getMixedRating(right) - getMixedRating(left)
-    }
-    if (criteria.sort === 'title_asc') {
-      return getMixedTitle(left).localeCompare(getMixedTitle(right), undefined, { numeric: true, sensitivity: 'base' })
-    }
-
-    const relevance = relevanceScore(right, criteria.query) - relevanceScore(left, criteria.query)
-    if (relevance !== 0) return relevance
-    const rating = getMixedRating(right) - getMixedRating(left)
-    if (rating !== 0) return rating
-    return new Date(getMixedCreatedAt(right)).getTime() - new Date(getMixedCreatedAt(left)).getTime()
-  })
-
-  return items
-}
-
 export default function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const toast = useToast()
   const toastRef = useRef(toast)
   const { t } = useTranslation()
+  const userId = useAuthStore((state) => state.user?.id)
 
   useEffect(() => { toastRef.current = toast }, [toast])
 
@@ -282,7 +98,6 @@ export default function SearchPage() {
   const [aiState, setAiState] = useState<{ sourceQuery: string; intent: SearchIntent } | null>(null)
   const [aiLoadingQuery, setAiLoadingQuery] = useState<string | null>(null)
   const aiRequestRef = useRef(0)
-  const searchRequestRef = useRef(0)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   const updateUrl = useCallback((changes: Record<string, string | null>, resetPage = true) => {
@@ -344,7 +159,8 @@ export default function SearchPage() {
     searchInputRef.current?.focus()
   }
 
-  const hasActiveFilters = filterType !== '' || sortBy !== 'relevance' || yearRange.min > 0 || yearRange.max > 0 || minRating > 0
+  const filterCount = [filterType !== '', sortBy !== 'relevance', yearRange.min > 0 || yearRange.max > 0, minRating > 0].filter(Boolean).length
+  const hasActiveFilters = filterCount > 0
   const validAiIntent = aiState?.sourceQuery === query && aiState.intent.parsed ? aiState.intent : null
   const aiLoading = aiLoadingQuery === query
 
@@ -380,7 +196,7 @@ export default function SearchPage() {
     const useAiStructure = !!validAiIntent && !hasActiveFilters
     const aiQuery = validAiIntent?.query?.trim()
     return {
-      query: aiQuery || query,
+      query: (useAiStructure ? aiQuery : undefined) || query,
       type: filterType || (useAiStructure ? normalizeIntentType(validAiIntent?.media_type) : undefined),
       genre: useAiStructure ? validAiIntent?.genre?.trim() || undefined : undefined,
       yearMin: yearRange.min || (useAiStructure && validAiIntent?.year_min ? validAiIntent.year_min : undefined),
@@ -391,52 +207,46 @@ export default function SearchPage() {
   }, [filterType, hasActiveFilters, minRating, query, sortBy, validAiIntent, yearRange.max, yearRange.min])
 
   useEffect(() => {
-    const requestId = ++searchRequestRef.current
+    let active = true
+    setPeople([])
+    if (query && page === 1 && effectiveSearch.query) {
+      void personApi.search(effectiveSearch.query, 10).then(({ data }) => {
+        if (active) setPeople(data.data || [])
+      }).catch(() => {})
+    }
+    return () => { active = false }
+  }, [query, page, effectiveSearch.query, userId])
+
+  useEffect(() => {
+    const controller = new AbortController()
     setSearchError(false)
+    setResults([])
+    setTotal(0)
     if (!query || !effectiveSearch.query) {
-      setResults([])
-      setPeople([])
-      setTotal(0)
       setLoading(false)
-      return
+      return () => controller.abort()
     }
 
     setLoading(true)
-    setResults([])
-    setPeople([])
-    setTotal(0)
-
-    const peoplePromise = page === 1
-      ? personApi.search(effectiveSearch.query, 10).catch(() => null)
-      : Promise.resolve(null)
-
-    Promise.all([
-      loadSearchUniverse(effectiveSearch.query),
-      peoplePromise,
-    ])
-      .then(([universe, peopleResponse]) => {
-        if (searchRequestRef.current !== requestId) return
-        const filtered = applySearchCriteria(universe, effectiveSearch)
-        const start = Math.max(0, (page - 1) * size)
-        setResults(filtered.slice(start, start + size))
-        setTotal(filtered.length)
-        setPeople(peopleResponse?.data.data || [])
-      })
-      .catch(() => {
-        if (searchRequestRef.current !== requestId) return
-        setResults([])
-        setPeople([])
-        setTotal(0)
-        setSearchError(true)
-      })
-      .finally(() => {
-        if (searchRequestRef.current === requestId) setLoading(false)
-      })
-
-    return () => {
-      if (searchRequestRef.current === requestId) searchRequestRef.current += 1
-    }
-  }, [effectiveSearch, page, query, size, searchAttempt])
+    const mode = effectiveSearch.sort
+    const sort = mode === 'relevance' ? 'relevance' : mode.startsWith('year') ? 'year' : mode.startsWith('title') ? 'title' : 'rating'
+    void mediaApi.listMixed({
+      q: effectiveSearch.query, page, size, sort,
+      order: mode.endsWith('_asc') ? 'asc' : 'desc',
+      type: effectiveSearch.type, genre: effectiveSearch.genre,
+      year_from: effectiveSearch.yearMin, year_to: effectiveSearch.yearMax,
+      min_rating: effectiveSearch.minRating || undefined,
+    }, controller.signal).then(({ data }) => {
+      if (controller.signal.aborted) return
+      setResults(data.data || [])
+      setTotal(data.total || 0)
+    }).catch(() => {
+      if (!controller.signal.aborted) setSearchError(true)
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false)
+    })
+    return () => controller.abort()
+  }, [effectiveSearch, page, query, size, searchAttempt, userId])
 
   const totalPages = Math.max(1, Math.ceil(total / size))
   useEffect(() => {
@@ -460,56 +270,33 @@ export default function SearchPage() {
 
   return (
     <div className="nv-section-stack nv-library-page nv-search-page">
-      <header className="nv-search-workspace-header">
-        <form className="nv-search-workspace-form" role="search" onSubmit={submitSearch}>
-          <div className="nv-search-workspace-field-wrap">
-            <SearchField
-              ref={searchInputRef}
-              value={draftQuery}
-              onChange={(event) => setDraftQuery(event.target.value)}
-              placeholder="搜索片名、原名、番号、剧集或演员"
-              aria-label="搜索媒体库"
-              enterKeyHint="search"
-              autoComplete="off"
-              wrapperClassName="nv-search-workspace-field"
-            />
-            {draftQuery.length > 0 ? (
-              <Button type="button" variant="ghost" iconOnly className="nv-search-clear" onClick={clearSearch} aria-label="清空搜索">
-                <X size={16} aria-hidden="true" />
-              </Button>
-            ) : <span className="nv-search-shortcut" aria-hidden="true">/</span>}
-          </div>
-
-          <Button type="submit" variant="primary" size="md" disabled={!draftQuery.trim()} aria-busy={loading || undefined}>
-            <SearchIcon size={15} aria-hidden="true" />
-            搜索
+      <LibraryBrowseToolbar
+        search={draftQuery} onSearch={setDraftQuery} onSubmit={submitSearch}
+        searchInputRef={searchInputRef} searchLabel="搜索媒体库"
+        searchPlaceholder="搜索片名、原名、番号、剧集或演员"
+        filtersOpen={showFilters} filterCount={filterCount} filterPanelId="search-filter-panel"
+        onToggleFilters={() => setShowFilters(value => !value)}
+        searchAction={draftQuery.length > 0 ? (
+          <Button type="button" variant="ghost" iconOnly className="nv-search-clear" onClick={clearSearch} aria-label="清空搜索">
+            <X size={14} aria-hidden="true" />
           </Button>
-
-          <Button
-            type="button"
-            variant={showFilters || hasActiveFilters ? 'secondary' : 'ghost'}
-            size="md"
-            onClick={() => setShowFilters((value) => !value)}
-            aria-expanded={showFilters}
-            aria-controls="search-filter-panel"
-          >
-            <SlidersHorizontal size={15} aria-hidden="true" />
-            筛选
-            {hasActiveFilters && <span className="nv-search-filter-dot" aria-label="已启用筛选" />}
+        ) : <kbd className="nv-search-shortcut" aria-hidden="true">/</kbd>}
+        submitAction={(
+          <Button type="submit" variant="secondary" size="sm" disabled={!draftQuery.trim()} aria-busy={loading || undefined}>
+            <SearchIcon size={14} aria-hidden="true" />搜索
           </Button>
-        </form>
-
-        <div className="nv-search-workspace-summary" aria-live="polite">
-          <span className="nv-search-summary-text">{resultSummary}</span>
-          {searched && !loading && hasAnyResults && (
-            <span className="nv-search-result-context">第 {page} / {totalPages} 页</span>
-          )}
-        </div>
-      </header>
+        )}
+      />
+      <div className="nv-search-workspace-summary" aria-live="polite">
+        <span className="nv-search-summary-text">{resultSummary}</span>
+        {searched && !loading && hasAnyResults && (
+          <span className="nv-search-result-context">第 {page} / {totalPages} 页</span>
+        )}
+      </div>
 
       {showFilters && (
-        <Surface id="search-filter-panel" className="nv-search-filter-panel space-y-3 p-3 sm:p-4">
-          <FilterRow icon={<Film size={13} aria-hidden="true" />} label={`${t('search.type')}:`}>
+        <Surface variant="glass" id="search-filter-panel" className="space-y-2.5 p-3 sm:p-4">
+          <FilterRow icon={<Film size={13} aria-hidden="true" />} label={t('search.type')}>
             {[
               { value: '' as SearchType, label: t('search.typeAll') },
               { value: 'movie' as SearchType, label: t('search.typeMovie') },
@@ -521,7 +308,7 @@ export default function SearchPage() {
             ))}
           </FilterRow>
 
-          <FilterRow icon={<Calendar size={13} aria-hidden="true" />} label={`${t('search.year')}:`}>
+          <FilterRow icon={<Calendar size={13} aria-hidden="true" />} label={t('search.year')}>
             {YEAR_RANGES.map((range) => (
               <FilterChip
                 key={range.labelKey || `${range.min}-${range.max}`}
@@ -536,7 +323,7 @@ export default function SearchPage() {
             ))}
           </FilterRow>
 
-          <FilterRow icon={<Star size={13} aria-hidden="true" />} label={`${t('search.minRating')}:`}>
+          <FilterRow icon={<Star size={13} aria-hidden="true" />} label={t('search.minRating')}>
             {[0, 6, 7, 8, 9].map((rating) => (
               <FilterChip key={rating} selected={minRating === rating} onClick={() => updateUrl({ rating: rating > 0 ? String(rating) : null })}>
                 {rating === 0 ? t('search.ratingAll') : `≥${rating}分`}
@@ -544,7 +331,7 @@ export default function SearchPage() {
             ))}
           </FilterRow>
 
-          <FilterRow icon={<ArrowUpDown size={13} aria-hidden="true" />} label={`${t('search.sort')}:`}>
+          <FilterRow icon={<ArrowUpDown size={13} aria-hidden="true" />} label={t('search.sort')}>
             {SORT_OPTIONS.map((option) => (
               <FilterChip key={option.value} selected={sortBy === option.value} onClick={() => updateUrl({ sort: option.value === 'relevance' ? null : option.value })}>
                 {t(option.labelKey)}
@@ -553,10 +340,11 @@ export default function SearchPage() {
           </FilterRow>
 
           {hasActiveFilters && (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              <X size={14} aria-hidden="true" />
-              {t('search.clearFilters')}
-            </Button>
+            <div className="flex justify-end border-t border-[var(--nv-border-subtle)] pt-2.5">
+              <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+                <X size={14} aria-hidden="true" />{t('search.clearFilters')}
+              </Button>
+            </div>
           )}
         </Surface>
       )}

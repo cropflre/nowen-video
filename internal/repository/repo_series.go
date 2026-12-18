@@ -80,13 +80,17 @@ func (r *SeriesRepo) CountByLibrary(libraryID string) (int64, error) {
 	return count, err
 }
 
-func (r *SeriesRepo) ListAll(libraryID string) ([]model.Series, error) {
-	var series []model.Series
-	query := r.db.Where("episode_count > 0")
+func (r *SeriesRepo) CatalogQuery(libraryID string) *gorm.DB {
+	query := r.db.Model(&model.Series{}).Where("episode_count > 0")
 	if libraryID != "" {
 		query = query.Where("library_id = ?", libraryID)
 	}
-	err := query.Order("created_at DESC").Find(&series).Error
+	return query.Session(&gorm.Session{})
+}
+
+func (r *SeriesRepo) ListAll(libraryID string) ([]model.Series, error) {
+	var series []model.Series
+	err := r.CatalogQuery(libraryID).Order("created_at DESC, id ASC").Find(&series).Error
 	return series, err
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 import { libraryApi } from '@/api'
 import LibraryManager from '@/components/LibraryManager'
+import LibraryHealthPanel from './LibraryHealthPanel'
 import { Button } from '@/components/design-system'
 import { useWebSocket, WS_EVENTS, type ScanPhaseData, type ScanProgressData, type ScrapeProgressData } from '@/hooks/useWebSocket'
 import type { Library } from '@/types'
@@ -142,15 +143,18 @@ export default function AdminLibraries({ onCountChange }: { onCountChange?: (cou
   }
 
   return (
-    <LibraryManager
-      libraries={libraries}
-      setLibraries={setLibraries}
-      scanning={scanning}
-      setScanning={setScanning}
-      scanProgress={scanProgress}
-      scrapeProgress={scrapeProgress}
-      scanPhase={scanPhase}
-      scanFailures={scanFailures}
-    />
+    <div className="space-y-4">
+      <LibraryHealthPanel libraries={libraries} />
+      <LibraryManager
+        libraries={libraries}
+        setLibraries={setLibraries}
+        scanning={scanning}
+        setScanning={setScanning}
+        scanProgress={scanProgress}
+        scrapeProgress={scrapeProgress}
+        scanPhase={scanPhase}
+        scanFailures={scanFailures}
+      />
+    </div>
   )
 }

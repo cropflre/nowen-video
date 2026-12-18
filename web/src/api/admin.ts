@@ -23,8 +23,22 @@ import type {
   InviteCode,
 } from '@/types'
 
+export type LibraryHealthIssue = 'missing_year' | 'missing_chinese_title' | 'missing_poster' | 'incomplete_metadata' | 'broken_collection'
+export type LibraryHealthReport = {
+  data: { id: string; library_id: string; kind: 'movie' | 'series'; title: string; year: number; issues: LibraryHealthIssue[] }[]
+  total: number
+  checked: number
+  affected: number
+  counts: Record<LibraryHealthIssue, number>
+  page: number
+  size: number
+}
+
 // ==================== 管理 ====================
 export const adminApi = {
+  libraryHealth: (params: { library_id?: string; issue?: LibraryHealthIssue; page: number }, signal?: AbortSignal) =>
+    api.get<LibraryHealthReport>('/admin/library-health', { params, signal }),
+
   listUsers: () =>
     api.get<ListResponse<User>>('/admin/users'),
 

@@ -39,20 +39,81 @@ func (r *MovieCollectionRepo) collectionQuery() *gorm.DB {
 	if r.visibleMedia == nil {
 		return r.db
 	}
-	members := r.visibleMedia.Model(&model.Media{}).Where("collection_id <> ''").
-		Select(`collection_id, COUNT(*) AS file_count,
-			COUNT(DISTINCT COALESCE(NULLIF(work_key, ''), NULLIF(version_group, ''), id)) AS media_count,
-			MIN(NULLIF(year, 0)) AS first_year, MAX(NULLIF(year, 0)) AS last_year,
-			MIN(NULLIF(poster_path, '')) AS poster_path`).
-		Group("collection_id")
+	return r.groupedCollectionQuery(false, 0)
+}
+
+// LibraryCollection is a read-only projection of a collection in one library.
+// The same collection ID can appear in more than one library without merging counts.
+type LibraryCollection struct {
+	model.MovieCollection `gorm:"embedded"`
+	LibraryID             string   `json:"library_id"`
+	Genres                []string `json:"genres,omitempty" gorm:"-"`
+}
+
+func (r *MovieCollectionRepo) groupedCollectionQuery(byLibrary bool, decade int) *gorm.DB {
+	group, identity, libraryColumn := "collection_id", "collection_id", ""
+	members := r.mediaQuery().Model(&model.Media{}).Where("collection_id <> ''")
+	if byLibrary {
+		group, identity, libraryColumn = "collection_id, library_id", "collection_id, library_id", ", v.library_id, v.top_rating, v.first_year, v.last_year"
+		members = members.Where("library_id IN (?)", r.db.Model(&model.Library{}).Select("id"))
+	}
+	members = members.Select(identity + `, COUNT(*) AS file_count,
+		COUNT(DISTINCT COALESCE(NULLIF(work_key, ''), NULLIF(version_group, ''), id)) AS media_count,
+		MIN(NULLIF(year, 0)) AS first_year, MAX(NULLIF(year, 0)) AS last_year, MAX(NULLIF(rating, 0)) AS top_rating,
+		MIN(NULLIF(poster_path, '')) AS poster_path`).Group(group)
+	if decade > 0 {
+		// Qualify the group by at least one real film in the decade, but
+		// keep the counts and artwork based on all visible members.
+		members = members.Having("MAX(CASE WHEN year BETWEEN ? AND ? THEN 1 ELSE 0 END) = 1", decade, decade+9)
+	}
 	collections := r.db.Model(&model.MovieCollection{}).Omit("media_count", "file_count", "poster_path", "year_range")
 	visible := r.db.Table("(?) AS c", collections).Joins("JOIN (?) v ON c.id = v.collection_id", members).
-		Select(`c.*,
-			v.media_count, v.file_count, v.poster_path,
+		Select(`c.*, v.media_count, v.file_count, v.poster_path,
 			CASE WHEN v.first_year = v.last_year THEN CAST(v.first_year AS TEXT)
-			ELSE v.first_year || '-' || v.last_year END AS year_range`)
+			ELSE v.first_year || '-' || v.last_year END AS year_range` + libraryColumn)
 	// 元数据系列需要本库可见的至少两部不同影片才展示；旧版/手动合集保持原行为。
 	return r.db.Table("(?) AS movie_collections", visible).Where(metadataThresholdSQL)
+}
+
+// ListLibraryCollections groups visible members before sorting and paginating.
+// Page zero returns candidates for localized name search before pagination.
+func (r *MovieCollectionRepo) ListLibraryCollections(page, size, decade, minCount int, sortKey string) ([]LibraryCollection, int64, error) {
+	rows := make([]LibraryCollection, 0)
+	query := r.groupedCollectionQuery(true, decade)
+	if minCount > 0 {
+		query = query.Where("media_count >= ?", minCount)
+	}
+	var total int64
+	if page > 0 {
+		if err := query.Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
+		query = query.Offset((page - 1) * size).Limit(size)
+	}
+	order := "created_at DESC"
+	switch sortKey {
+	case "rating_desc":
+		order = "top_rating DESC"
+	case "year_desc":
+		order = "last_year DESC"
+	case "year_asc":
+		order = "first_year IS NULL, first_year ASC"
+	}
+	err := query.Order(order + ", id ASC, library_id ASC").Scan(&rows).Error
+	if page == 0 {
+		total = int64(len(rows))
+	}
+	return rows, total, err
+}
+
+// ListLibraryTitleMetadata includes the library so a title alias cannot be
+// inferred from movies in a different library, even for a shared collection ID.
+func (r *MovieCollectionRepo) ListLibraryTitleMetadata(ids []string) ([]model.Media, error) {
+	var rows []model.Media
+	err := r.mediaQuery().Model(&model.Media{}).
+		Select("library_id", "collection_id", "title", "orig_title", "tmdb_id", "version_group").
+		Where("collection_id IN ?", ids).Find(&rows).Error
+	return rows, err
 }
 
 const metadataThresholdSQL = "(COALESCE(source, '') NOT IN ('tmdb', 'nfo_set', 'bangumi') OR media_count >= 2)"
@@ -64,6 +125,15 @@ func (r *MovieCollectionRepo) ListTitleMetadata(ids []string) ([]model.Media, er
 		Select("collection_id", "title", "orig_title", "tmdb_id", "version_group").
 		Where("collection_id IN ?", ids).Find(&media).Error
 	return media, err
+}
+
+// ListLibraryGenreMetadata only reads tagged films in the existing catalog scope.
+func (r *MovieCollectionRepo) ListLibraryGenreMetadata(ids []string) ([]model.Media, error) {
+	var rows []model.Media
+	err := r.mediaQuery().Model(&model.Media{}).
+		Select("id", "library_id", "collection_id", "work_key", "version_group", "genres").
+		Where("collection_id IN ? AND genres <> ''", ids).Find(&rows).Error
+	return rows, err
 }
 
 // Create 创建合集

@@ -33,13 +33,13 @@ func TestAdaptiveWebPlaybackFallbackContract(t *testing.T) {
 		"remux: 1",
 		"smart_remux: 2",
 		"hls: 3",
-		"const MAX_NETWORK_RETRIES = 1",
-		"networkRetryCountRef",
+		"const MAX_SAME_SOURCE_RETRIES = 1",
+		"sameSourceRetryCountRef",
 		"analysis.errorType === 'aborted'",
 		"analysis.suggestedFallback === 'retry'",
-		"supportsDirect: nextDirect",
-		"supportsRemux: nextRemux",
-		"forceTranscode: nextForceTranscode",
+		"supportsDirect: false",
+		"supportsRemux: false",
+		"forceTranscode: true",
 		"failedModesRef.current.has(to)",
 		"PLAYBACK_MODE_RANK[to] <= PLAYBACK_MODE_RANK[from]",
 		"setResumePosition(position)",
@@ -50,6 +50,16 @@ func TestAdaptiveWebPlaybackFallbackContract(t *testing.T) {
 		"initialPlan?: PlaybackPlan",
 		"streamApi.getPlaybackPlan",
 	)
+
+	// Direct failures must stay in the same-source branch and return
+	// before requesting another plan, even when the original format fails.
+	directRetry := strings.Index(adaptive, "if (from === 'direct' || analysis.suggestedFallback === 'retry')")
+	fallbackPlan := strings.Index(adaptive, "await streamApi.getPlaybackPlan")
+	if directRetry < 0 || fallbackPlan <= directRetry ||
+		!strings.Contains(adaptive[directRetry:fallbackPlan], "setTerminalError") ||
+		!strings.Contains(adaptive[directRetry:fallbackPlan], "return\n    }") {
+		t.Fatal("direct playback must retry or report failure before the compatibility planner")
+	}
 
 	for _, forbidden := range []string{
 		"container: 'mkv'",

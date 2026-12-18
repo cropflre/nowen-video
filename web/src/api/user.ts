@@ -85,8 +85,8 @@ export const userApi = {
     return response
   },
 
-  getProgress: (mediaId: string) =>
-    api.get<{ data: import('@/types').WatchHistory | null }>(`/users/me/progress/${mediaId}`),
+  getProgress: (mediaId: string, options?: { timeout?: number; signal?: AbortSignal }) =>
+    api.get<{ data: import('@/types').WatchHistory | null }>(`/users/me/progress/${mediaId}`, options),
 
   history: (page = 1, size = 20) =>
     api.get<PaginatedResponse<WatchHistory>>('/users/me/history', { params: { page, size } }),

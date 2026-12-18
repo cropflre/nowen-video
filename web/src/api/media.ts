@@ -43,13 +43,17 @@ export const mediaApi = {
     library_id?: string
     type?: 'movie' | 'series'
     genre?: string
+    genres?: string
+    country?: string
+    min_rating?: number
+    facets?: 1
     q?: string
     year_from?: number
     year_to?: number
-    sort?: 'added' | 'title' | 'year' | 'rating'
+    sort?: 'added' | 'title' | 'year' | 'rating' | 'relevance'
     order?: 'asc' | 'desc'
-  }) =>
-    api.get<PaginatedResponse<MixedItem> & { movie_count: number; series_count: number }>('/media/mixed', { params }),
+  }, signal?: AbortSignal) =>
+    api.get<PaginatedResponse<MixedItem> & { movie_count: number; series_count: number; facets?: { genres: string[]; countries: string[]; total: number; series_count: number } | null }>('/media/mixed', { params, signal }),
 
   continueWatching: (limit = 10, catalog?: 'home') =>
     api.get<ListResponse<WatchHistory>>('/media/continue', { params: { limit, catalog } }),
@@ -108,6 +112,10 @@ export const personApi = {
 
 // ==================== 电影系列合集 ====================
 export const collectionApi = {
+  /** Read-only cards grouped by source library, with per-library counts. */
+  listByLibrary: (params: { page: number; size: number; library_id?: string; keyword?: string; decade?: number; min_count?: number; sort?: string; locale?: string; include_genres?: 1 }) =>
+    api.get<{ data: (import('@/types').MovieCollection & { library_id: string })[]; total: number }>('/collections', { params: { ...params, scope: 'library' } }),
+
   /** 获取电影所属的合集 */
   getMediaCollection: (mediaId: string) =>
     api.get<{ data: import('@/types').CollectionWithMedia | null }>(`/media/${mediaId}/collection`),

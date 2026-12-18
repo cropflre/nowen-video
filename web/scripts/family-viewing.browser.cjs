@@ -147,6 +147,109 @@ let browser;
   await dialog.getByRole('tab',{name,exact:true}).click();
   return dialog;
  }
+ if (process.env.SEARCH_CHINESE_TITLES_ONLY) {
+  for (const mobile of [false,true]) {
+   const {ctx,page,errors}=await setup({mobile});
+   const queries=[];
+   let personReply=false;
+   await page.route('**/api/persons/search?**',async route=>{
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    personReply=true;
+    await route.fulfill({json:{data:[{id:'search-person',name:'示例演员'}]}});
+   });
+   await page.route('**/api/media/mixed?**',route=>{
+    const q=new URL(route.request().url()).searchParams;
+    queries.push({query:q.get('q'),page:q.get('page'),size:q.get('size'),sort:q.get('sort')});
+    const data=q.get('page')==='2' ? [{type:'movie',media:{...movie,id:'page2',title:'第二页示例'}}] : [
+      {type:'movie',media:{...movie,title:'夏の旅',orig_title:'Summer Journey / 夏日旅程'}},
+      {type:'movie',media:{...movie,id:'movie-2',title:'海辺の宿',orig_title:'Seaside Inn'}},
+      {type:'series',series:{id:'search-show',title:'お茶の時間',orig_title:'Tea Time ｜ 午后茶会',poster_path:'fixture.jpg',year:2024,rating:7}},
+    ];
+    return route.fulfill({json:{data,total:65}});
+   });
+   await page.goto(base+'/search?q='+encodeURIComponent('旅'));
+   for (const [name,href] of [['夏日旅程','/media/movie-1'],['海辺の宿','/media/movie-2'],['午后茶会','/series/search-show']]) {
+    await page.locator('.nv-media-card').getByText(name,{exact:true}).waitFor({state:'visible'});
+    assert.equal(await page.getByRole('link',{name:'查看 '+name+' 详情',exact:true}).getAttribute('href'),href);
+   }
+   assert.equal(await page.locator('.nv-media-card').getByText('夏の旅',{exact:true}).count(),0);
+   assert.equal(personReply,false,'media should render without waiting for person lookup');
+   assert.ok(queries.length > 0 && queries.every(x=>x.query==='旅'&&x.page==='1'&&x.size==='30'&&x.sort==='relevance'));
+   await visible(page,'示例演员');
+   await page.goto(base+'/search?q='+encodeURIComponent('旅')+'&page=2');
+   await visible(page,'第二页示例');
+   assert.ok(queries.some(x=>x.page==='2'&&x.size==='30'));
+   assert.ok(!queries.some(x=>x.page==='3'));
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+  }
+  console.log('PASS: desktop and mobile search use Chinese movie/series aliases and preserve the original when there is no Chinese title');
+  return;
+ }
+ if (process.env.DIRECT_NO_TRANSCODE_ONLY) {
+  const {ctx,page,errors}=await setup();
+  const fallbacks=[];
+  page.on('request',request=>{
+   const p=new URL(request.url()).pathname;
+   if (/\/stream\/[^/]+\/(?:plan|remux|master\.m3u8)$/.test(p) || p==='/api/playback/sessions') fallbacks.push(p);
+  });
+  const video=page.locator('video');
+  const ready=()=>page.waitForFunction(()=>document.querySelector('video')?.readyState>=2 && document.querySelector('video')?.currentTime>=29);
+  async function injectMediaError(code = 3) {
+   const current=await video.elementHandle();
+   await current.evaluate((el,errorCode)=>{
+    Object.defineProperty(el,'error',{configurable:true,value:{code:errorCode,MEDIA_ERR_ABORTED:1,MEDIA_ERR_NETWORK:2,MEDIA_ERR_DECODE:3,MEDIA_ERR_SRC_NOT_SUPPORTED:4}});
+    el.dispatchEvent(new Event('error'));
+   },code);
+   return current;
+  }
+  await page.goto(base+'/play/movie-1');
+  await ready();
+  const initialPlans=fallbacks.splice(0);
+  assert.ok(initialPlans.every(p=>p.endsWith('/plan')));
+  const old=await injectMediaError();
+  await page.waitForFunction(el=>!el.isConnected,old);
+  await old.dispose();
+  await ready();
+  assert.match(await video.getAttribute('src'),/\/direct(?:\?|$)/);
+  assert.deepEqual(fallbacks,[]);
+  await injectMediaError();
+  await visible(page,'暂时无法直接播放');
+  await visible(page,'未自动转码。可以重试直接播放，或返回片库。');
+  await visible(page,'浏览器无法解码这个视频。重试仍失败时，可返回详情页使用已配置的系统播放器（如有此选项）。');
+  await page.getByRole('button',{name:'重试直接播放',exact:true}).click();
+  await ready();
+  assert.match(await video.getAttribute('src'),/\/direct(?:\?|$)/);
+  assert.deepEqual(fallbacks,[]);
+
+  let sourceProbes=0;
+  await page.route('**/api/stream/movie-1/direct*',route=>{
+   if(route.request().headers()['range']==='bytes=0-0'){
+    sourceProbes++;
+    return route.fulfill({status:404,json:{error:'fixture private source path'}});
+   }
+   return route.fallback();
+  });
+  const beforeNetworkError=await injectMediaError(2);
+  await page.waitForFunction(el=>!el.isConnected,beforeNetworkError);
+  await beforeNetworkError.dispose();
+  await ready();
+  await (await injectMediaError(4)).dispose();
+  await visible(page,'服务器暂时无法读取源文件。请检查文件是否仍在原位置、NAS 或网盘是否在线。');
+  assert.equal(sourceProbes,1);
+  assert.equal(await page.getByText('fixture private source path').count(),0);
+  assert.deepEqual(fallbacks,[]);
+
+  await page.route('**/api/users/me/progress/movie-1',route=>route.request().method()==='GET'
+   ? route.fulfill({status:503,json:{error:'fixture history unavailable'}}) : route.fallback());
+  await page.goto(base+'/play/movie-1');
+  await page.waitForFunction(()=>document.querySelector('video')?.readyState>=2);
+  assert.equal(await page.getByText('暂时无法准备这部影片').count(),0);
+  assert.deepEqual(errors,[]);
+  await ctx.close();
+  console.log('PASS: direct decode/network recovery, saved position, one-byte missing-source diagnosis, optional history, and no automatic transcode');
+  return;
+ }
  if(process.env.MPV_SETTINGS_ONLY) {
   const {ctx,page,state,errors}=await setup({admin:true});
   page.setDefaultTimeout(10000);

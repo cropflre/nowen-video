@@ -2116,6 +2116,8 @@ export interface SubExtractProgressData {
 
 /** 电影系列合集 */
 export interface MovieCollection {
+  /** Deduplicated genres from visible members of this library’s collection. */
+  genres?: string[]
   id: string
   name: string
   name_zh?: string

@@ -2,6 +2,8 @@ import type { Media, MixedItem } from '@/types'
 import MediaCard from './MediaCard'
 import { Section } from '@/components/design-system'
 import { MediaGrid as MediaGridLayout } from '@/ui'
+import { useTranslation } from '@/i18n'
+import { getMediaDetailTitles } from '@/utils/mediaDetailTitle'
 
 interface MediaGridProps {
   items?: Media[]
@@ -11,6 +13,8 @@ interface MediaGridProps {
 }
 
 export default function MediaGrid({ items, mixedItems, title, loading }: MediaGridProps) {
+  const { locale } = useTranslation()
+
   if (loading) {
     return (
       <Section title={title}>
@@ -34,10 +38,10 @@ export default function MediaGrid({ items, mixedItems, title, loading }: MediaGr
         <MediaGridLayout>
           {mixedItems.map((item) => {
             if (item.type === 'series' && item.series) {
-              return <MediaCard key={`s-${item.series.id}`} series={item.series} />
+              return <MediaCard key={`s-${item.series.id}`} series={item.series} displayTitle={getMediaDetailTitles(item.series, locale).title} />
             }
             if (item.media) {
-              return <MediaCard key={`m-${item.media.id}`} media={item.media} />
+              return <MediaCard key={`m-${item.media.id}`} media={item.media} displayTitle={getMediaDetailTitles(item.media, locale).title} />
             }
             return null
           })}
@@ -51,7 +55,7 @@ export default function MediaGrid({ items, mixedItems, title, loading }: MediaGr
   return (
     <Section title={title}>
       <MediaGridLayout>
-        {items.map((media) => <MediaCard key={media.id} media={media} />)}
+        {items.map((media) => <MediaCard key={media.id} media={media} displayTitle={getMediaDetailTitles(media, locale).title} />)}
       </MediaGridLayout>
     </Section>
   )

@@ -6,6 +6,7 @@ import { mediaApi, streamApi, seriesApi, userApi, subtitleApi } from '@/api'
 import type { Media, MediaPlayInfo } from '@/types'
 import AdaptiveWebVideoPlayer, { type BrowserPlaybackMode } from '@/components/AdaptiveWebVideoPlayer'
 import WebCodecsPlayerShell from '@/components/WebCodecsPlayerShell'
+import PlaybackFailure, { type PlaybackFailureKind } from '@/components/player/PlaybackFailure'
 import STRMDiagnostics from '@/components/player/STRMDiagnostics'
 import { useToast } from '@/components/Toast'
 import { usePlayerStore } from '@/stores/player'
@@ -65,6 +66,7 @@ export default function PlayerPage() {
   const [accessRevoked, setAccessRevoked] = useState(false)
   const childMode = useAuthStore((state) => state.user?.child_mode ?? false)
   const [loadError, setLoadError] = useState(false)
+  const [loadFailure, setLoadFailure] = useState<{ kind: PlaybackFailureKind; detail: string } | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const isAdmin = useAuthStore((state) => state.user?.role === 'admin')
   const preferredSubtitle = useAuthStore((state) => state.user?.viewing_preferences?.subtitle_language || 'auto')
@@ -147,8 +149,10 @@ export default function PlayerPage() {
   useEffect(() => {
     if (!id) return
     let cancelled = false
+    const progressRequest = new AbortController()
     setLoading(true)
     setLoadError(false)
+    setLoadFailure(null)
     setAccessRevoked(false)
     setMedia(null)
     setPlayInfo(null)
@@ -158,12 +162,14 @@ export default function PlayerPage() {
     clipEndedRef.current = false
     const timeout = window.setTimeout(() => {
       cancelled = true
+      progressRequest.abort()
+      setLoadFailure({ kind: navigator.onLine ? 'timeout' : 'offline', detail: '准备播放超过 30 秒' })
       setLoadError(true)
       setLoading(false)
     }, 30_000)
     Promise.all([
       mediaApi.detail(id), streamApi.getPlayInfo(id),
-      !resume || highlightMode || explicitStart !== undefined ? Promise.resolve(null) : userApi.getProgress(id),
+      !resume || highlightMode || explicitStart !== undefined ? Promise.resolve(null) : userApi.getProgress(id, { timeout: 2_500, signal: progressRequest.signal }).catch(() => null),
     ]).then(([mediaRes, playInfoRes, progressRes]) => {
       if (cancelled) return
       const mediaData = mediaRes.data.data
@@ -176,13 +182,19 @@ export default function PlayerPage() {
           .then((res) => { if (!cancelled) setNextEpisode(res.data.data || null) })
           .catch(() => {})
       }
-    }).catch(() => {
-      if (!cancelled) setLoadError(true)
+    }).catch((error: { response?: { status?: number } }) => {
+      if (cancelled) return
+      const status = error?.response?.status
+      const kind: PlaybackFailureKind = !navigator.onLine ? 'offline'
+        : status === 401 || status === 403 || status === 404 ? 'unavailable'
+          : status && status >= 500 ? 'source' : 'network'
+      setLoadFailure({ kind, detail: status ? `播放准备请求失败（HTTP ${status}）` : '无法读取播放信息' })
+      setLoadError(true)
     }).finally(() => {
       window.clearTimeout(timeout)
       if (!cancelled) setLoading(false)
     })
-    return () => { cancelled = true; window.clearTimeout(timeout) }
+    return () => { cancelled = true; progressRequest.abort(); window.clearTimeout(timeout) }
   }, [clipStart, explicitStart, highlightMode, id, loadAttempt, resume])
 
   useEffect(() => {
@@ -262,6 +274,10 @@ export default function PlayerPage() {
   }, [id, media?.id, needsSubtitleProbe])
 
   if (loadError || childViewing.error) {
+    if (loadFailure && !childViewing.error) {
+      return <PlaybackFailure title="暂时无法准备这部影片" detail={loadFailure.detail} kind={loadFailure.kind} onBack={handleBack}
+        onRetry={() => { setLoadError(false); setLoading(true); setLoadAttempt((value) => value + 1) }} />
+    }
     // 桌面端儿童限时观看：不是死路，给出去网页端继续的办法。
     if (childViewing.nativeChildLimited) {
       return (

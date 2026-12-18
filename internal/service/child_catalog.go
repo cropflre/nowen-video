@@ -136,14 +136,38 @@ type ChildCatalogFilter struct {
 	Query, LibraryID, Genre, Type, Sort, Order string
 	YearMin, YearMax                           int
 	MinRating                                  float64
+	Genres, Country                            string
+	IncludeFacets                              bool
 }
 
 func childFilter(q *gorm.DB, table string, f ChildCatalogFilter) *gorm.DB {
 	if f.LibraryID != "" {
 		q = q.Where(table+".library_id = ?", f.LibraryID)
 	}
-	if f.Query != "" {
-		q = q.Where("("+table+".title LIKE ? OR "+table+".orig_title LIKE ?)", "%"+f.Query+"%", "%"+f.Query+"%")
+	if keyword := strings.TrimSpace(f.Query); keyword != "" {
+		match := "instr(lower(coalesce(" + table + ".title,'')), ?) > 0 OR instr(lower(coalesce(" + table + ".orig_title,'')), ?) > 0 OR instr(lower(coalesce(" + table + ".overview,'')), ?) > 0"
+		keyword = strings.ToLower(keyword)
+		params := []interface{}{keyword, keyword, keyword}
+		if table == "media" {
+			if compact := strings.NewReplacer("-", "", "_", "", " ", "").Replace(keyword); compact != "" {
+				match += " OR instr(replace(replace(replace(lower(coalesce(media.num,'')), '-', ''), '_', ''), ' ', ''), ?) > 0"
+				params = append(params, compact)
+			}
+		}
+		if f.Sort == "relevance" {
+			match += " OR instr(lower(coalesce(" + table + ".genres,'')), ?) > 0"
+			params = append(params, keyword)
+		}
+		q = q.Where("("+match+")", params...)
+	}
+	for _, g := range splitMixedFacet(f.Genres) {
+		q = childExactFacet(q, table+".genres", g)
+	}
+	if f.Country != "" {
+		q = childExactFacet(q, table+".country", f.Country)
+	}
+	if f.YearMin > 0 || f.YearMax > 0 {
+		q = q.Where(table + ".year > 0")
 	}
 	if f.Genre != "" {
 		q = q.Where(table+".genres LIKE ?", "%"+f.Genre+"%")
@@ -159,6 +183,10 @@ func childFilter(q *gorm.DB, table string, f ChildCatalogFilter) *gorm.DB {
 	}
 	return q
 }
+func childExactFacet(q *gorm.DB, column, value string) *gorm.DB {
+	// json_quote escapes embedded quotes before commas become array separators.
+	return q.Where("EXISTS (SELECT 1 FROM json_each('[' || replace(json_quote(coalesce("+column+", '')), ',', char(34) || ',' || char(34)) || ']') AS facet WHERE lower(trim(facet.value)) = ?)", strings.ToLower(value))
+}
 func childSort(f ChildCatalogFilter, prefix string) string {
 	field := "created_at"
 	switch f.Sort {
@@ -173,7 +201,11 @@ func childSort(f ChildCatalogFilter, prefix string) string {
 	if f.Order == "asc" || strings.HasSuffix(f.Sort, "_asc") {
 		direction = "ASC"
 	}
-	return prefix + field + " " + direction + ", " + prefix + "id ASC"
+	order := prefix + field + " " + direction + ", " + prefix + "id ASC"
+	if field == "year" {
+		order = "CASE WHEN " + prefix + "year > 0 THEN 0 ELSE 1 END ASC, " + order
+	}
+	return order
 }
 func (s *ChildCatalog) Media(p ChildPolicy, f ChildCatalogFilter, page, size int) ([]model.Media, int64, error) {
 	q := childFilter(s.MediaQuery(p), "media", f)
@@ -222,12 +254,53 @@ func (s *ChildCatalog) Mixed(p ChildPolicy, f ChildCatalogFilter, page, size int
 		ID   string
 		Kind string
 	}{}
-	err := s.db.Table("(? UNION ALL ?) AS catalog", movies.Select(projection+", 'movie' AS kind"), shows.Select(projection+", 'series' AS kind")).
-		Order(childSort(f, "catalog.")).Limit(size).Offset((page - 1) * size).Find(&rows).Error
+	movieProjection, showProjection := projection+", 'movie' AS kind", projection+", 'series' AS kind"
+	var movieArgs, showArgs []interface{}
+	order := childSort(f, "catalog.")
+	if f.Sort == "relevance" {
+		q := strings.ToLower(strings.TrimSpace(f.Query))
+		rank := " CASE WHEN lower(trim(coalesce(title,''))) = ? THEN 100 WHEN lower(trim(coalesce(orig_title,''))) = ? THEN 95" +
+			" WHEN instr(lower(coalesce(title,'')),?) = 1 THEN 85 WHEN instr(lower(coalesce(orig_title,'')),?) = 1 THEN 80" +
+			" WHEN instr(lower(coalesce(title,'')),?) > 0 THEN 70 WHEN instr(lower(coalesce(orig_title,'')),?) > 0 THEN 65" +
+			" WHEN instr(lower(coalesce(genres,'')),?) > 0 THEN 40 ELSE 25 END AS relevance"
+		rankArgs := []interface{}{q, q, q, q, q, q, q}
+		showProjection += "," + rank
+		showArgs = rankArgs
+		if code := mixedCodeCleaner.Replace(q); code != "" {
+			movieProjection += "," + strings.Replace(rank, "CASE WHEN", "CASE WHEN replace(replace(replace(lower(coalesce(num,'')), '-', ''),'_', ''),' ', '') = ? THEN 120 WHEN", 1)
+			movieArgs = append([]interface{}{code}, rankArgs...)
+		} else {
+			movieProjection += "," + rank
+			movieArgs = rankArgs
+		}
+		order = "catalog.relevance DESC, catalog.rating DESC, catalog.created_at DESC, catalog.kind ASC, catalog.id ASC"
+	}
+	err := s.db.Table("(? UNION ALL ?) AS catalog", movies.Select(movieProjection, movieArgs...), shows.Select(showProjection, showArgs...)).
+		Order(order).Limit(size).Offset((page - 1) * size).Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	result := &MixedListResult{Items: []MixedItem{}, Total: movieCount + seriesCount, MovieCount: int(movieCount), SeriesCount: int(seriesCount)}
+	if f.IncludeFacets {
+		raw := ChildCatalogFilter{LibraryID: f.LibraryID}
+		visibleMovies := childFilter(s.MediaQuery(p), "media", raw).Where("media.media_type <> ?", "episode")
+		visibleShows := childFilter(s.SeriesQuery(p), "series", raw)
+		var moviesN, showsN int64
+		if err := visibleMovies.Count(&moviesN).Error; err != nil {
+			return nil, err
+		}
+		if err := visibleShows.Count(&showsN).Error; err != nil {
+			return nil, err
+		}
+		var movieFacets, showFacets []mixedFacetRow
+		if err := visibleMovies.Distinct("media.genres, media.country").Scan(&movieFacets).Error; err != nil {
+			return nil, err
+		}
+		if err := visibleShows.Distinct("series.genres, series.country").Scan(&showFacets).Error; err != nil {
+			return nil, err
+		}
+		result.Facets = mixedFacets(append(movieFacets, showFacets...), int(moviesN+showsN), int(showsN))
+	}
 	movieIDs, seriesIDs := []string{}, []string{}
 	for _, row := range rows {
 		if row.Kind == "movie" {
