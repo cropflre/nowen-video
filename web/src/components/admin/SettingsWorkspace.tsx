@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import {
   Database,
+  Download,
+  FilePenLine,
   MonitorSmartphone,
   Palette,
   PlayCircle,
@@ -8,8 +10,10 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
+  Info,
   Languages,
   MonitorPlay,
+  Rocket,
   SlidersHorizontal,
   Sparkles,
   Stethoscope,
@@ -25,6 +29,10 @@ import { useAuthStore } from '@/stores/auth'
 import { useTranslation } from '@/i18n'
 import { useServerProfileStore } from '@/stores/serverProfile'
 import { defaultPersonalSection, hasAccountSettings, type SettingsSectionId } from '@/stores/settingsModal'
+
+import NowenVideoAboutPanel from './NowenVideoAboutPanel'
+import MediaRenamePromptPanel from './MediaRenamePromptPanel'
+import NowenClientDownloads from './NowenClientDownloads'
 
 const SystemSettingsContent = lazy(() => import('./SystemSettingsContent'))
 
@@ -52,10 +60,14 @@ const SYSTEM_SECTIONS: SettingsNavItem[] = [
   { id: 'playback', labelKey: 'admin.simple.playback', icon: MonitorPlay, accent: 'var(--color-playful-warm)' },
   { id: 'network', labelKey: 'admin.simple.network', icon: Wifi, accent: '#06b6d4' },
   { id: 'metadata', labelKey: 'admin.simple.metadataScraper', icon: Globe, accent: '#8b5cf6' },
+  { id: 'rename-prompt', labelKey: 'renamePrompt.title', icon: FilePenLine, accent: 'var(--color-primary)' },
   { id: 'jav', labelKey: 'admin.simple.javSources', icon: Database, accent: '#f43f5e' },
   { id: 'translate', labelKey: 'admin.simple.aiTranslate', icon: Languages, accent: '#f97316' },
   { id: 'ai', labelKey: 'admin.simple.aiSettings', icon: Sparkles, accent: '#10b981' },
   { id: 'diagnostics', labelKey: 'admin.simple.diagnostics', icon: Stethoscope, accent: '#0ea5e9' },
+  { id: 'downloads', labelKey: 'about.downloads', icon: Download, accent: 'var(--color-accent)' },
+  { id: 'ecosystem', labelKey: 'admin.simple.ecosystem', icon: Rocket, accent: 'var(--color-primary)' },
+  { id: 'about', labelKey: 'admin.simple.about', icon: Info, accent: 'var(--color-accent)' },
 ]
 
 interface SettingsWorkspaceProps {
@@ -141,6 +153,11 @@ export default function SettingsWorkspace({
     contentRef.current?.scrollTo({ top: 0 })
     activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [activeSection])
+
+  const openLinkedTab = (section: SettingsSectionId) => {
+    onSectionChange(section)
+    requestAnimationFrame(() => activeTab.current?.focus())
+  }
 
   const versionText = serverVersion
     ? (serverVersion.startsWith('v') ? serverVersion : `v${serverVersion}`)
@@ -228,7 +245,13 @@ export default function SettingsWorkspace({
           aria-label={t(activeMeta.labelKey)}
         >
           <div key={activeSection === 'appearance' ? 'viewing' : activeSection} className="nv-settings-content-enter space-y-5">
-            {system ? (
+            {system ? activeSection === 'about' ? (
+              <NowenVideoAboutPanel version={versionText} onOpenEcosystem={() => openLinkedTab('ecosystem')} />
+            ) : activeSection === 'downloads' ? (
+              <NowenClientDownloads />
+            ) : activeSection === 'rename-prompt' ? (
+              <MediaRenamePromptPanel />
+            ) : (
               <Suspense fallback={<div role="status">{t('common.loading')}</div>}>
                 <SystemSettingsContent activeSection={activeSection} onSectionChange={onSectionChange} setLibraryCount={setLibraryCount} />
               </Suspense>

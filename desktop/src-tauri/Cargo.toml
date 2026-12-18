@@ -34,6 +34,7 @@ reqwest = { version = "0.12", features = ["json"] }
 
 dirs = "5.0"
 url = "2.5"
+tempfile = "3"
 
 # Desktop 2.0 唯一正式播放器核心。
 libmpv2 = { version = "4.1", optional = true }
@@ -51,6 +52,7 @@ windows = { version = "0.61", features = [
     "Win32_Graphics_OpenGL",
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
 ] }
 
 [features]

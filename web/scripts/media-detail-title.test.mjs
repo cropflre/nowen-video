@@ -8,14 +8,14 @@ import { build } from 'esbuild'
 
 const temp = await mkdtemp(path.join(tmpdir(), 'nowen-detail-title-'))
 const outfile = path.join(temp, 'title.mjs')
-let getMediaDetailTitles, getCollectionTitle, getCollectionOriginLabel
+let getMediaDetailTitles, getCollectionTitle, getCollectionOriginLabel, getDistinctMediaOutline
 try {
   await build({
     entryPoints: [new URL('../src/utils/mediaDetailTitle.ts', import.meta.url).pathname],
     format: 'esm',
     outfile,
   })
-  ;({ getMediaDetailTitles, getCollectionTitle, getCollectionOriginLabel } = await import(pathToFileURL(outfile).href))
+  ;({ getMediaDetailTitles, getCollectionTitle, getCollectionOriginLabel, getDistinctMediaOutline } = await import(pathToFileURL(outfile).href))
 } finally {
   await rm(temp, { recursive: true, force: true })
 }
@@ -52,6 +52,12 @@ test('episodes and other UI languages keep the existing display', () => {
   assert.equal(getMediaDetailTitles({ ...media, media_type: 'episode' }, 'zh-CN').title, media.title)
 })
 
+test('a series can use stored title aliases without a media_type field', () => {
+  const series = { title: '星空の物語', orig_title: '星空故事／星空の物語' }
+  assert.equal(getMediaDetailTitles(series, 'zh-CN').title, '星空故事')
+  assert.equal(getMediaDetailTitles(series, 'ja-JP').title, series.title)
+})
+
 test('Chinese collection display supports an alias, bilingual names, and original fallback', () => {
   assert.equal(getCollectionTitle({ name: 'Moon Pony', name_zh: '月光小马' }, 'zh-CN'), '月光小马')
   assert.equal(getCollectionTitle({ name: 'Moon Pony', name_zh: '月光小马' }, 'ja-JP'), 'Moon Pony')
@@ -64,4 +70,13 @@ test('existing automatic collections do not display a legacy origin badge', () =
   assert.equal(getCollectionOriginLabel({ auto_matched: true, source: '' }), '')
   assert.equal(getCollectionOriginLabel({ auto_matched: false, source: 'manual' }), '手动创建')
   assert.ok(getCollectionOriginLabel({ auto_matched: true, source: 'bangumi' }))
+})
+
+test('a title, translated alias, complete alias line, or repeated plot is not an outline', () => {
+  const media = { ...movie('月下のポニー 2', '月下小马 2 ／ 月下のポニー 2 | Moon Pony 2'), overview: '小马在月光下遇到了朋友。' }
+  for (const outline of ['月下小马 2', '月下のポニー 2', '  Moon  Pony ２ ', media.orig_title, media.overview, '  ']) {
+    assert.equal(getDistinctMediaOutline({ ...media, outline }), '')
+  }
+  assert.equal(getDistinctMediaOutline({ ...media, outline: '月下小马 2 讲述了主人公面对新的挑战。' }), '月下小马 2 讲述了主人公面对新的挑战。')
+  assert.equal(getDistinctMediaOutline({ ...media, outline: '  两位好友在月光下重逢。  ' }), '两位好友在月光下重逢。')
 })

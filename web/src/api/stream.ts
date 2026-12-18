@@ -268,6 +268,31 @@ function playbackSessionEndpoint(sessionId: string, suffix = ''): string {
 }
 
 export const streamApi = {
+  helperOnline: async (code: string) => {
+    const { data } = await api.post<{ online: boolean }>('/player-helper/status', { code }, { timeout: 5000 })
+    return data.online === true
+  },
+
+  launchSystemHelper: async (id: string, code: string, signal: AbortSignal) => {
+    const { data } = await api.post<{ started: boolean }>(`/stream/${encodeURIComponent(id)}/player-helper`,
+      { player: 'system', language: 'auto', code }, { signal, timeout: 25000 })
+    return data.started === true
+  },
+
+  systemPlayerUrl: async (id: string, signal: AbortSignal) => {
+    const path = `/stream/${encodeURIComponent(id)}`
+    const { data, config } = await api.post<{ ticket: string }>(path + '/system-player', {}, { signal, timeout: 10000 })
+    const base = new URL(config.baseURL || '/api', window.location.origin)
+    if (!/^https?:$/.test(base.protocol) || base.username || base.password
+      || typeof data.ticket !== 'string' || !/^[A-Z2-7]{26}$/.test(data.ticket)) {
+      throw new Error('Invalid system player response')
+    }
+    base.pathname += path + '/player-helper/video'
+    base.search = new URLSearchParams({ ticket: data.ticket }).toString()
+    base.hash = ''
+    return base.href
+  },
+
   getPlayInfo: async (mediaId: string) => {
     const caps = getCaps()
     const params = planParams(caps)

@@ -1220,7 +1220,16 @@
   border-color: transparent;
 }
 .nv-player-engine { color: var(--nv-action-primary); }
-.nv-player-settings .nv-preference-row { cursor: auto; }
+.nv-player-settings .nv-preference-row { cursor: auto; overflow-wrap: anywhere; }
+.nv-player-code {
+  width: min(168px, 100%);
+  min-height: 38px;
+  padding: 7px 10px;
+  background: var(--nv-bg-surface);
+  color: var(--nv-text-primary);
+  border: 1px solid var(--nv-border-default);
+  border-radius: 12px;
+}
 .nv-player-settings input[type="range"] {
   width: min(46%, 215px);
   accent-color: var(--nv-action-primary);
@@ -1244,4 +1253,70 @@
   .nv-player-settings .nv-preference-row > span { flex-basis: 125px; }
   .nv-player-settings .nv-preference-row:has(input[type="range"]) > span { flex-basis: 100%; }
   .nv-player-settings input[type="range"] { flex: 1; }
+}
+
+/* Nowen ecosystem: reuse the settings surfaces in both themes. */
+.nv-ecosystem {
+  display: grid;
+  gap: 16px;
+}
+.nv-ecosystem-banner,
+.nv-ecosystem-card {
+  min-width: 0;
+  border-radius: var(--nv-radius-card);
+  padding: 16px;
+}
+.nv-ecosystem-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  background-image: linear-gradient(125deg,
+    color-mix(in srgb, var(--color-primary) 12%, transparent),
+    transparent 76%);
+}
+.nv-ecosystem-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+.nv-ecosystem-card {
+  display: flex;
+  flex-direction: column;
+}
+.nv-ecosystem-card-heading, .nv-ecosystem-wechat {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.nv-ecosystem-wechat {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.nv-ecosystem-wechat > div {
+  flex: 1 1 132px;
+}
+.nv-ecosystem-icon {
+  display: grid;
+  flex: 0 0 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 11px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+}
+.nv-ecosystem-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 14px;
+}
+.nv-ecosystem-qr {
+  display: block;
+  width: 96px;
+  height: 96px;
+  flex: 0 0 96px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: white;
 }

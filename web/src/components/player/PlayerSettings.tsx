@@ -1,10 +1,12 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ChevronRight, MonitorPlay, RotateCcw } from 'lucide-react'
+import { RotateCcw } from 'lucide-react'
+import { streamApi } from '@/api/stream'
 import { Select } from '@/components/design-system'
 import { useToast } from '@/components/Toast'
 import { useTranslation } from '@/i18n'
 import { desktop } from '@/platform/desktop/bridge'
 import { usePlayerPreferences } from '@/stores/playerPreferences'
+import { browserPlayers, browserPlayerNames } from '@/utils/browserPlayer'
 import { bindingKey, defaultBindings, downloadLanguages, keyLabel, playerActions, playerDefaults, seekSteps, validBinding, type PlayerAction, type PlayerPreferences } from '@/utils/playerPreferences'
 
 const tabs = desktop.isDesktop ? ['basic', 'web', 'mpv', 'keys'] : ['basic', 'web', 'keys']
@@ -20,9 +22,19 @@ export default function PlayerSettings({ language, child, children }: {
   const [tab, setTab] = useState('basic')
   const [recording, setRecording] = useState<PlayerAction | null>(null)
   const [error, setError] = useState('')
-  const { preferences: prefs, update } = usePlayerPreferences()
+  const { preferences: prefs, update, player, allowSystem } = usePlayerPreferences()
+  const apps = browserPlayers(navigator.userAgent, navigator.maxTouchPoints)
+  const app = prefs.browserPlayer !== 'auto' && apps.includes(prefs.browserPlayer) ? prefs.browserPlayer : 'auto'
+  const [code, setCode] = useState('')
+  const [pairState, setPairState] = useState<'checking' | 'offline' | ''>('')
   const save = (patch: Partial<PlayerPreferences>) => {
     if (!update(patch)) toast.error(t('settings.failed'))
+  }
+  const pair = async () => {
+    setPairState('checking')
+    const online = await streamApi.helperOnline(code).catch(() => false)
+    if (online) { save({ helperCode: code }); setCode('') }
+    setPairState(online ? '' : 'offline')
   }
   const mpv = tab === 'mpv'
   const volume = mpv ? 'mpvVolume' : 'webVolume'
@@ -61,20 +73,46 @@ export default function PlayerSettings({ language, child, children }: {
       {tab === 'basic' && <>
         <div className="nv-preference-panel">
           <div className="nv-preference-row">
-            <span><strong>{label('default')}</strong><small>{label(desktop.isDesktop ? 'desktopHint' : 'browserHint')}</small></span>
-            {desktop.isDesktop ? (
-              <Select className="!w-auto" aria-label={label('default')} value={prefs.preferWeb ? 'web' : 'mpv'}
-                onChange={event => save({ preferWeb: event.target.value === 'web' })}>
-                <option value="mpv">{label('mpv')}</option>
-                <option value="web">{label('web')}</option>
-              </Select>
-            ) : (
-              <button type="button" className="nv-player-engine" onClick={() => setTab('web')}>
-                <MonitorPlay size={16} />{label('web')}<ChevronRight size={14} />
-              </button>
-            )}
+            <span>
+              <strong>{label('default')}</strong>
+              <small>{label(player === 'system' ? (desktop.isDesktop ? 'systemDesktop' : 'systemBrowser') : 'desktopHint')}</small>
+              {player === 'system' && <small>{label('systemLimits')}</small>}
+            </span>
+            <Select className="!w-auto" aria-label={label('default')} value={player} disabled={!desktop.isDesktop && !allowSystem}
+              onChange={event => save({ defaultPlayer: event.target.value as PlayerPreferences['defaultPlayer'] })}>
+              {desktop.isDesktop && <option value="mpv">{label('mpv')}</option>}
+              <option value="web">{label('web')}</option>
+              {allowSystem && <option value="system">{label('system')}</option>}
+            </Select>
           </div>
+          {player === 'system' && !desktop.isDesktop && <label className="nv-preference-row">
+            <span><strong>{label('browserApp')}</strong><small>{label('appHint')}</small></span>
+            <Select className="!w-auto" aria-label={label('browserApp')} value={app}
+              onChange={event => save({ browserPlayer: event.target.value as PlayerPreferences['browserPlayer'] })}>
+              <option value="auto">{label(prefs.helperCode ? 'useHelper' : 'chooseApp')}</option>
+              {apps.map(id => <option key={id} value={id}>{id === 'android' ? label('system') : browserPlayerNames[id]}</option>)}
+            </Select>
+          </label>}
+          {player === 'system' && !desktop.isDesktop && app === 'auto' && <div className="nv-preference-row">
+            <span>
+              <strong>{label('helper')}</strong>
+              <small>{prefs.helperCode ? label('paired') : t('playerPrefs.pairHint', { origin: window.location.origin })}</small>
+              {pairState === 'offline' && <small role="alert">{label('offline')}</small>}
+            </span>
+            {prefs.helperCode
+              ? <button type="button" className="nv-player-engine" onClick={() => { save({ helperCode: '' }); setCode('') }}>{label('unpair')}</button>
+              : <div className="flex max-w-full flex-wrap items-center gap-2">
+                <input aria-label={label('code')} placeholder={label('code')} autoComplete="off" spellCheck={false}
+                  className="nv-player-code" type="password" value={code} disabled={pairState === 'checking'}
+                  onChange={e => { setCode(e.target.value.toUpperCase().replace(/[\s-]/g, '')); setPairState('') }} />
+                <button type="button" className="nv-player-engine disabled:opacity-50" onClick={pair}
+                  disabled={pairState === 'checking' || !/^[A-Z2-7]{16}$/.test(code)}>
+                  {label(pairState === 'checking' ? 'checking' : 'pair')}
+                </button>
+              </div>}
+          </div>}
         </div>
+        {player === 'system' && <h3 className="mt-5 text-sm font-semibold">{label('builtIn')}</h3>}
         {children}
         {allowDownload && <div className="nv-preference-panel">
           {toggle('autoDownload', 'download', label(language === 'off' ? 'offHint' : 'downloadHint'), language === 'off')}

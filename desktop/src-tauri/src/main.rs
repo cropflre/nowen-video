@@ -11,6 +11,7 @@ mod resources;
 mod runtime;
 mod settings;
 mod sidecar;
+mod system_player;
 mod tray;
 mod updater;
 mod vibrancy;
@@ -140,6 +141,7 @@ fn main() {
             commands::get_settings,
             commands::save_settings,
             commands::open_url,
+            system_player::open_system_player,
             commands::platform_info,
             commands::pick_file,
             commands::pick_folder,

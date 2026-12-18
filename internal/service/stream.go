@@ -402,6 +402,11 @@ func (s *StreamService) GetMediaPlayInfo(mediaID string) (*MediaPlayInfo, error)
 	return info, nil
 }
 
+// SubtitleSearchMedia returns the indexed filename and titles without fetching remote media.
+func (s *StreamService) SubtitleSearchMedia(mediaID string) (*model.Media, error) {
+	return s.mediaRepo.FindByID(mediaID)
+}
+
 // GetDirectStreamInfo 获取直接播放的文件路径和MIME类型
 // 对于 STRM 文件，返回特殊标记，由 handler 层走代理逻辑
 func (s *StreamService) GetDirectStreamInfo(mediaID string) (string, string, error) {

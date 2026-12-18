@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Calendar, ChevronDown, Clock, Copy, Film, Grid3X3, LayoutList, Play, Star } from 'lucide-react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { streamApi } from '@/api'
 import { useTranslation } from '@/i18n'
 import { getMediaDetailTitles } from '@/utils/mediaDetailTitle'
@@ -11,6 +11,7 @@ import { Button, Select, Tag } from '@/components/design-system'
 import { MediaArtwork, MediaGrid } from '@/ui'
 import Pagination from '@/components/Pagination'
 import { usePagination } from '@/hooks/usePagination'
+import { safeCollectionReturn, withCollectionReturn } from '@/utils/collectionNavigation'
 
 type SortOption = 'premiered_asc' | 'premiered_desc' | 'title_asc' | 'rating_desc'
 
@@ -27,6 +28,8 @@ interface CollectionMovieBrowserProps {
 
 export default function CollectionMovieBrowser({ media }: CollectionMovieBrowserProps) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { pathname, search } = useLocation()
+  const from = safeCollectionReturn(pathname + search)
   const viewMode = (searchParams.get('view') || 'grid') as 'grid' | 'list'
   const sortOption = (searchParams.get('sort') || 'premiered_asc') as SortOption
   const pagination = usePagination({ initialSize: 24, syncToUrl: true })
@@ -58,10 +61,17 @@ export default function CollectionMovieBrowser({ media }: CollectionMovieBrowser
     return sorted
   }, [media, sortOption])
 
+  const totalPages = pagination.totalPages(sortedMedia.length)
+  const currentPage = Math.min(pagination.page, totalPages)
+  const { page: requestedPage, setPage } = pagination
+  useEffect(() => {
+    if (requestedPage > totalPages) setPage(totalPages)
+  }, [requestedPage, setPage, totalPages])
+
   const pagedMedia = useMemo(() => {
-    const start = (pagination.page - 1) * pagination.size
+    const start = (currentPage - 1) * pagination.size
     return sortedMedia.slice(start, start + pagination.size)
-  }, [pagination.page, pagination.size, sortedMedia])
+  }, [currentPage, pagination.size, sortedMedia])
 
   const setSort = (value: SortOption) => {
     const params = new URLSearchParams(searchParams)
@@ -100,20 +110,20 @@ export default function CollectionMovieBrowser({ media }: CollectionMovieBrowser
       {viewMode === 'grid' ? (
         <MediaGrid>
           {pagedMedia.map((group, index) => (
-            <MovieGridCard key={group.primary.id} group={group} index={(pagination.page - 1) * pagination.size + index + 1} />
+            <MovieGridCard key={group.primary.id} group={group} from={from} index={(currentPage - 1) * pagination.size + index + 1} />
           ))}
         </MediaGrid>
       ) : (
         <div className="divide-y divide-[var(--nv-border-subtle)] border-y border-[var(--nv-border-subtle)]">
           {pagedMedia.map((group, index) => (
-            <MovieListCard key={group.primary.id} group={group} index={(pagination.page - 1) * pagination.size + index + 1} />
+            <MovieListCard key={group.primary.id} group={group} from={from} index={(currentPage - 1) * pagination.size + index + 1} />
           ))}
         </div>
       )}
 
       <Pagination
-        page={pagination.page}
-        totalPages={pagination.totalPages(sortedMedia.length)}
+        page={currentPage}
+        totalPages={totalPages}
         total={sortedMedia.length}
         pageSize={pagination.size}
         pageSizeOptions={[12, 24, 36, 48]}
@@ -161,7 +171,7 @@ function ExpandableGenreTags({ genres }: { genres: string[] }) {
   )
 }
 
-function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: number }) {
+function MovieGridCard({ group, index, from }: { group: GroupedMovieItem; index: number; from: string | null }) {
   const item = group.primary
   const { locale } = useTranslation()
   const { title } = getMediaDetailTitles({ ...item, media_type: 'movie' }, locale)
@@ -185,7 +195,7 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
           </div>
         )}
       >
-        <Link to={`/media/${item.id}`} className="absolute inset-0 z-10 rounded-[inherit]" aria-label={`查看 ${title} 详情`} />
+        <Link to={withCollectionReturn(`/media/${item.id}`, from)} state={{ collectionReturn: from }} className="absolute inset-0 z-10 rounded-[inherit]" aria-label={`查看 ${title} 详情`} />
 
         <div className="nv-media-card-overlay z-20 pointer-events-none">
           <Button
@@ -193,7 +203,7 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
             size="sm"
             iconOnly
             className="nv-media-card-play pointer-events-auto"
-            onClick={() => navigate(`/play/${item.id}`)}
+            onClick={() => navigate(withCollectionReturn(`/play/${item.id}`, from), { state: { collectionReturn: from } })}
             aria-label={`播放 ${title}`}
             title="立即播放"
           >
@@ -215,7 +225,7 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
       </MediaArtwork>
 
       <div className="pb-1 pt-2">
-        <Link to={`/media/${item.id}`} className="nv-media-card-title" title={title}>{title}</Link>
+        <Link to={withCollectionReturn(`/media/${item.id}`, from)} state={{ collectionReturn: from }} className="nv-media-card-title" title={title}>{title}</Link>
         <div className="nv-media-card-meta mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden">
           {item.year > 0 && <span className="inline-flex shrink-0 items-center gap-1"><Calendar size={10} aria-hidden="true" />{item.year}</span>}
           {item.runtime > 0 && (
@@ -228,12 +238,12 @@ function MovieGridCard({ group, index }: { group: GroupedMovieItem; index: numbe
         <ExpandableGenreTags genres={genres} />
       </div>
 
-      {versions.length > 1 && versionsOpen && <VersionMenu versions={versions} currentId={item.id} />}
+      {versions.length > 1 && versionsOpen && <VersionMenu versions={versions} currentId={item.id} from={from} />}
     </article>
   )
 }
 
-function MovieListCard({ group, index }: { group: GroupedMovieItem; index: number }) {
+function MovieListCard({ group, index, from }: { group: GroupedMovieItem; index: number; from: string | null }) {
   const item = group.primary
   const { locale } = useTranslation()
   const { title } = getMediaDetailTitles({ ...item, media_type: 'movie' }, locale)
@@ -246,7 +256,7 @@ function MovieListCard({ group, index }: { group: GroupedMovieItem; index: numbe
     <article className="nv-browse-list-item nv-collection-list-item group">
       <div className="nv-collection-list-row grid items-center gap-3 px-1 py-2.5">
         <span className="nv-collection-list-index text-center text-[10px] font-semibold tabular-nums text-[var(--nv-text-tertiary)]">{index}</span>
-        <Link to={`/media/${item.id}`} className="nv-collection-list-poster block h-16 w-11" aria-label={`查看 ${title} 详情`}>
+        <Link to={withCollectionReturn(`/media/${item.id}`, from)} state={{ collectionReturn: from }} className="nv-collection-list-poster block h-16 w-11" aria-label={`查看 ${title} 详情`}>
           <MediaArtwork
             src={item.poster_path ? streamApi.getPosterUrl(item.id) : null}
             alt=""
@@ -258,7 +268,7 @@ function MovieListCard({ group, index }: { group: GroupedMovieItem; index: numbe
 
         <div className="nv-collection-list-copy min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Link to={`/media/${item.id}`} className="min-w-0 truncate text-xs font-medium text-[var(--nv-text-primary)]">{title}</Link>
+            <Link to={withCollectionReturn(`/media/${item.id}`, from)} state={{ collectionReturn: from }} className="min-w-0 truncate text-xs font-medium text-[var(--nv-text-primary)]">{title}</Link>
             {versions.length > 1 && <Tag tone="brand"><Copy size={10} aria-hidden="true" />{versions.length} 个版本</Tag>}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[10px] text-[var(--nv-text-tertiary)]">
@@ -280,7 +290,7 @@ function MovieListCard({ group, index }: { group: GroupedMovieItem; index: numbe
             size="sm"
             iconOnly
             className="nv-collection-list-play shrink-0"
-            onClick={() => navigate(`/play/${item.id}`)}
+            onClick={() => navigate(withCollectionReturn(`/play/${item.id}`, from), { state: { collectionReturn: from } })}
             aria-label={`播放 ${title}`}
             title="立即播放"
           >
@@ -291,26 +301,26 @@ function MovieListCard({ group, index }: { group: GroupedMovieItem; index: numbe
 
       {versions.length > 1 && versionsOpen && (
         <div className="border-t border-dashed border-[var(--nv-border-subtle)] px-1 py-2">
-          <div className="space-y-1">{versions.map((version) => <VersionRow key={version.id} version={version} currentId={item.id} />)}</div>
+          <div className="space-y-1">{versions.map((version) => <VersionRow key={version.id} version={version} currentId={item.id} from={from} />)}</div>
         </div>
       )}
     </article>
   )
 }
 
-function VersionMenu({ versions, currentId }: { versions: CollectionMediaItem[]; currentId: string }) {
+function VersionMenu({ versions, currentId, from }: { versions: CollectionMediaItem[]; currentId: string; from: string | null }) {
   return (
     <div className="nv-collection-version-menu absolute left-0 right-0 top-full z-[var(--nv-z-dropdown)] mt-1 rounded-[var(--nv-radius-card)] border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)] p-2 shadow-[var(--nv-shadow-elevated)]">
       <div className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nv-text-tertiary)]">{versions.length} 个版本</div>
-      <div className="space-y-1">{versions.map((version) => <VersionRow key={version.id} version={version} currentId={currentId} />)}</div>
+      <div className="space-y-1">{versions.map((version) => <VersionRow key={version.id} version={version} currentId={currentId} from={from} />)}</div>
     </div>
   )
 }
 
-function VersionRow({ version, currentId }: { version: CollectionMediaItem; currentId: string }) {
+function VersionRow({ version, currentId, from }: { version: CollectionMediaItem; currentId: string; from: string | null }) {
   const current = version.id === currentId
   return (
-    <Link to={`/media/${version.id}`} className={`nv-collection-version-row flex items-center justify-between gap-2 rounded-[var(--nv-radius-control)] px-2.5 py-2 text-xs transition-colors ${current ? 'bg-[var(--nv-bg-active)] text-[var(--nv-action-primary)]' : 'text-[var(--nv-text-secondary)] hover:bg-[var(--nv-bg-hover)] hover:text-[var(--nv-text-primary)]'}`}>
+    <Link to={withCollectionReturn(`/media/${version.id}`, from)} state={{ collectionReturn: from }} className={`nv-collection-version-row flex items-center justify-between gap-2 rounded-[var(--nv-radius-control)] px-2.5 py-2 text-xs transition-colors ${current ? 'bg-[var(--nv-bg-active)] text-[var(--nv-action-primary)]' : 'text-[var(--nv-text-secondary)] hover:bg-[var(--nv-bg-hover)] hover:text-[var(--nv-text-primary)]'}`}>
       <span className="truncate">{versionLabel(version) || version.title || '默认版本'}</span>
       {current && <Tag tone="brand">当前</Tag>}
     </Link>

@@ -13,10 +13,14 @@ export type SettingsSectionId =
   | 'playback'
   | 'network'
   | 'metadata'
+  | 'rename-prompt'
   | 'jav'
   | 'translate'
   | 'ai'
   | 'diagnostics'
+  | 'downloads'
+  | 'ecosystem'
+  | 'about'
 
 const VALID_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
   ...personalSections,
@@ -26,10 +30,14 @@ const VALID_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
   'playback',
   'network',
   'metadata',
+  'rename-prompt',
   'jav',
   'translate',
   'ai',
   'diagnostics',
+  'downloads',
+  'ecosystem',
+  'about',
 ])
 
 export function resolveSettingsSection(raw?: string | null): SettingsSectionId {

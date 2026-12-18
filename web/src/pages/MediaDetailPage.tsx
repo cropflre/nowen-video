@@ -1,6 +1,7 @@
+import { safeCollectionReturn } from '@/utils/collectionNavigation'
 import DetailStatusStrip from '@/components/media/DetailStatusStrip'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { adminApi, mediaApi, playlistApi, recommendApi, streamApi, userApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useServerProfileStore } from '@/stores/serverProfile'
@@ -29,6 +30,8 @@ import {
   TrailerModal,
 } from '@/components/media'
 import MediaHighlightsPanel from '@/components/media/MediaHighlightsPanel'
+import STRMDiagnostics from '@/components/player/STRMDiagnostics'
+import { mediaSourceInfo } from '@/utils/mediaTechSpecs'
 import MetadataMatchModal, { type MetadataMatchSource } from '@/components/media/MetadataMatchModal'
 import ScrapeModeDialog, { type ScrapeMode } from '@/components/media/ScrapeModeDialog'
 import EditMetadataModal from '@/components/EditMetadataModal'
@@ -51,6 +54,9 @@ const JavMediaPanel = lazy(() => import('@/components/jav/JavMediaPanel'))
 export default function MediaDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
+  const collectionReturn = safeCollectionReturn(new URLSearchParams(location.search).get('from_collection'))
+  const openedFromCollection = !!collectionReturn && location.state?.collectionReturn === collectionReturn
   const user = useAuthStore((state) => state.user)
   const adultScraperCap = useServerProfileStore((s) => s.capability('adult_scraper'))
   const toast = useToast()
@@ -474,7 +480,9 @@ export default function MediaDetailPage() {
           iconOnly
           className="nv-detail-back-button"
           onClick={() => {
-            if (window.history.length > 1) navigate(-1)
+            if (openedFromCollection) navigate(-1)
+            else if (collectionReturn) navigate(collectionReturn, { replace: true })
+            else if (window.history.length > 1) navigate(-1)
             else navigate('/')
           }}
           title="返回"
@@ -524,7 +532,7 @@ export default function MediaDetailPage() {
       <div className="nv-detail-content-shell mx-auto w-full max-w-[var(--nv-content-max)] px-[var(--nv-page-gutter)] pb-8 pt-2">
         <div className="nv-detail-body-grid">
           <main className="nv-detail-main-column min-w-0">
-            {(media.original_plot || media.outline) && <MediaSynopsisSection media={media} />}
+            {(media.overview || media.original_plot || media.outline) && <MediaSynopsisSection media={media} />}
             <MediaDetailsSection media={media} persons={persons} showCode={isJavMedia} />
 
             {isJavMedia && adultScraperCap.available && (
@@ -575,6 +583,7 @@ export default function MediaDetailPage() {
         <ModalBody>
           <div className="nv-detail-tech-details-body space-y-6">
             <MediaDetailTechOverview media={media} techSpecs={techSpecs} fileInfo={fileInfo} />
+            {isAdmin && mediaSourceInfo(media, techSpecs, fileInfo).isSTRM && <STRMDiagnostics key={media.id} mediaId={media.id} />}
             <MediaTechSpecs media={media} techSpecs={techSpecs} fileInfo={fileInfo} library={libraryInfo} playbackStats={playbackStats} loading={enhancedLoading} isAdmin={isAdmin} />
           </div>
         </ModalBody>

@@ -43,6 +43,7 @@ function lazyWithRetry<T extends ComponentType<any>>(importer: () => Promise<{ d
 }
 
 // 懒加载次级页面组件（含过期分包自动刷新兜底）
+const LibrariesPage = lazyWithRetry(() => import('@/pages/LibrariesPage'))
 const LibraryPage = lazyWithRetry(() => import('@/pages/LibraryPage'))
 const MediaDetailPage = lazyWithRetry(() => import('@/pages/MediaDetailPage'))
 const PlayerPage = lazyWithRetry(() => import('@/pages/PlayerPage'))
@@ -193,6 +194,7 @@ export default function App() {
                     <Route path="my" element={<MyPage />} />
                     {cloudflareMode && <Route path="manage-library" element={<CloudflareLibrary />} />}
 
+                    <Route path="library" element={<LibrariesPage />} />
                     <Route path="library/:id" element={<LibraryPage />} />
                     <Route path="media/:id" element={<MediaDetailPage />} />
                     <Route path="series/:id" element={<SeriesDetailPage />} />

@@ -1,5 +1,5 @@
 import JavIdolPortrait from './JavIdolPortrait'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
   javAdminApi,
@@ -19,12 +19,13 @@ import {
   ModalBody,
   ModalFooter,
   ModalHeader,
-  SearchField,
   Select,
   Surface,
   Tag,
 } from '@/components/design-system'
 import JavCoverCropModal from './JavCoverCropModal'
+import LibraryBrowseToolbar from '@/components/library/LibraryBrowseToolbar'
+import { LibraryFilterChip, LibraryFilterGroup } from '@/components/library/LibraryFilterGroups'
 import {
   Building2,
   Crop,
@@ -33,13 +34,40 @@ import {
   Film,
   GitMerge,
   Layers,
-  LayoutGrid,
-  List,
   Sparkles,
   Star,
   User,
   Users,
 } from 'lucide-react'
+
+const idolSortOptions = [
+  { value: 'works_desc', label: '作品最多' },
+  { value: 'works_asc', label: '作品最少' },
+  { value: 'name_asc', label: '姓名 A-Z' },
+  { value: 'favorite_order', label: '收藏优先' },
+]
+const entityViews = ['list', 'poster'] as const
+
+function CatalogFilterPanel({ id, favoriteOnly, onFavoriteChange, extra, onClear }: {
+  id: string
+  favoriteOnly: boolean
+  onFavoriteChange: () => void
+  extra?: ReactNode
+  onClear?: () => void
+}) {
+  return (
+    <Surface id={id} variant="glass" className="space-y-2.5 p-3 sm:p-4" role="group" aria-label="目录筛选">
+      {extra}
+      <LibraryFilterGroup icon={<Star size={12} />} label="收藏">
+        <LibraryFilterChip selected={!favoriteOnly} onClick={() => { if (favoriteOnly) onFavoriteChange() }}>全部</LibraryFilterChip>
+        <LibraryFilterChip selected={favoriteOnly} onClick={() => { if (!favoriteOnly) onFavoriteChange() }}>仅看收藏</LibraryFilterChip>
+      </LibraryFilterGroup>
+      {onClear && <div className="flex justify-end border-t border-[var(--nv-border-subtle)] pt-2.5">
+        <Button type="button" variant="ghost" size="sm" onClick={onClear}>清除筛选</Button>
+      </div>}
+    </Surface>
+  )
+}
 
 // ==================== 1. 女优墙 (JavIdolView) ====================
 
@@ -59,6 +87,8 @@ export function JavIdolView({ libraryId, onSelectActor }: JavIdolViewProps) {
   const [q, setQ] = useState('')
   const [sort, setSort] = useState('works_desc')
   const [favOnly, setFavOnly] = useState(false)
+  const [showFilters, setShowFilters] = useState(false)
+  const filterPanelId = useId()
   const [cupFilter, setCupFilter] = useState('')
   const [viewMode, setViewMode] = useState<'poster' | 'list'>(() => {
     try {
@@ -230,84 +260,35 @@ export function JavIdolView({ libraryId, onSelectActor }: JavIdolViewProps) {
 
   return (
     <div className="space-y-4">
-      <Surface variant="raised" className="flex flex-wrap items-center justify-between gap-2 p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchField
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="搜女优名 / 中文名 / 别名"
-            wrapperClassName="!min-w-0 !w-56"
-          />
-          <Select value={sort} onChange={(e) => setSort(e.target.value)} className="!w-36 shrink-0">
-            <option value="works_desc">作品最多</option>
-            <option value="works_asc">作品最少</option>
-            <option value="name_asc">姓名 A-Z</option>
-            <option value="favorite_order">收藏优先</option>
-          </Select>
-          <Select value={cupFilter} onChange={(e) => setCupFilter(e.target.value)} className="!w-36 shrink-0">
-            <option value="">全部罩杯</option>
-            {['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N'].map((c) => {
-              const cnt = cupCounts[c] || 0
-              return (
-                <option key={c} value={c}>
-                  {c} Cup{cnt > 0 ? ` (${cnt})` : ''}
-                </option>
-              )
-            })}
-          </Select>
-          <Button
-            type="button"
-            size="sm"
-            variant={favOnly ? 'primary' : 'ghost'}
-            onClick={() => setFavOnly((v) => !v)}
-          >
-            <Star size={13} fill={favOnly ? 'currentColor' : 'none'} /> 仅看收藏
+      <LibraryBrowseToolbar search={q} searchLabel="搜女优名 / 中文名 / 别名" onSearch={setQ}
+        sort={sort} customSortOptions={idolSortOptions} sortLabel="演员排序" onSort={setSort}
+        view={viewMode} availableViews={entityViews} onView={(view) => { if (view !== 'grid') handleSetViewMode(view) }}
+        filtersOpen={showFilters} filterPanelId={filterPanelId} filterCount={Number(favOnly) + Number(Boolean(cupFilter))}
+        onToggleFilters={() => setShowFilters(value => !value)} />
+      {showFilters && (
+        <CatalogFilterPanel id={filterPanelId} favoriteOnly={favOnly} onFavoriteChange={() => setFavOnly(value => !value)}
+          onClear={favOnly || cupFilter ? () => { setFavOnly(false); setCupFilter('') } : undefined}
+          extra={
+            <LibraryFilterGroup icon={<Users size={12} />} label="罩杯">
+              <LibraryFilterChip selected={!cupFilter} onClick={() => setCupFilter('')}>全部罩杯</LibraryFilterChip>
+              {Array.from('ABCDEFGHIJKLMN', cup => (
+                <LibraryFilterChip key={cup} selected={cupFilter === cup} onClick={() => setCupFilter(cup)}>
+                  {cup} Cup{cupCounts[cup] ? ` (${cupCounts[cup]})` : ''}
+                </LibraryFilterChip>
+              ))}
+            </LibraryFilterGroup>
+          }
+        />
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-[var(--nv-text-secondary)]" aria-live="polite">{loading ? '正在加载演员…' : `共 ${items.length} 位演员`}</p>
+        {isAdmin && (
+          <Button type="button" size="sm" variant="secondary" loading={busy} onClick={handleEnrichAll}
+            title="从现有数据源批量补全演员档案">
+            <Sparkles size={13} aria-hidden="true" /> 补全档案
           </Button>
-          {isAdmin && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              loading={busy}
-              onClick={handleEnrichAll}
-              title="从 AV-Wiki / Minnano-AV / Gfriends 批量补全女优身高、三围、罩杯与头像"
-            >
-              <Sparkles size={13} /> 补全档案
-            </Button>
-          )}
-        </div>
-        <div className="flex items-center gap-2.5">
-          <span className="text-xs text-[var(--nv-text-tertiary)]">共 {items.length} 位女优</span>
-          <div className="inline-flex items-center rounded-lg border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] p-0.5" role="group" aria-label="视图切换">
-            <button
-              type="button"
-              onClick={() => handleSetViewMode('poster')}
-              aria-pressed={viewMode === 'poster'}
-              title="海报墙视图"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
-                viewMode === 'poster'
-                  ? 'bg-[var(--nv-bg-elevated)] text-[var(--nv-text-primary)] shadow-sm'
-                  : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]'
-              }`}
-            >
-              <LayoutGrid size={13} /> 海报墙
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetViewMode('list')}
-              aria-pressed={viewMode === 'list'}
-              title="列表视图"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
-                viewMode === 'list'
-                  ? 'bg-[var(--nv-bg-elevated)] text-[var(--nv-text-primary)] shadow-sm'
-                  : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]'
-              }`}
-            >
-              <List size={13} /> 列表
-            </button>
-          </div>
-        </div>
-      </Surface>
+        )}
+      </div>
 
       {loading ? (
         viewMode === 'list' ? (
@@ -753,6 +734,8 @@ export function JavStudioView({
   const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
   const [favOnly, setFavOnly] = useState(false)
+  const [showFilters, setShowFilters] = useState(false)
+  const filterPanelId = useId()
   const [mergeSource, setMergeSource] = useState<string>('')
   const [mergeTarget, setMergeTarget] = useState<string>('')
   const [busy, setBusy] = useState(false)
@@ -808,20 +791,12 @@ export function JavStudioView({
 
   return (
     <div className="space-y-4">
-      <Surface variant="raised" className="flex flex-wrap items-center justify-between gap-2 p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchField
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="搜片商名称..."
-            wrapperClassName="!min-w-0 !w-56"
-          />
-          <Button type="button" size="sm" variant={favOnly ? 'primary' : 'ghost'} onClick={() => setFavOnly((v) => !v)}>
-            <Star size={13} fill={favOnly ? 'currentColor' : 'none'} /> 仅看收藏
-          </Button>
-        </div>
-        <span className="text-xs text-[var(--nv-text-tertiary)]">共 {items.length} 家片商</span>
-      </Surface>
+      <LibraryBrowseToolbar search={q} searchLabel="搜片商名称..." onSearch={setQ}
+        filtersOpen={showFilters} filterPanelId={filterPanelId} filterCount={Number(favOnly)}
+        onToggleFilters={() => setShowFilters(value => !value)} />
+      {showFilters && <CatalogFilterPanel id={filterPanelId} favoriteOnly={favOnly} onFavoriteChange={() => setFavOnly(value => !value)}
+        onClear={favOnly ? () => setFavOnly(false) : undefined} />}
+      <p className="text-xs text-[var(--nv-text-secondary)]" aria-live="polite">{loading ? '正在加载片商…' : `共 ${items.length} 家片商`}</p>
 
       {loading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -969,6 +944,8 @@ export function JavSeriesView({ libraryId, onSelectSeries, onSelectStudio }: Jav
   const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
   const [favOnly, setFavOnly] = useState(false)
+  const [showFilters, setShowFilters] = useState(false)
+  const filterPanelId = useId()
   const [editSeries, setEditSeries] = useState<JavSeriesSummary | null>(null)
   const [zhName, setZhName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1055,20 +1032,12 @@ export function JavSeriesView({ libraryId, onSelectSeries, onSelectStudio }: Jav
 
   return (
     <div className="space-y-4">
-      <Surface variant="raised" className="flex flex-wrap items-center justify-between gap-2 p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchField
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="搜系列原名 / 中文译名..."
-            wrapperClassName="!min-w-0 !w-56"
-          />
-          <Button type="button" size="sm" variant={favOnly ? 'primary' : 'ghost'} onClick={() => setFavOnly((v) => !v)}>
-            <Star size={13} fill={favOnly ? 'currentColor' : 'none'} /> 仅看收藏
-          </Button>
-        </div>
-        <span className="text-xs text-[var(--nv-text-tertiary)]">共 {items.length} 个系列</span>
-      </Surface>
+      <LibraryBrowseToolbar search={q} searchLabel="搜系列原名 / 中文译名..." onSearch={setQ}
+        filtersOpen={showFilters} filterPanelId={filterPanelId} filterCount={Number(favOnly)}
+        onToggleFilters={() => setShowFilters(value => !value)} />
+      {showFilters && <CatalogFilterPanel id={filterPanelId} favoriteOnly={favOnly} onFavoriteChange={() => setFavOnly(value => !value)}
+        onClear={favOnly ? () => setFavOnly(false) : undefined} />}
+      <p className="text-xs text-[var(--nv-text-secondary)]" aria-live="polite">{loading ? '正在加载系列…' : `共 ${items.length} 个系列`}</p>
 
       {loading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

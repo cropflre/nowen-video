@@ -18,9 +18,7 @@
 
 .group\/player:has(.player-controls.opacity-0):not(:has(.player-controls :focus-visible)) > video { cursor: none; }
 
-/* Runtime diagnostics belong to the same chrome lifecycle as the player's own
-   controls. They remain real playback state, but no longer stay pinned over a
-   clean video frame after the control UI has auto-hidden. */
+/* Keep the clip-mode overlay in sync with the playback controls. */
 .group\/player > .nv-player-runtime-status {
   inset-block-start: var(--nv-player-top);
   inset-inline-end: var(--nv-player-right);
@@ -42,13 +40,6 @@
   pointer-events: auto;
   opacity: 1;
   transform: none;
-}
-
-.nv-player-runtime-status > details {
-  max-inline-size: 100%;
-  max-block-size: 44dvh;
-  overflow: auto;
-  overscroll-behavior: contain;
 }
 
 .group\/player .player-controls {
@@ -391,4 +382,157 @@
       transform: translate(-50%, -50%);
     }
   }
+}
+
+/* Keep the speedometer above subtitles and temporary playback feedback. */
+.group\/player .player-controls > .nv-player-dock:has(.nv-player-speed) { z-index: 21; }
+
+.group\/player .player-controls .nv-player-speed {
+  box-sizing: border-box;
+  width: min(17.5rem, calc(100vw - 24px));
+  min-width: 0;
+  max-height: min(60dvh, 26rem);
+  overflow: auto;
+  padding: 8px;
+  animation: nv-speed-pop var(--nv-motion-normal) cubic-bezier(.2,.8,.3,1.13) both;
+}
+
+.nv-speed-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 7px;
+  padding: 6px 8px;
+  border: 1px solid var(--nv-player-border-subtle);
+  border-radius: var(--nv-player-radius-control);
+  background: linear-gradient(115deg, var(--nv-player-accent-soft), transparent 80%);
+}
+
+.nv-speed-meter {
+  display: grid;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 38px;
+  place-items: center;
+  color: var(--nv-player-text-primary);
+}
+.nv-speed-meter svg { width: 44px; height: 34px; }
+.nv-speed-meter-track,
+.nv-speed-meter-fill { stroke-width: 3; stroke-linecap: round; }
+.nv-speed-meter-track { stroke: var(--nv-player-border); }
+.nv-speed-meter-fill { stroke: var(--nv-player-accent); }
+.nv-speed-needle {
+  transform-origin: 22px 26px;
+  animation: nv-speed-needle 300ms cubic-bezier(.2,.8,.3,1.13) both;
+}
+
+.nv-speed-title { color: var(--nv-player-text-secondary); font-size: 11px; line-height: 1.25; }
+.nv-speed-current { display: flex; align-items: baseline; gap: 6px; }
+.nv-speed-current strong { color: var(--nv-player-text-primary); font: 700 20px/1.15 var(--nv-font-mono, monospace); }
+.nv-speed-current span { color: var(--nv-player-text-secondary); font-size: 11px; white-space: nowrap; }
+
+.nv-speed-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.nv-speed-grid[hidden] { display: none; }
+.nv-speed-grid--high { margin-bottom: 3px; }
+
+.nv-speed-option,
+.nv-speed-disclosure {
+  border: 1px solid var(--nv-player-border-subtle);
+  border-radius: var(--nv-player-radius-control);
+  color: var(--nv-player-text-secondary);
+  background: var(--nv-player-surface-soft);
+  transition: background var(--nv-motion-fast), color var(--nv-motion-fast), transform var(--nv-motion-fast), border-color var(--nv-motion-fast);
+}
+
+.nv-speed-option {
+  min-width: 0;
+  min-height: 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.nv-speed-option small { margin-top: 1px; font-size: 9px; font-weight: 500; }
+.nv-speed-option[aria-pressed="true"] {
+  border-color: var(--nv-player-accent-border);
+  background: var(--nv-player-accent-soft);
+  color: var(--nv-player-text-primary);
+  box-shadow: inset 0 -2px 0 var(--nv-player-accent);
+}
+.nv-speed-option:focus-visible,
+.nv-speed-disclosure:focus-visible {
+  outline: 2px solid var(--nv-player-accent);
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .nv-speed-option:hover,
+  .nv-speed-disclosure:hover { background: var(--nv-player-surface-hover); color: var(--nv-player-text-primary); }
+}
+.nv-speed-option:active { transform: scale(.95); }
+
+.nv-speed-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  margin: 6px 0 0;
+  padding: 0 7px;
+  background: transparent;
+  border-color: transparent;
+  text-align: start;
+  font-size: 12px;
+}
+.nv-speed-disclosure small { margin-inline-start: auto; font-size: 10px; }
+.nv-speed-chevron { transition: transform var(--nv-motion-fast); }
+.nv-speed-disclosure[aria-expanded="true"] .nv-speed-chevron { transform: rotate(180deg); }
+
+.nv-speed-stepper {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 1fr;
+  gap: 3px;
+  padding-top: 4px;
+  border-top: 1px solid var(--nv-player-border-subtle);
+}
+.nv-speed-stepper button {
+  display: flex;
+  min-width: 0;
+  min-height: 32px;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  border-radius: var(--nv-player-radius-control);
+  color: var(--nv-player-text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.nv-speed-stepper button:not(:disabled):hover { background: var(--nv-player-surface-hover); color: var(--nv-player-text-primary); }
+.nv-speed-stepper button:focus-visible { outline: 2px solid var(--nv-player-accent); outline-offset: -2px; }
+.nv-speed-stepper button:disabled { color: var(--nv-player-text-faint); }
+.nv-speed-stepper kbd { font-size: 10px; }
+
+@keyframes nv-speed-pop {
+  from { opacity: 0; transform: translateY(5px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes nv-speed-needle { from { transform: rotate(-90deg); } }
+
+@media (max-width: 54rem), (pointer: coarse) {
+  .nv-speed-option,
+  .nv-speed-disclosure,
+  .nv-speed-stepper button { min-height: 44px; }
+  .nv-speed-stepper kbd { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group\/player .player-controls .nv-player-speed,
+  .nv-speed-needle { animation: none !important; }
+  .nv-speed-option,
+  .nv-speed-disclosure,
+  .nv-speed-chevron { transition: none !important; }
+  .nv-speed-option:active { transform: none; }
 }

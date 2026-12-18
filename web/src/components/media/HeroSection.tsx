@@ -1,5 +1,5 @@
-import { usePlayerPreferences } from '@/stores/playerPreferences'
 import { desktop } from '@/platform/desktop/bridge'
+import { usePlayerPreferences } from '@/stores/playerPreferences'
 import { useAuthStore } from '@/stores/auth'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -161,8 +161,8 @@ export default function HeroSection({
     ? (media.episode_title || t('hero.episodeNum', { num: String(media.episode_num) }))
     : movieTitle
 
-  const { preferences: prefs } = usePlayerPreferences()
-  const resume = desktop.isDesktop && !prefs.preferWeb ? prefs.mpvResume : prefs.webResume
+  const { preferences: prefs, player, allowSystem } = usePlayerPreferences()
+  const resume = player === 'mpv' ? prefs.mpvResume : player === 'web' && prefs.webResume
   const isResume = resume && !!watchProgress && resumePosition(watchProgress) > 0
   // 展示用时长：文件实际时长（秒）优先，缺失时用刮削片长（分钟）换算。
   // 详情区用同一值，不再各说各话。
@@ -285,6 +285,13 @@ export default function HeroSection({
         {(menuTab === 'common' || (!isAdmin && !javActions)) && (
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 gap-1.5">
+              {allowSystem && !desktop.isDesktop && (
+                <Link to={`/play/${media.id}`} state={{ chooseLocalPlayer: true }}
+                  onClick={() => setShowMoreMenu(false)} className={menuGridBtnClassName} role="menuitem">
+                  <ExternalLink size={14} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t('playerPrefs.localOpen')}</span>
+                </Link>
+              )}
               {isResume && (
                 <Link
                   to={`/play/${media.id}?start=0`}

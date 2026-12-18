@@ -54,6 +54,7 @@ type SubtitleSearchResult struct {
 	MatchType          string   `json:"match_type"` // hash / title / imdb / filename / episode
 	FileSize           string   `json:"file_size,omitempty"`
 	MatchScore         int      `json:"match_score,omitempty"`
+	AutoEligible       bool     `json:"auto_eligible,omitempty"`
 	SourceURL          string   `json:"source_url,omitempty"`
 	AvailableLanguages []string `json:"available_languages,omitempty"`
 }
@@ -141,7 +142,10 @@ func (s *SubtitleSearchService) IsConfigured() bool {
 func (s *SubtitleSearchService) SearchByTitle(title string, year int, language string, mediaType string) ([]SubtitleSearchResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	return s.searchByTitle(ctx, title, year, language, mediaType)
+}
 
+func (s *SubtitleSearchService) searchByTitle(ctx context.Context, title string, year int, language string, mediaType string) ([]SubtitleSearchResult, error) {
 	languages := parseSubtitleLanguages(language)
 	queries := []string{}
 	if strings.TrimSpace(title) != "" && year > 0 {
@@ -184,13 +188,16 @@ func (s *SubtitleSearchService) SearchByTitle(title string, year int, language s
 func (s *SubtitleSearchService) SearchByHash(filePath string, language string) ([]SubtitleSearchResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	return s.searchByFilename(ctx, filePath, language, "", false)
+}
 
+func (s *SubtitleSearchService) searchByFilename(ctx context.Context, filePath, language, indexedType string, remote bool) ([]SubtitleSearchResult, error) {
 	fileName := filepath.Base(filePath)
 	ep := ParseEpisodeFilename(fileName)
 	mediaType := "movie"
 	title := ""
 	year := 0
-	if ep.EpisodeNum > 0 {
+	if ep.EpisodeNum > 0 || indexedType == "episode" {
 		mediaType = "episode"
 		title = ep.SeriesTitle
 		year = ep.Year
@@ -211,7 +218,7 @@ func (s *SubtitleSearchService) SearchByHash(filePath string, language string) (
 
 	var osResults []SubtitleSearchResult
 	var osErr error
-	if s.IsConfigured() {
+	if s.IsConfigured() && !remote && !strings.Contains(filePath, "://") {
 		osResults, osErr = s.searchOpenSubtitlesByHash(filePath, language)
 	}
 

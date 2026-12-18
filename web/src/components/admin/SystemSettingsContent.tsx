@@ -9,6 +9,7 @@ import AITab from '@/components/admin/AITab'
 import AITranslateTab from '@/components/admin/AITranslateTab'
 import { AdminPanel } from '@/components/admin/AdminPrimitives'
 import MetadataSettings from '@/components/admin/MetadataSettings'
+import NowenEcosystemPanel from '@/components/admin/NowenEcosystemPanel'
 import NetworkProxyTab from '@/components/admin/NetworkProxyTab'
 import StorageTab from '@/components/admin/StorageTab'
 import UsersTab from '@/components/admin/UsersTab'
@@ -73,6 +74,7 @@ export default function SystemSettingsContent({ activeSection, onSectionChange, 
         />
       )}
       {activeSection === 'ai' && <AITab />}
+      {activeSection === 'ecosystem' && <NowenEcosystemPanel />}
       {activeSection === 'diagnostics' && (
         <AdvancedSystemSettings section="diagnostics" />
       )}

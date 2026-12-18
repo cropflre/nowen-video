@@ -525,6 +525,7 @@ func main() {
 		admin.POST("/invite-codes", handlers.Admin.CreateInviteCode)
 		admin.DELETE("/invite-codes/:id", handlers.Admin.DeleteInviteCode)
 		admin.GET("/system", handlers.Admin.SystemInfo)
+		admin.GET("/client-release", handler.ClientRelease)
 		admin.GET("/library-health", handlers.Admin.LibraryHealth)
 		admin.GET("/runtime-history", runtimeHistoryHandler.List)
 		admin.GET("/runtime-history/summary", runtimeHistoryHandler.Summary)

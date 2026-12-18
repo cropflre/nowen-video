@@ -37,6 +37,7 @@ import { parseMediaGenres } from '@/utils/format'
 import { getMediaDetailTitles } from '@/utils/mediaDetailTitle'
 import { useTranslation } from '@/i18n'
 import { parseMixedMediaSort } from '@/utils/mediaYearSort'
+import { rememberLibraryVisit } from '@/utils/recentLibraries'
 
 const JavLibraryView = lazy(() => import('@/components/jav/JavLibraryView'))
 
@@ -73,6 +74,7 @@ export default function LibraryPage() {
 
 function LibraryContent({ id }: { id: string }) {
   const { locale, t } = useTranslation()
+  const userId = useAuthStore((state) => state.user?.id || '')
   const childMode = useAuthStore((state) => Boolean(state.user?.child_mode))
   const isAdmin = useAuthStore((state) => state.user?.role === 'admin' && !state.user.child_mode)
   const [searchParams, setSearchParams] = useSearchParams()
@@ -162,6 +164,9 @@ function LibraryContent({ id }: { id: string }) {
     return () => { cancelled = true }
   }, [id, directoryRevision])
 
+  useEffect(() => {
+    if (currentLibrary?.id === id) rememberLibraryVisit(userId, id)
+  }, [currentLibrary?.id, id, userId])
 
   const isJavLibrary = currentLibrary?.content_mode === 'jav' && adultScraperCap.available
   const translateRevision = useJavTranslatePrefsStore((state) => state.revision)

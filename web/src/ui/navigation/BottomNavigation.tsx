@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, m, useReducedMotion } from 'framer-motion'
 import { ArrowUp, Clock, FolderKanban, ListVideo, Moon, Settings, Sparkles, Sun, X } from 'lucide-react'
@@ -200,6 +200,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
 
       <nav
         className={clsx('nv-mobile-nav', className)}
+        style={{ '--nv-mobile-nav-items': items.length } as CSSProperties}
         aria-label="移动端主导航"
       >
         {items.map((item) => {

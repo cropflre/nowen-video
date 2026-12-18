@@ -287,26 +287,12 @@
   }
 }
 
-/* Library content tabs must keep a shared control height. The series count tag
- * used to make only the “剧集合集” button taller than “全部内容”. */
-[aria-label='媒体库内容类型'] > .nv-button {
-  height: 2.25rem;
-  min-height: 2.25rem;
-}
-
-[aria-label='媒体库内容类型'] > .nv-button .nv-tag {
-  min-height: 1.25rem;
-  padding: .1rem .4rem;
-  line-height: 1;
-}
-
 /* Browsing pages are action-dense surfaces. Keep the title/type controls,
  * toolbar and result area visually connected instead of inheriting the large
  * editorial section rhythm used by content/detail pages. This is intentionally
  * scoped to both the global 影视库 and a single 媒体库 so their vertical rhythm
  * stays in sync. */
-.nv-section-stack:has(> [aria-label='媒体类型']),
-.nv-section-stack:has(> [aria-label='媒体库内容类型']) {
+.nv-section-stack:has(> .nv-content-tabs) {
   gap: clamp(.875rem, 1.2vw, 1.25rem);
 }
 
@@ -314,8 +300,7 @@
  * Never let that tag cloud turn the filter panel into a document-length page.
  * Once a chip group is clearly large, keep it to roughly 3–4 rows and make the
  * group itself scrollable. Other small filter groups keep their normal layout. */
-.nv-section-stack:has(> [aria-label='媒体类型']) .flex.flex-wrap.gap-2:has(> button:nth-child(25)),
-.nv-section-stack:has(> [aria-label='媒体库内容类型']) .flex.flex-wrap.gap-2:has(> button:nth-child(25)) {
+.nv-section-stack:has(> .nv-content-tabs) .flex.flex-wrap.gap-2:has(> button:nth-child(25)) {
   max-height: 9.5rem;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -328,8 +313,7 @@
 }
 
 @media (max-width: 767px) {
-  .nv-section-stack:has(> [aria-label='媒体类型']) .flex.flex-wrap.gap-2:has(> button:nth-child(25)),
-  .nv-section-stack:has(> [aria-label='媒体库内容类型']) .flex.flex-wrap.gap-2:has(> button:nth-child(25)) {
+  .nv-section-stack:has(> .nv-content-tabs) .flex.flex-wrap.gap-2:has(> button:nth-child(25)) {
     max-height: 12rem;
   }
 }

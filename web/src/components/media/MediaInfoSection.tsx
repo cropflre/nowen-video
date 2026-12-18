@@ -5,6 +5,7 @@ import { Button, EmptyState } from '@/components/design-system'
 import { ChevronDown, ChevronUp, ExternalLink, FileText, Info, Tags } from 'lucide-react'
 import clsx from 'clsx'
 import { useTranslation } from '@/i18n'
+import { getDistinctMediaOutline } from '@/utils/mediaDetailTitle'
 import { formatDuration, getDisplayDurationSeconds, parseMediaGenres } from '@/utils/format'
 import DetailSectionTitle from './DetailSectionTitle'
 
@@ -52,20 +53,19 @@ function SourceLink({ href, children }: { href: string; children: ReactNode }) {
 }
 
 /**
- * 影片简介补充段。简介全文只在 Hero 出现一次，这里只留 Hero 没有的补充文字
- * （标语/梗概/原文剧情）；无补充且 Hero 已有简介时，本段不渲染。
+ * 桌面沿用 Hero 的简介；窄屏 Hero 不显示简介，因此在这里补上。
  */
 export function MediaSynopsisSection({ media }: { media: Media }) {
   const { t } = useTranslation()
   const [origPlotExpanded, setOrigPlotExpanded] = useState(false)
   const isLongOrigPlot = (media.original_plot?.length || 0) > 120
-  // 标语已在 Hero 副标题展示、梗概常与简介重复，这里只算真正有增量的内容；全为空白/重复时整段不渲染。
-  const outlineExtra = media.outline?.trim() && media.outline.trim() !== media.overview?.trim() ? media.outline.trim() : ''
+  // 不把 NFO 中重复的片名或完整剧情再当作摘要展示。
+  const outlineExtra = getDistinctMediaOutline(media)
   const originalPlot = media.original_plot?.trim() || ''
+  const overview = media.overview?.trim() || ''
   const hasIntroExtras = !!(outlineExtra || originalPlot)
 
-  if (!hasIntroExtras) {
-    if (media.overview) return null
+  if (!hasIntroExtras && !overview) {
     return (
       <section id="synopsis" className="nv-detail-content-section">
         <EmptyState
@@ -79,17 +79,19 @@ export function MediaSynopsisSection({ media }: { media: Media }) {
   }
 
   return (
-    <section id="synopsis" className="nv-detail-content-section">
+    <section id="synopsis" className={clsx('nv-detail-content-section', !hasIntroExtras && 'nv-media-info-mobile-only')}>
       <section className="nv-media-info-intro py-5 sm:py-6">
         <div className="mb-4">
           <DetailSectionTitle icon={<FileText size={17} />}>影片简介</DetailSectionTitle>
-          {media.orig_title && media.orig_title !== media.title && (
+          {hasIntroExtras && media.orig_title && media.orig_title !== media.title && (
             <p className="mt-1 text-xs italic text-[var(--nv-text-tertiary)]">{media.orig_title}</p>
           )}
         </div>
 
         <div className="max-w-4xl space-y-4">
-
+          {overview && (
+            <p className="nv-media-info-mobile-only whitespace-pre-line text-sm leading-7 text-[var(--nv-text-secondary)]">{overview}</p>
+          )}
           {outlineExtra && (
             <div>
               <SectionLabel>{t('mediaInfo.outline')}</SectionLabel>

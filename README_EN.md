@@ -296,6 +296,16 @@ For local playback it can cover media scenarios that browsers commonly struggle 
 
 See [desktop/README.md](./desktop/README.md).
 
+### Open a movie or episode in the system player
+
+Update the server and client, then choose **System player** under personal settings, Player, Basic, Default player. Existing player preferences are preserved.
+
+- The desktop app opens QuickTime on macOS or the default M3U8 app on Windows and Linux.
+- Browsers can launch a registered app from **Local player** or the **Open in local player** action in the title menu. Options include IINA and Infuse on macOS, PotPlayer on Windows, MPV and VLC on desktop, Infuse and VLC on iOS, and the Android app picker. Some desktop installations require separate protocol registration. If blocked, click the app name on the playback page, download the playlist or copy the temporary URL.
+- For QuickTime or the default M3U8 app, run the helper on the **playback device**. Build it from the repository root with `go build -o nowen-player-helper ./cmd/player-helper` (add `.exe` on Windows). Start the helper, enter your trusted Nowen Video server address and pair the 16-character code in player settings. Keep the helper running and the code private. Unpairing only forgets the code in this browser. Restart the helper with `<server-url> --reset` to invalidate the old code.
+
+External players stream the original file without progress sync, autoplay or server-side subtitle files. Choose **Use web player** for this title if its format is unsupported. Highlights stay in the web player. External playback is unavailable for child accounts. Keep links and playlists private. Each grants access to one title for up to eight hours.
+
 ### 📱 Android
 
 The repository root `android/` directory contains the only official Android client:

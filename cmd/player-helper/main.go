@@ -140,8 +140,8 @@ func (h *helper) run(ctx context.Context) {
 				return
 			}
 			state := "started"
-			if err := openPlaylist(h.endpoint(job, "video")); err != nil {
-				fmt.Println("无法打开播放列表，请检查 M3U8 文件关联。")
+			if err := openSystemPlayer(h.endpoint(job, "video")); err != nil {
+				fmt.Println("无法启动系统播放器，请检查 QuickTime 或 M3U8 文件关联。")
 				state = "failed"
 			}
 			h.report(job, ph.Report{State: state})
@@ -198,9 +198,12 @@ func (h *helper) report(cmd ph.Command, r ph.Report) bool {
 	return resp.StatusCode == 204
 }
 
-// Only the OS association for a generated local playlist is invoked. The
-// server never supplies an executable, local path or arbitrary playlist entry.
-func openPlaylist(stream string) error {
+// Only open the ticket URL constructed by endpoint. Never pass a remote
+// executable, path or arbitrary playlist entry to the OS.
+func openSystemPlayer(stream string) error {
+	if runtime.GOOS == "darwin" {
+		return exec.Command("/usr/bin/open", "-b", "com.apple.QuickTimePlayerX", stream).Run()
+	}
 	file, err := os.CreateTemp("", "nowen-*.m3u8")
 	if err != nil {
 		return err
@@ -213,12 +216,5 @@ func openPlaylist(stream string) error {
 	} else if closeErr != nil {
 		return closeErr
 	}
-	switch runtime.GOOS {
-	case "darwin":
-		return exec.Command("/usr/bin/open", name).Run()
-	case "windows":
-		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", name).Run()
-	default:
-		return exec.Command("xdg-open", name).Run()
-	}
+	return openPlaylistFile(name)
 }

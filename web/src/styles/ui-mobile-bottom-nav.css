@@ -38,7 +38,7 @@
     inset: auto max(10px, env(safe-area-inset-right, 0px)) var(--nv-mobile-nav-offset) max(10px, env(safe-area-inset-left, 0px));
     height: var(--nv-mobile-nav-height);
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr)) 46px;
+    grid-template-columns: repeat(var(--nv-mobile-nav-items, 5), minmax(0, 1fr)) 46px;
     align-items: center;
     gap: 3px;
     padding: 5px 6px;

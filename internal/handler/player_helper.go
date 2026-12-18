@@ -41,6 +41,7 @@ func RegisterPlayerHelper(r *gin.Engine, api *gin.RouterGroup, h *Handlers, repo
 	r.POST("/api/player-helper/poll", b.poll)
 	api.POST("/player-helper/status", b.status)
 	api.POST("/stream/:id/player-helper", guard, b.launch(h.Subtitle))
+	api.POST("/stream/:id/system-player", guard, b.systemPlayer)
 
 	session := r.Group("/api/stream/:id/player-helper", b.authorize(repos, services), ChildAccessGate(repos.DB()), guard)
 	session.GET("/video", h.Stream.Direct)
@@ -117,6 +118,49 @@ func (h *SubtitleHandler) ownsSidecar(id, path string) bool {
 	return false
 }
 
+func newPlayerTicket(c *gin.Context) *playerTicket {
+	return &playerTicket{
+		user: c.GetString("user_id"), device: c.GetString("device_session_id"),
+		version: c.GetInt("token_version"), media: c.Param("id"),
+		expires: time.Now().Add(8 * time.Hour),
+	}
+}
+
+// Desktop IPC and downloaded playlists only need read access to one stream.
+// Keep repeated Range requests valid, with a bounded number of recent links
+// per device. A new play must not invalidate another device's active stream.
+func (b *playerBroker) systemPlayer(c *gin.Context) {
+	t := newPlayerTicket(c)
+	t.player = "system"
+	key := rand.Text()
+	b.mu.Lock()
+	count := 0
+	oldest := ""
+	now := time.Now()
+	for k, old := range b.tickets {
+		if !now.Before(old.expires) {
+			delete(b.tickets, k)
+		} else if old.code == "" && old.user == t.user && old.device == t.device {
+			count++
+			if oldest == "" || old.expires.Before(b.tickets[oldest].expires) {
+				oldest = k
+			}
+		}
+	}
+	if count >= 16 {
+		delete(b.tickets, oldest)
+	}
+	if len(b.tickets) >= 4096 {
+		b.mu.Unlock()
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	b.tickets[key] = t
+	b.mu.Unlock()
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"ticket": key})
+}
+
 func (b *playerBroker) launch(sub *SubtitleHandler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -133,7 +177,9 @@ func (b *playerBroker) launch(sub *SubtitleHandler) gin.HandlerFunc {
 			c.Status(400)
 			return
 		}
-		t := &playerTicket{user: c.GetString("user_id"), device: c.GetString("device_session_id"), version: c.GetInt("token_version"), media: id, code: req.Code, subtitle: req.Subtitle, player: req.Player, expires: time.Now().Add(8 * time.Hour), ack: make(chan string, 1)}
+		t := newPlayerTicket(c)
+		t.code, t.subtitle, t.player = req.Code, req.Subtitle, req.Player
+		t.ack = make(chan string, 1)
 		cmd := ph.Command{Options: req.Options, ID: id, Ticket: rand.Text(), Subtitle: req.Subtitle != ""}
 		b.mu.Lock()
 		w := b.waiting[req.Code]
@@ -187,7 +233,9 @@ func (b *playerBroker) authorize(repos *repository.Repositories, services *servi
 		b.mu.Lock()
 		t := b.tickets[key]
 		b.mu.Unlock()
-		if t == nil || time.Now().After(t.expires) || t.media != c.Param("id") || (c.Request.Method == "POST" && ph.Code(c.GetHeader("X-Player-Key")) != t.code) {
+		if t == nil || !time.Now().Before(t.expires) || t.media != c.Param("id") ||
+			(t.code == "" && c.FullPath() != "/api/stream/:id/player-helper/video") ||
+			(c.Request.Method == "POST" && ph.Code(c.GetHeader("X-Player-Key")) != t.code) {
 			c.AbortWithStatus(403)
 			return
 		}
@@ -206,6 +254,7 @@ func (b *playerBroker) authorize(repos *repository.Repositories, services *servi
 		c.Request.Header.Del("X-Player-Key")
 		c.Request.Header.Del("Authorization")
 		c.Request.Header.Del("Cookie")
+		c.Request.Header.Del("Referer")
 		c.Writer = childResponseWriter{ResponseWriter: c.Writer}
 		c.Next()
 	}

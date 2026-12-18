@@ -110,7 +110,7 @@ let browser;
    if(p==='/api/series') return json({data:[],total:0});
    if(p.endsWith('/persons')) return json({data:[{id:'mp-1',media_id:'movie-1',series_id:'',person_id:'person-1',role:'actor',character:'主角',sort_order:1,person:{id:'person-1',name:'演员甲'}},{id:'mp-2',media_id:'movie-1',series_id:'',person_id:'person-2',role:'director',character:'',sort_order:0,person:{id:'person-2',name:'导演乙'}}]});
    if(child && state.revokeMedia && /^\/api\/media\/[^/]+$/.test(p)) return json({error:'content no longer approved'},404);
-   if(/^\/api\/media\/[^/]+$/.test(p)) return json({data:{...movie,id:p.split('/').at(-1),mpaa:state.mpaa||'',tmdb_rating_data:state.tmdbRatingData||'',...(state.episode?{media_type:'episode',series_id:'series-1',series:{id:'series-1',title:'家庭剧场'}}:{})}});
+   if(/^\/api\/media\/[^/]+$/.test(p)) return json({data:{...movie,...state.synopsisMetadata,id:p.split('/').at(-1),...(state.strm ? {file_path:'/media/demo.strm'} : {}),mpaa:state.mpaa||'',tmdb_rating_data:state.tmdbRatingData||'',...(state.episode?{media_type:'episode',series_id:'series-1',series:{id:'series-1',title:'家庭剧场'}}:{})}});
    if(p.endsWith('/enhanced')) return json({data:{tech_specs:null,file_info:null,library:null,playback_stats:null}});
    if(p.endsWith('/highlights')) return json({data:{items:[],highlights:[],status:'pending'}});
    if(p.endsWith('/tracks')) return json({data:state.episode?{embedded:[{index:0,language:'eng',bitmap:false}],external:[{path:'/subs/family.zh.vtt',filename:'family.zh.vtt',language:'zh'}]}:{embedded:[],external:[]}});
@@ -128,6 +128,7 @@ let browser;
     if(request.method()==='PUT' && state.progressGate){await state.progressGate;state.savedPosition=request.postDataJSON().position;}
     return json({data:{position:state.savedPosition??30,duration:120,completed:false}});
    }
+   if(p==='/api/stream/movie-1/strm-check') return json({data:{media_id:'movie-1',status_code:200,ok:true,response_ms:12}});
    if(/\/stream\/[^/]+\/info$/.test(p)) return json({data:{duration:120,can_direct_play:true,video_codec:'h264',audio_codec:'',file_ext:'.mp4',playback_plan:{method:'direct',url:'/api/stream/movie-1/direct',session_required:false}}});
    if(p.endsWith('/direct')) {
     const range=request.headers()['range'];let start=0,end=video.length-1;
@@ -146,6 +147,162 @@ let browser;
   const dialog=page.getByRole('dialog',{name:'设置',exact:true});
   await dialog.getByRole('tab',{name,exact:true}).click();
   return dialog;
+ }
+ if (process.env.RENAME_PROMPT_ONLY) {
+  for (const mobile of [false,true]) {
+   const {ctx,page,errors}=await setup({admin:true,mobile});
+   const writes=[];
+   page.on('request',r=>{if(/\/api\//.test(r.url())&&!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.method()+' '+new URL(r.url()).pathname);});
+   if(mobile){
+    await page.setViewportSize({width:320,height:700});
+    await ctx.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(new Error('Clipboard blocked'))}}));
+   }else await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
+   await page.goto(base+'/my');
+   if(mobile)await page.getByRole('button',{name:'家人与用户'}).click();
+   else await page.locator('.nv-rail-footer-actions').getByRole('button',{name:'设置',exact:true}).click();
+   const dialog=page.getByRole('dialog',{name:'设置',exact:true});
+   await dialog.getByRole('tab',{name:'AI 提示词',exact:true}).click();
+   const panel=dialog.getByRole('tabpanel',{name:'AI 提示词',exact:true});
+   const preview=panel.getByRole('textbox',{name:'提示词预览',exact:true});
+   const initial=await preview.inputValue();
+   assert.equal(await panel.getByRole('radio',{name:'刮削失败，整理文件名',exact:true}).isChecked(),true);
+   assert.match(initial,/食神/);
+   assert.match(initial,/电影格式/);
+   assert.doesNotMatch(initial,/剧集格式/);
+   assert.match(initial,/等我明确确认/);
+   assert.match(initial,/字幕和 NFO/);
+   assert.match(initial,/不移动、不删除、不覆盖/);
+   assert.match(initial,/可改名、待确认、不改动/);
+   assert.match(initial,/Unicode 规范化后冲突/);
+   await panel.getByRole('radio',{name:'同名电影串片，核对 TMDb ID',exact:true}).check();
+   assert.ok((await preview.inputValue()).includes('[tmdbid=41343]'));
+   assert.match(await preview.inputValue(),/不能编造/);
+   await panel.getByRole('radio',{name:'批量整理剧集',exact:true}).check();
+   assert.match(await preview.inputValue(),/绝命毒师 S02E03/);
+   assert.match(await preview.inputValue(),/S01E03-E04/);
+   assert.doesNotMatch(await preview.inputValue(),/电影格式/);
+   await panel.getByRole('radio',{name:'只有文件名清单',exact:true}).check();
+   const selected=await preview.inputValue();
+   assert.match(selected,/不执行改名/);
+   assert.match(selected,/无需网盘路径/);
+   assert.doesNotMatch(selected,/确认后只执行/);
+   await panel.getByRole('button',{name:'复制提示词',exact:true}).click();
+   if(mobile){
+    await panel.getByText('无法自动复制，已选中提示词，请手动复制。').waitFor();
+    assert.ok(await preview.evaluate(el=>el.selectionStart===0&&el.selectionEnd===el.value.length));
+   }else{
+    await panel.getByText('已复制，可以粘贴给 AI。').waitFor();
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),selected);
+   }
+   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   assert.deepEqual(writes,[]);
+   assert.deepEqual(errors,[]);
+   await page.screenshot({path:path.join(outputDir,mobile?'rename-mobile.png':'rename-desktop.png'),animations:'disabled'});
+   await page.goto(base+'/admin#rename-prompt');
+   await page.getByRole('tab',{name:'AI 提示词',selected:true}).waitFor();
+   await ctx.close();
+  }
+  console.log('PASS: rename prompt in settings, four scenario templates, clipboard success and fallback, mobile layout, and no API writes');
+  return;
+ }
+ if (process.env.SETTINGS_ECOSYSTEM_ONLY) {
+  for (const [mobile,theme] of [[false,'light'],[true,'dark']]) {
+   const {ctx,page,errors}=await setup({admin:true,mobile});
+   if(mobile)await page.setViewportSize({width:320,height:700});
+   await ctx.addInitScript(theme=>localStorage.setItem('nowen-theme',JSON.stringify({state:{currentThemeId:theme==='light'?'pure-light':'neon-dark',theme},version:2})),theme);
+   await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
+   await page.goto(base+'/my');
+   if(mobile){
+    await page.getByRole('button',{name:'家人与用户'}).click();
+   }else{
+    await page.locator('.nv-rail-footer-actions').getByRole('button',{name:'设置',exact:true}).click();
+   }
+   const dialog=page.getByRole('dialog',{name:'设置',exact:true});
+   const nav=dialog.getByRole('tablist');
+   const ecosystem=nav.getByRole('tab',{name:'弄文生态',exact:true});
+   await ecosystem.waitFor({state:'attached'});
+   assert.deepEqual((await nav.getByRole('tab').allTextContents()).slice(-4).map(x=>x.trim()),['系统诊断','客户端下载','弄文生态','关于']);
+   const about=nav.getByRole('tab',{name:'关于',exact:true});
+   if(mobile)await about.click();
+   else await nav.getByRole('tab',{selected:true}).press('End');
+   const aboutPanel=dialog.getByRole('tabpanel',{name:'关于',exact:true});
+   await aboutPanel.getByRole('heading',{name:'弄文影视 · Nowen Video',exact:true}).waitFor();
+   assert.match(await aboutPanel.locator('code').textContent(),/^v\d+\.\d+\.\d+/);
+   assert.equal(await aboutPanel.getByRole('link',{name:'版本记录'}).getAttribute('href'),'https://github.com/cropflre/nowen-video/releases');
+   assert.equal(await aboutPanel.getByRole('link',{name:'反馈问题'}).getAttribute('href'),'https://github.com/cropflre/nowen-video/issues');
+   assert.ok(await aboutPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   const releaseRepo='https://github.com/cropflre/nowen-video';
+   const files=['Nowen.Video_1.3.8_aarch64.dmg','Nowen.Video_1.3.8_x64-setup.exe','nowen-video-android-1.3.8.apk','nowen-video-android-1.3.8.aab'];
+   let failNext=!mobile;
+   await page.route('**/api/admin/client-release',route=>{
+    if(failNext){failNext=false;return route.fulfill({status:503,json:{}});}
+    return route.fulfill({json:{tag_name:'v1.3.8',assets:[
+     ...files.map(name=>({name,state:'uploaded',size:1048576,browser_download_url:releaseRepo+'/releases/download/v1.3.8/'+name})),
+     {name:'Nowen.Video_1.3.8_x64.dmg',state:'uploaded',size:1048576,browser_download_url:'https://example.invalid/not-official.dmg'},
+    ]}});
+   });
+   assert.equal(await aboutPanel.getByRole('heading',{name:'客户端下载',exact:true}).count(),0);
+   assert.equal(await aboutPanel.getByRole('button',{name:'前往下载',exact:true}).count(),0);
+   await nav.getByRole('tab',{name:'客户端下载',exact:true}).click();
+   const downloadPanel=dialog.getByRole('tabpanel',{name:'客户端下载',exact:true});
+   const github=downloadPanel.getByRole('link',{name:'在 GitHub 查看全部文件'});
+   assert.equal(await github.getAttribute('href'),releaseRepo+'/releases/latest');
+   if(!mobile){
+    await downloadPanel.getByRole('status').getByText('暂时无法获取安装包列表，也可直接打开 GitHub 发布页。').waitFor();
+    await downloadPanel.getByRole('button',{name:'重试',exact:true}).click();
+   }
+   await downloadPanel.getByText('最新正式版 v1.3.8',{exact:true}).waitFor();
+   assert.deepEqual((await downloadPanel.locator('h4').allTextContents()).slice().sort(),['Android','Windows','macOS']);
+   for(const file of files.slice(0,3)) {
+    const row=downloadPanel.getByRole('listitem').filter({hasText:file});
+    assert.equal(await row.getByRole('link').getAttribute('href'),releaseRepo+'/releases/download/v1.3.8/'+file);
+   }
+   assert.equal(await downloadPanel.getByText(/\.aab|x64\.dmg/).count(),0);
+   assert.ok(await downloadPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   await page.screenshot({path:path.join(outputDir,'downloads-'+theme+'.png'),animations:'disabled'});
+   await about.click();
+   await aboutPanel.getByRole('heading',{name:'弄文影视 · Nowen Video',exact:true}).waitFor();
+   assert.equal(await aboutPanel.getByRole('img',{name:'微信赞赏码'}).isVisible(),false);
+   await aboutPanel.getByText('赞赏支持',{exact:true}).click();
+   for(const name of ['微信赞赏码','支付宝赞赏码']){
+    const qr=aboutPanel.getByRole('img',{name,exact:true});
+    await qr.scrollIntoViewIfNeeded();
+    await page.waitForFunction(el=>el.complete&&el.naturalWidth>0,await qr.elementHandle());
+    const original=aboutPanel.getByRole('link',{name:'查看'+name+'原图',exact:true});
+    assert.equal(await original.getAttribute('href'),await qr.getAttribute('src'));
+   }
+   assert.ok(await aboutPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   await page.screenshot({path:path.join(outputDir,'about-'+theme+'.png')});
+   await aboutPanel.getByRole('button',{name:'探索弄文生态',exact:true}).click();
+   assert.equal(await ecosystem.getAttribute('aria-selected'),'true');
+   const panel=dialog.getByRole('tabpanel',{name:'弄文生态',exact:true});
+   await panel.getByRole('heading',{name:'弄文生态',exact:true}).waitFor();
+   assert.deepEqual(await panel.locator('h4').allTextContents(),['弄文笔记','弄文阅读','弄文书签','NOWEN弄文']);
+   for(const [name,href] of [['访问弄文笔记官网','https://nowen.cn/#/note'],['在线体验弄文阅读','https://reader.nowen.cn/'],['打开弄文书签的 GitHub 仓库','https://github.com/cropflre/NOWEN']]){
+    const link=panel.getByRole('link',{name,exact:true});
+    assert.equal(await link.getAttribute('href'),href);
+    assert.equal(await link.getAttribute('target'),'_blank');
+   }
+   await panel.getByRole('button',{name:'复制小程序名',exact:true}).click();
+   await panel.getByRole('status').getByText('已复制').waitFor();
+   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'NOWEN弄文');
+   await page.waitForFunction(()=>document.querySelector('.nv-ecosystem-qr')?.naturalWidth>0);
+   assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
+   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   await page.screenshot({path:path.join(outputDir,'ecosystem-'+theme+'.png')});
+   await page.goto(base+'/admin#about');
+   await page.getByRole('tab',{name:'关于',selected:true}).waitFor();
+   await page.goto(base+'/admin#ecosystem');
+   await page.getByRole('tab',{name:'弄文生态',selected:true}).waitFor();
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+  }
+  const ordinary=await setup();
+  await ordinary.page.goto(base+'/admin#ecosystem');
+  await ordinary.page.getByRole('tab',{name:'弄文生态',exact:true}).waitFor({state:'hidden'});
+  await ordinary.ctx.close();
+  console.log('PASS: about, downloads, both support codes and ecosystem in settings modal and direct link, keyboard, desktop light, 320px dark, QR and clipboard, admin only');
+  return;
  }
  if (process.env.SEARCH_CHINESE_TITLES_ONLY) {
   for (const mobile of [false,true]) {
@@ -250,6 +407,323 @@ let browser;
   console.log('PASS: direct decode/network recovery, saved position, one-byte missing-source diagnosis, optional history, and no automatic transcode');
   return;
  }
+ if(process.env.SYNOPSIS_ONLY) {
+  for(const mobile of [false,true]){
+   const {ctx,page,state,errors}=await setup({mobile});
+   state.synopsisMetadata={orig_title:'家庭译名／Family Sample Movie | 家庭示例电影',outline:'家庭译名'};
+   await page.goto(base+'/media/movie-1');
+   await page.locator(mobile ? '#synopsis' : '.nv-detail-hero').getByText('一家人的温暖故事。',{exact:true}).waitFor();
+   assert.equal(await page.locator('#synopsis').isVisible(),mobile);
+   assert.equal(await page.getByText('剧情摘要',{exact:true}).count(),0);
+   state.synopsisMetadata.outline='家庭译名背后的故事从一家人的旅行开始。';
+   await page.reload();
+   await page.locator('#synopsis').getByText('家庭译名背后的故事从一家人的旅行开始。',{exact:true}).waitFor();
+   await page.locator('#synopsis').getByText('剧情摘要',{exact:true}).waitFor();
+   await page.locator(mobile ? '#synopsis' : '.nv-detail-hero').getByText('一家人的温暖故事。',{exact:true}).waitFor();
+   state.synopsisMetadata.outline='家庭译名';
+   state.synopsisMetadata.original_plot='原日文剧情测试。';
+   await page.reload();
+   await page.locator('#synopsis').getByText('原日文剧情测试。',{exact:true}).waitFor();
+   assert.equal(await page.locator('#synopsis').getByText('剧情摘要',{exact:true}).count(),0);
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+  }
+  console.log('PASS: duplicate title outline hidden, genuine summary, main plot and original plot retained on desktop and mobile');
+  return;
+ }
+ if(process.env.SUBTITLE_SEARCH_ONLY) {
+  for(const player of [false,true]){
+   const {ctx,page,errors}=await setup();
+   const requests=[];
+   let downloads=0;
+   await page.route('**/api/subtitle/movie-1/search**', route=>{
+    const params=new URL(route.request().url()).searchParams;
+    requests.push({query:params.get('query'),title:params.get('title')});
+    return route.fulfill({json:{data:params.has('query')
+     ? [{id:'title-only',title:'手动候选',file_name:'manual.srt',source:'subtitlecat',language:'zh-CN',match_score:99}]
+     : [{id:'release',title:'文件名候选',file_name:'file-release.srt',source:'subtitlecat',language:'zh-CN',auto_eligible:true}]}});
+   });
+   await page.route('**/api/subtitle/movie-1/download', route=>{downloads++;return route.fulfill({status:500,json:{error:'unexpected'}});});
+   if(player){
+    await page.goto(base+'/play/movie-1');
+    await page.waitForFunction(()=>document.querySelector('video')?.readyState>=2);
+    await page.getByTitle('在线字幕搜索',{exact:true}).click();
+   }else{
+    await page.goto(base+'/media/movie-1');
+    await page.getByTitle('搜索字幕',{exact:true}).click();
+   }
+   await visible(page,'文件名候选');
+   await visible(page,'文件版本匹配');
+   const input=page.getByRole('textbox',{name:'搜索关键词',exact:true});
+   assert.equal(await input.inputValue(),'');
+   assert.equal(requests.length,1);
+   assert.equal(requests[0].query,null);
+   assert.ok(requests[0].title);
+   await input.fill('手动关键词');
+   await input.press('Enter');
+   await visible(page,'手动候选');
+   await visible(page,'候选字幕 · 请核对版本');
+   assert.deepEqual(requests.at(-1),{query:'手动关键词',title:null});
+   await page.getByRole('button',{name:'清空搜索标题',exact:true}).click();
+   await visible(page,'文件名候选');
+   assert.equal(requests.at(-1).query,null);
+   assert.equal(downloads,0);
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+  }
+  console.log('PASS: subtitle auto filename route, manual exact keyword, clear restores auto, no automatic download');
+  return;
+ }
+ if(process.env.PLAYER_SPEED_ONLY) {
+  for(const [mobile,reduce] of [[false,false],[true,true]]) {
+   const {ctx,page,errors}=await setup({mobile});
+   if(mobile)await page.setViewportSize({width:320,height:680});
+   await page.emulateMedia({reducedMotion:reduce?'reduce':'no-preference'});
+   await page.goto(base+'/play/movie-1');
+   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=30);
+   const trigger=page.getByRole('button',{name:'播放速度',exact:true});
+   const popup=page.getByRole('group',{name:'播放倍速',exact:true});
+   const normal=popup.getByRole('button',{name:'1× 原速',exact:true});
+   const actual=()=>page.locator('video').evaluate(video=>video.playbackRate);
+   await trigger.click();
+   await normal.waitFor();
+   assert.equal(await normal.getAttribute('aria-pressed'),'true');
+   assert.equal(await popup.getByRole('group',{name:'常用倍速'}).getByRole('button').count(),8);
+   assert.equal(await popup.getByRole('button',{name:'8×',exact:true}).count(),0);
+   const box=await popup.boundingBox();
+   assert.ok(box.x>=0&&box.y>=0&&box.width>=240&&box.width<=282&&box.height<=270,JSON.stringify(box));
+   assert.ok(box.x+box.width<=page.viewportSize().width+1);
+   assert.ok(await popup.evaluate(el=>{
+    const head=el.querySelector('.nv-speed-head').getBoundingClientRect();
+    return el.contains(document.elementFromPoint(head.left+head.width/2,head.top+head.height/2));
+   }), 'The play button must not overlap the rate display');
+   if(reduce){
+    assert.equal(await popup.evaluate(el=>getComputedStyle(el).animationName),'none');
+    assert.ok((await normal.boundingBox()).height>=44);
+   }
+   await popup.screenshot({path:path.join(outputDir,mobile?'speed-mobile.png':'speed-desktop.png')});
+   const faster=popup.getByRole('button',{name:'加速',exact:true});
+   const slower=popup.getByRole('button',{name:'减速',exact:true});
+   const reset=popup.getByRole('button',{name:'恢复原速',exact:true});
+   await faster.click();
+   assert.equal(await actual(),1.25);
+   await faster.click();
+   assert.equal(await actual(),1.5);
+   await slower.click();
+   assert.equal(await actual(),1.25);
+   assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+   await reset.click();
+   assert.equal(await actual(),1);
+   await normal.press('Shift+Period');
+   assert.equal(await actual(),1.25);
+   await normal.press('Shift+Comma');
+   assert.equal(await actual(),1);
+   await normal.dispatchEvent('keydown',{key:'。',code:'Period',bubbles:true});
+   assert.equal(await actual(),1.25);
+   await normal.dispatchEvent('keydown',{key:'，',code:'Comma',bubbles:true});
+   assert.equal(await actual(),1);
+   await popup.getByRole('button',{name:'1.5×',exact:true}).click();
+   assert.equal(await actual(),1.5);
+   assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+   await trigger.press('Period');
+   assert.equal(await actual(),1.75);
+   await trigger.press('Backspace');
+   assert.equal(await actual(),1);
+   await trigger.press('Enter');
+   await popup.getByRole('button',{name:/更多倍速/}).click();
+   assert.equal(await popup.getByRole('group',{name:'高速倍速'}).getByRole('button').count(),6);
+   await popup.getByRole('button',{name:'8×',exact:true}).click();
+   assert.equal(await actual(),8);
+   await trigger.press('Enter');
+   const fastest=popup.getByRole('button',{name:'8×',exact:true});
+   assert.equal(await fastest.getAttribute('aria-pressed'),'true');
+   assert.equal(await faster.isDisabled(),true);
+   await fastest.press('Escape');
+   assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+   assert.ok(await trigger.evaluate(el=>document.activeElement===el));
+   await trigger.press('Backspace');
+   assert.equal(await actual(),1);
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+  }
+  console.log('PASS: compact speed panel, 14 rates, real playbackRate, keyboard and reduced motion at desktop and 320px');
+  return;
+ }
+ if(process.env.PLAYER_CHROME_ONLY) {
+  for(const [admin,mobile] of [[true,false],[true,true],[false,false]]) {
+   const {ctx,page,state,errors}=await setup({admin,mobile});
+   await page.goto(base+'/play/movie-1');
+   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=30);
+   assert.equal(await page.getByText('播放信息',{exact:true}).count(),0);
+   assert.equal(await page.locator('.nv-player-runtime-status').count(),0);
+   await page.getByTestId('player-status-pill').waitFor({state:'visible',timeout:10000});
+   assert.equal(await page.getByTestId('player-status-pill').textContent(),'直接播放');
+   assert.ok(await page.getByRole('button',{name:'进入全屏',exact:true}).count());
+   if(admin&&!mobile){
+    await page.goto(base+'/play/movie-1?mode=highlight&start=10&end=30');
+    await page.getByRole('button',{name:'退出片段模式',exact:true}).waitFor();
+    assert.equal(await page.getByText('播放信息',{exact:true}).count(),0);
+   }
+   state.strm=true;
+   await page.goto(base+'/media/movie-1');
+   await page.getByTitle('查看技术信息',{exact:true}).click();
+   const tech=page.getByRole('dialog',{name:'技术信息',exact:true});
+   await tech.waitFor();
+   const diagnostics=tech.getByRole('button',{name:'STRM 诊断',exact:true});
+   if(admin){
+    await diagnostics.click();
+    await tech.getByText('连通正常',{exact:true}).waitFor();
+   }else assert.equal(await diagnostics.count(),0);
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+  }
+  console.log('PASS: clean player for admin and viewer, mobile, clip mode, and admin-only STRM diagnostics in details');
+  return;
+ }
+ if(process.env.SYSTEM_PLAYER_ONLY) {
+  const ticket='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const expected=base+'/api/stream/movie-1/player-helper/video?ticket='+ticket;
+  {
+   const {ctx,page,errors}=await setup();
+   page.setDefaultTimeout(10000);
+   await page.addInitScript(()=>{
+    Object.defineProperty(navigator,'userAgent',{value:'Macintosh'});
+    window.localLaunches=[];
+    document.addEventListener('click',event=>{
+     const a=event.target.closest('a');
+     if(!a || !/^(iina|mpv|infuse|vlc):/.test(a.href))return;
+     event.preventDefault();
+     window.localLaunches.push(a.getAttribute('href'));
+    },true);
+   });
+   await page.route('**/api/stream/movie-1/system-player',route=>route.fulfill({json:{ticket}}));
+   await page.goto(base+'/media/movie-1');
+   await page.getByRole('button',{name:'更多操作'}).click();
+   await page.getByRole('menuitem',{name:'用本地播放器打开'}).click();
+   const iina='iina://weblink?url='+encodeURIComponent(expected);
+   await page.getByRole('link',{name:'IINA'}).click();
+   assert.deepEqual(await page.evaluate(()=>window.localLaunches),[iina]);
+   assert.equal(await page.locator('video').count(),0);
+   await page.goto(base+'/my');
+   const dialog=await openPersonal(page,'播放器');
+   assert.equal(await dialog.getByLabel('默认播放器').inputValue(),'web');
+   await dialog.getByLabel('默认播放器').selectOption('system');
+   await dialog.getByLabel('本地播放器',{exact:true}).selectOption('iina');
+   await page.goto(base+'/media/movie-1');
+   await page.getByRole('link',{name:'播放 家庭示例电影',exact:true}).click();
+   await page.waitForFunction(()=>window.localLaunches.length>0);
+   assert.deepEqual(await page.evaluate(()=>window.localLaunches),[iina]);
+   await page.getByRole('link',{name:'MPV'}).click();
+   assert.deepEqual(await page.evaluate(()=>window.localLaunches),[iina,'mpv://'+expected]);
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+  }
+  for(const desktop of [false,true]){
+   const {ctx,page,state,errors}=await setup({admin:true});
+   page.setDefaultTimeout(10000);
+   let tickets=0,launches=0,offline=false;
+   if(desktop)await page.addInitScript(()=>{
+    window.isTauri=true;
+    window.calls=[];
+    localStorage.setItem('nowen_server_url',location.origin);
+    window.__TAURI_INTERNALS__={transformCallback:()=>1,unregisterCallback:()=>{},invoke:async(cmd,args)=>{
+     window.calls.push({cmd,args});
+     if(cmd==='open_system_player')return true;
+     if(cmd==='get_settings')return {server:{mode:'remote',remote_url:location.origin}};
+     return null;
+    }};
+   });
+   await page.route('**/api/stream/movie-1/system-player',route=>{
+    tickets++;
+    assert.equal(route.request().method(),'POST');
+    return route.fulfill({json:{ticket}});
+   });
+   await page.goto(base+'/my');
+   let dialog=await openPersonal(page,'外观与语言');
+   await dialog.getByText('浅色',{exact:true}).click();
+   await dialog.getByRole('tab',{name:'播放器'}).click();
+   const select=dialog.getByLabel('默认播放器');
+   assert.equal(await select.inputValue(),desktop?'mpv':'web');
+   await select.selectOption('system');
+   await page.mouse.move(0,0);
+   await dialog.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
+   await dialog.screenshot({path:path.join(outputDir,desktop?'system-desktop.png':'system-web.png')});
+   state.episode=true;
+   await page.goto(base+'/play/movie-1');
+   await page.getByRole('button',{name:'查看临时链接'}).waitFor();
+   await page.screenshot({path:path.join(outputDir,desktop?'native-play.png':'native-manual.png')});
+   await page.getByRole('button',{name:'查看临时链接'}).click();
+   assert.equal(await page.locator('input[readonly]').inputValue(),expected);
+   assert.equal(tickets,1);
+   assert.equal(await page.locator('video').count(),0);
+   if(desktop){
+    await visible(page,'已请求系统播放器打开影片。');
+    const calls=await page.evaluate(()=>window.calls);
+    assert.deepEqual(calls.filter(c=>c.cmd==='open_system_player').map(c=>c.args.url),[expected]);
+    assert(!calls.some(c=>c.cmd==='player_start'));
+   }else{
+    const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'下载播放列表'}).click()]);
+    assert.equal(fs.readFileSync(await download.path(),'utf8'),'#EXTM3U\n'+expected+'\n');
+   }
+   await page.getByRole('button',{name:'用网页播放'}).click();
+   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=30);
+   await page.goto(base+'/play/movie-1?mode=highlight&start=1&end=8');
+   await page.locator('video').first().waitFor({state:'attached'});
+   assert.equal(tickets,1);
+   if(!desktop){
+    state.episode=false;
+    const code='ABCDEFGHIJKLMNOP';
+    await page.route('**/api/player-helper/status',route=>{
+     assert.equal(route.request().postDataJSON().code,code);
+     return route.fulfill({json:{online:true}});
+    });
+    await page.route('**/api/stream/movie-1/player-helper',route=>{
+     assert.deepEqual(route.request().postDataJSON(),{player:'system',language:'auto',code});
+     launches++;
+     return offline?route.fulfill({status:409,json:{code:'offline'}}):route.fulfill({json:{started:true}});
+    });
+    await page.goto(base+'/my');
+    dialog=await openPersonal(page,'播放器');
+    await dialog.getByLabel('16 位配对码').fill(code.toLowerCase());
+    await dialog.getByRole('button',{name:'配对',exact:true}).click();
+    await dialog.getByRole('button',{name:'取消配对'}).waitFor();
+    await page.goto(base+'/play/movie-1');
+    await visible(page,'已请求系统播放器打开影片。');
+    assert.equal(launches,1);
+    assert.equal(tickets,1);
+    offline=true;
+    await page.getByRole('button',{name:'重新打开'}).click();
+    await page.getByRole('button',{name:'下载播放列表'}).waitFor();
+    assert.equal(tickets,2);
+   }
+   assert.deepEqual(errors,[]);
+   await ctx.close();
+  }
+  for(const child of [false,true]){
+   const {ctx,page}=await setup({mobile:true,child});
+   await page.addInitScript(()=>{
+    localStorage.setItem('nowen-player-prefs:viewer',JSON.stringify({defaultPlayer:'system'}));
+    Object.defineProperty(navigator,'userAgent',{value:'Android'});
+   });
+   await page.goto(base+'/my');
+   const dialog=await openPersonal(page,'播放器');
+   assert.equal(await dialog.getByLabel('默认播放器').inputValue(),child?'web':'system');
+   if(child){
+    assert.equal(await dialog.locator('option[value="system"]').count(),0);
+   }else{
+    await dialog.getByLabel('16 位配对码').scrollIntoViewIfNeeded();
+    assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.route('**/api/stream/movie-1/system-player',route=>route.fulfill({json:{ticket}}));
+    await page.goto(base+'/play/movie-1');
+    const intent=await page.getByRole('link',{name:'系统原生播放器'}).getAttribute('href');
+    assert(intent.startsWith(expected.replace('http:','intent:')+'#Intent;scheme=http;'));
+    assert(!intent.includes('fixture-token'));
+   }
+   await ctx.close();
+  }
+  console.log('System player, desktop IPC, playlist, helper, highlights, mobile, child restrictions and web fallback OK');
+  return;
+ }
  if(process.env.MPV_SETTINGS_ONLY) {
   const {ctx,page,state,errors}=await setup({admin:true});
   page.setDefaultTimeout(10000);
@@ -312,8 +786,8 @@ let browser;
    searches++;
    assert.equal(new URL(route.request().url()).searchParams.get('language'),'zh-TW,zh-CN');
    return route.fulfill({json:{data:[
-    {id:'simplified',source:'subtitlecat',language:'zh-CN',match_score:60},
-    {id:'traditional',source:'subtitlecat',language:'zh-TW',match_score:55},
+    {id:'simplified',source:'subtitlecat',language:'zh-CN',match_score:60,auto_eligible:true},
+    {id:'traditional',source:'subtitlecat',language:'zh-TW',match_score:55,auto_eligible:true},
    ]}});
   });
   await page.route('**/api/subtitle/movie-1/download', route=>{
@@ -513,9 +987,8 @@ let browser;
  checks.push('tertiary and secondary text meet WCAG AA 4.5:1 on canvas in dark and light themes');
  const continueBox=await page.getByText('继续观看',{exact:true}).first().boundingBox();const heroBox=await page.locator('.nv-hero-carousel').boundingBox();assert(continueBox.y<heroBox.y);
  assert.equal(await page.locator('.nv-home-library-section').count(),1);
- assert.equal(await page.locator('.nv-home-library-tile').count(),1);
- assert((await page.locator('.nv-home-library-tile').first().textContent()).includes('家里的影片'));
- assert((await page.locator('.nv-home-library-tile').first().textContent()).includes('共 50 部'));
+ assert.equal(await page.locator('.nv-home-library-tile').count(),0);
+ assert.equal(await page.getByRole('link',{name:'查看全部片库'}).getAttribute('href'),'/library');
  assert.equal(await page.locator('.nv-home-compact-shelf .nv-media-card-rating').first().textContent(),'7+');
  assert.equal(await page.locator('.nv-home-compact-shelf .nv-media-card-progress').first().getAttribute('aria-valuenow'),'25');
  await page.screenshot({path:path.join(outputDir, 'desktop.png'),fullPage:true});
@@ -559,7 +1032,7 @@ let browser;
  checks.push('explicit restart begins at zero');
  await page.goto(base+'/media/movie-1');await page.getByRole('link',{name:'继续播放 家庭示例电影'}).waitFor();
  const playLink=page.getByRole('link',{name:'继续播放 家庭示例电影',exact:true});assert(await playLink.isVisible());const playBox=await playLink.boundingBox();assert(playBox&&playBox.height>=44,'hero play button is below 44px tall');
- assert.equal(await page.getByText('一家人的温暖故事。',{exact:true}).count(),1);
+ assert.equal(await page.getByText('一家人的温暖故事。',{exact:true}).filter({visible:true}).count(),1);
  assert.equal(await page.locator('.nv-media-hero-meta').getByText('2 分钟',{exact:true}).count(),1);
  assert.equal(await page.locator('#details').getByText('2 分钟',{exact:true}).count(),1);
  assert.equal(await page.locator('.nv-media-hero-meta').getByText('h264',{exact:true}).count(),0);
@@ -580,7 +1053,7 @@ let browser;
  env=await setup({admin:true,empty:true});page=env.page;await page.goto(base);await page.getByRole('link',{name:'添加影片文件夹',exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'添加影片文件夹',exact:true}).getAttribute('href'),'/admin#library');checks.push('empty admin home points to the actual library settings tab');await env.ctx.close();
  env=await setup({failHome:true});page=env.page;await page.goto(base);await visible(page,'暂时无法加载影片');assert.equal(await page.getByText('还没有可看的影片',{exact:true}).count(),0);env.state.failHome=false;await page.getByRole('button',{name:'重试',exact:true}).last().click();await visible(page,'继续观看');checks.push('home network failure is distinct from empty content and can recover');await env.ctx.close();
  env=await setup({failBrowse:true});page=env.page;await page.goto(base+'/browse');await visible(page,'暂时无法加载影片');env.state.failBrowse=false;await page.getByRole('button',{name:'重试',exact:true}).click();await page.locator('.nv-media-card').first().waitFor();checks.push('browse request failure has a working retry instead of infinite skeleton');await env.ctx.close();
- env=await setup({mobile:true});page=env.page;await page.goto(base);await visible(page,'继续观看');assert.deepEqual(await page.locator('.nv-mobile-nav-label').allTextContents(),['首页','找片','搜索','想看','我的']);await page.getByRole('link',{name:'搜索',exact:true}).click();await page.waitForURL(base+'/search');await page.getByRole('searchbox',{name:'搜索媒体库'}).waitFor();await page.waitForFunction(()=>document.querySelector('.nv-mobile-nav-item.active .nv-mobile-nav-label')?.textContent==='搜索');assert.deepEqual(await page.locator('.nv-mobile-nav-item.active .nv-mobile-nav-label').allTextContents(),['搜索']);await page.goto(base);await visible(page,'继续观看');
+ env=await setup({mobile:true});page=env.page;await page.goto(base);await visible(page,'继续观看');assert.deepEqual(await page.locator('.nv-mobile-nav-label').allTextContents(),['首页','找片','片库','搜索','想看','我的']);await page.getByRole('link',{name:'搜索',exact:true}).click();await page.waitForURL(base+'/search');await page.getByRole('searchbox',{name:'搜索媒体库'}).waitFor();await page.waitForFunction(()=>document.querySelector('.nv-mobile-nav-item.active .nv-mobile-nav-label')?.textContent==='搜索');assert.deepEqual(await page.locator('.nv-mobile-nav-item.active .nv-mobile-nav-label').allTextContents(),['搜索']);await page.goto(base);await visible(page,'继续观看');
  await page.screenshot({path:path.join(outputDir, 'mobile.png'),fullPage:true});
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.goto(base+'/browse');await page.locator('.nv-media-card').first().waitFor();assert.equal(await page.locator('.nv-media-card-play').first().evaluate(e=>getComputedStyle(e).opacity),'1');

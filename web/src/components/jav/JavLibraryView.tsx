@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   javAdminApi,
@@ -18,11 +18,12 @@ import {
   ModalBody,
   ModalFooter,
   ModalHeader,
-  SearchField,
   Select,
   Surface,
 } from '@/components/design-system'
 import Pagination from '@/components/Pagination'
+import LibraryBrowseToolbar from '@/components/library/LibraryBrowseToolbar'
+import { LibraryFilterChip, LibraryFilterGroup } from '@/components/library/LibraryFilterGroups'
 import JavCard, { JavListRow } from './JavCard'
 import JavCoverCropModal from './JavCoverCropModal'
 import JavPrefixModal from './JavPrefixModal'
@@ -32,14 +33,11 @@ import {
   Film,
   Hash,
   Heart,
-  LayoutGrid,
-  List,
   Pin,
   Plus,
   RectangleHorizontal,
   RectangleVertical,
   Shuffle,
-  SlidersHorizontal,
   Tag as TagIcon,
   X,
 } from 'lucide-react'
@@ -52,6 +50,18 @@ interface JavLibraryViewProps {
 type JavMainTab = 'works' | 'idols' | 'studios' | 'series'
 type CoverDisplayMode = 'landscape' | 'portrait'
 type WorkLayoutView = 'wall' | 'list'
+const workViews = ['list', 'poster'] as const
+const workSortOptions = [
+  { value: 'release_desc', label: '发行日最新' },
+  { value: 'release_asc', label: '发行日最早' },
+  { value: 'created_desc', label: '最近入库' },
+  { value: 'fav_desc', label: '喜爱度最高' },
+  { value: 'rating_desc', label: '评分最高' },
+  { value: 'recent_play', label: '最近播放' },
+  { value: 'code_asc', label: '番号 A-Z' },
+  { value: 'code_desc', label: '番号 Z-A' },
+  { value: 'random', label: '随机发现' },
+]
 type GridDensity = 'compact' | 'normal' | 'large'
 
 export default function JavLibraryView({
@@ -133,7 +143,8 @@ export default function JavLibraryView({
   const [assetRev, setAssetRev] = useState(0)
   const [randomSeed, setRandomSeed] = useState(0)
 
-  const [showMobileDrawer, setShowMobileDrawer] = useState(false)
+  const [showWorkFilters, setShowWorkFilters] = useState(false)
+  const filterPanelId = useId()
   const [showPrefixModal, setShowPrefixModal] = useState(false)
   const [showTagModal, setShowTagModal] = useState(false)
 
@@ -189,6 +200,13 @@ export default function JavLibraryView({
     },
     [setSearchParams],
   )
+
+  useEffect(() => {
+    const pending = searchDraft.trim()
+    if (activeTab !== 'works' || pending === q) return
+    const timer = window.setTimeout(() => updateFilter({ q: pending || null }), 220)
+    return () => window.clearTimeout(timer)
+  }, [activeTab, searchDraft, q, updateFilter])
 
   const jumpToWorksWith = (patch: Record<string, string | null>) => {
     updateFilter({ jav_tab: null, ...patch }, true)
@@ -514,270 +532,79 @@ export default function JavLibraryView({
 
   return (
     <div className="min-w-0 w-full space-y-4">
-        {activeTab === 'works' && (
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <SearchField
-                value={searchDraft}
-                onChange={(e) => {
-                  const val = e.target.value
-                  setSearchDraft(val)
-                  if (!val) updateFilter({ q: null })
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') updateFilter({ q: searchDraft.trim() || null })
-                }}
-                wrapperClassName="!min-w-0 flex-1 sm:flex-none sm:!w-64"
-                placeholder="搜番号(有无-)、标题、女优、片商、系列"
-              />
-
-              <Button
-                type="button"
-                size="sm"
-                variant={selectedScrapedTags.length + selectedUserTags.length > 0 ? 'primary' : 'secondary'}
-                onClick={() => setShowTagModal(true)}
-              >
-                <TagIcon size={13} />
-                标签
-                {selectedScrapedTags.length + selectedUserTags.length > 0 && (
-                  <span>({selectedScrapedTags.length + selectedUserTags.length})</span>
-                )}
-              </Button>
-
-              <Button
-                type="button"
-                size="sm"
-                variant={prefix ? 'primary' : 'secondary'}
-                onClick={() => setShowPrefixModal(true)}
-              >
-                <Hash size={13} />
-                {prefix ? `前缀: ${prefix}` : '番号前缀'}
-              </Button>
-
-              <Button
-                type="button"
-                size="sm"
-                variant={sort === 'random' ? 'primary' : 'secondary'}
-                onClick={() => {
+      {activeTab === 'works' && (
+        <section className="space-y-4" aria-label="作品工具栏">
+          <LibraryBrowseToolbar search={searchDraft} searchLabel="搜番号、标题、演员、片商、系列" onSearch={setSearchDraft}
+            onSearchCommit={value => updateFilter({ q: value.trim() || null })}
+            sort={sort} customSortOptions={workSortOptions} sortLabel="作品排序" onSort={value => updateFilter({ sort: value })}
+            view={layoutView === 'list' ? 'list' : 'poster'} availableViews={workViews}
+            onView={view => { if (view !== 'grid') setLayoutView(view === 'list' ? 'list' : 'wall') }}
+            filtersOpen={showWorkFilters} filterPanelId={filterPanelId} filterCount={activeChips.filter(chip => chip.key !== 'q').length}
+            onToggleFilters={() => setShowWorkFilters(value => !value)}
+          />
+          {showWorkFilters && (
+            <Surface id={filterPanelId} variant="glass" className="space-y-2.5 p-3 sm:p-4" role="group" aria-label="作品筛选">
+              <LibraryFilterGroup icon={<TagIcon size={12} />} label="标签和前缀">
+                <Button type="button" size="sm" variant={selectedScrapedTags.length + selectedUserTags.length ? 'secondary' : 'ghost'}
+                  onClick={() => setShowTagModal(true)}>
+                  <TagIcon size={13} aria-hidden="true" />标签{selectedScrapedTags.length + selectedUserTags.length > 0 && ` (${selectedScrapedTags.length + selectedUserTags.length})`}
+                </Button>
+                <Button type="button" size="sm" variant={prefix ? 'secondary' : 'ghost'} onClick={() => setShowPrefixModal(true)}>
+                  <Hash size={13} aria-hidden="true" />{prefix ? `前缀: ${prefix}` : '番号前缀'}
+                </Button>
+                <Button type="button" size="sm" variant={sort === 'random' ? 'secondary' : 'ghost'} onClick={() => {
                   updateFilter({ sort: 'random' })
-                  setRandomSeed((n) => n + 1)
-                }}
-                title="随机打乱发现作品"
-              >
-                <Shuffle size={13} />
-                随机
-              </Button>
-
-              <Select
-                value={censor}
-                onChange={(e) => updateFilter({ censor: e.target.value || null })}
-                aria-label="有码无码筛选"
-                className="hidden !w-24 shrink-0 sm:block"
-              >
-                <option value="">全部类型</option>
-                <option value="censored">有码</option>
-                <option value="uncensored">无码</option>
-              </Select>
-
-              <Select
-                value={actorCount}
-                onChange={(e) => updateFilter({ actor_count: e.target.value || null })}
-                aria-label="出演人数筛选"
-                className="hidden !w-28 shrink-0 md:block"
-              >
-                <option value="">出演人数</option>
-                <option value="1">单体女优</option>
-                <option value="2">2人共演</option>
-                <option value="3plus">3人+共演</option>
-              </Select>
-
-              <Select
-                value={sort}
-                onChange={(e) => updateFilter({ sort: e.target.value })}
-                aria-label="作品排序"
-                className="!w-32 shrink-0"
-              >
-                <option value="release_desc">发行日最新</option>
-                <option value="release_asc">发行日最早</option>
-                <option value="created_desc">最近入库</option>
-                <option value="fav_desc">喜爱度最高</option>
-                <option value="rating_desc">评分最高</option>
-                <option value="recent_play">最近播放</option>
-                <option value="code_asc">番号 A-Z</option>
-                <option value="code_desc">番号 Z-A</option>
-                <option value="random">随机发现</option>
-              </Select>
-
-              {/* 海报墙/列表切换 + 横版/竖版切换 + 密度切换 */}
-              <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                <div className="inline-flex rounded-lg border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] p-0.5" role="group" aria-label="作品视图切换">
-                  <button
-                    type="button"
-                    title="海报墙视图"
-                    aria-pressed={layoutView === 'wall'}
-                    onClick={() => setLayoutView('wall')}
-                    className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
-                      layoutView === 'wall'
-                        ? 'bg-[var(--nv-bg-elevated)] text-[var(--nv-text-primary)] shadow-sm'
-                        : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]'
-                    }`}
-                  >
-                    <LayoutGrid size={13} /> 海报墙
-                  </button>
-                  <button
-                    type="button"
-                    title="列表视图"
-                    aria-pressed={layoutView === 'list'}
-                    onClick={() => setLayoutView('list')}
-                    className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors ${
-                      layoutView === 'list'
-                        ? 'bg-[var(--nv-bg-elevated)] text-[var(--nv-text-primary)] shadow-sm'
-                        : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]'
-                    }`}
-                  >
-                    <List size={13} /> 列表
-                  </button>
-                </div>
-
-                <div className="inline-flex rounded-lg border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] p-0.5">
-                  <button
-                    type="button"
-                    title="横版大封面 (800:538)"
-                    onClick={() => setDisplayMode('landscape')}
-                    className={`rounded p-1.5 ${
-                      displayMode === 'landscape'
-                        ? 'bg-[var(--nv-action-primary)] text-white'
-                        : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]'
-                    }`}
-                  >
-                    <RectangleHorizontal size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    title="竖版裁切海报 (2:3)"
-                    onClick={() => setDisplayMode('portrait')}
-                    className={`rounded p-1.5 ${
-                      displayMode === 'portrait'
-                        ? 'bg-[var(--nv-action-primary)] text-white'
-                        : 'text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]'
-                    }`}
-                  >
-                    <RectangleVertical size={14} />
-                  </button>
-                </div>
-
+                  setRandomSeed(value => value + 1)
+                }}>
+                  <Shuffle size={13} aria-hidden="true" />随机
+                </Button>
+              </LibraryFilterGroup>
+              <LibraryFilterGroup icon={<Film size={12} />} label="作品属性">
+                <Select value={censor} onChange={e => updateFilter({ censor: e.target.value || null })} aria-label="有码无码筛选" className="!w-auto max-w-full">
+                  <option value="">全部类型</option>
+                  <option value="censored">有码</option>
+                  <option value="uncensored">无码</option>
+                </Select>
+                <Select value={actorCount} onChange={e => updateFilter({ actor_count: e.target.value || null })} aria-label="出演人数筛选" className="!w-auto max-w-full">
+                  <option value="">出演人数</option>
+                  <option value="1">单体女优</option>
+                  <option value="2">2人共演</option>
+                  <option value="3plus">3人+共演</option>
+                </Select>
+                {!!facets?.years?.length && (
+                  <Select value={year} onChange={e => updateFilter({ year: e.target.value || null })} aria-label="按年份筛选" className="!w-auto max-w-full">
+                    <option value="">全部年份</option>
+                    {facets.years.map(y => <option key={y.value} value={y.value}>{y.value} ({y.count})</option>)}
+                  </Select>
+                )}
+              </LibraryFilterGroup>
+              <LibraryFilterGroup icon={<Heart size={12} />} label="快捷筛选">
+                {([
+                  { key: 'favorite_only', value: '1', active: favoriteOnly, label: '已评喜爱' },
+                  { key: 'has_chn_sub', value: '1', active: hasChnSub, label: `中文字幕${facets?.with_chn_sub ? ` (${facets.with_chn_sub})` : ''}` },
+                  { key: 'quality', value: '4k', active: quality === '4k', label: '4K' },
+                  { key: 'unwatched', value: '1', active: unwatched, label: '未看' },
+                  { key: 'missing_cover', value: '1', active: missingCover, label: `缺封面${facets?.missing_cover ? ` (${facets.missing_cover})` : ''}` },
+                  { key: 'needs_review', value: '1', active: needsReview, label: `待确认${facets?.needs_review ? ` (${facets.needs_review})` : ''}` },
+                ]).map(({ key, value, active, label }) => <LibraryFilterChip key={key} selected={active} onClick={() => updateFilter({ [key]: active ? null : value })}>{label}</LibraryFilterChip>)}
+              </LibraryFilterGroup>
+              <LibraryFilterGroup icon={<RectangleHorizontal size={12} />} label="海报选项">
+                <LibraryFilterChip selected={displayMode === 'landscape'} onClick={() => setDisplayMode('landscape')}>
+                  <RectangleHorizontal size={14} aria-hidden="true" /> 横版大封面
+                </LibraryFilterChip>
+                <LibraryFilterChip selected={displayMode === 'portrait'} onClick={() => setDisplayMode('portrait')}>
+                  <RectangleVertical size={14} aria-hidden="true" /> 竖版裁切海报
+                </LibraryFilterChip>
                 {layoutView === 'wall' && (
-                  <Select
-                    value={density}
-                    onChange={(e) => setDensity(e.target.value as GridDensity)}
-                    aria-label="网格密度"
-                    className="hidden !w-24 shrink-0 xl:block"
-                  >
+                  <Select value={density} onChange={e => setDensity(e.target.value as GridDensity)} aria-label="网格密度" className="!w-auto max-w-full">
                     <option value="large">大图</option>
                     <option value="normal">标准</option>
                     <option value="compact">紧凑</option>
                   </Select>
                 )}
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="sm:hidden"
-                  onClick={() => setShowMobileDrawer(true)}
-                >
-                  <SlidersHorizontal size={13} />
-                  筛选{activeChips.length > 0 ? `(${activeChips.length})` : ''}
-                </Button>
-              </div>
-            </div>
-
-            {/* 快捷筛选胶囊行 */}
-            <div className="hidden flex-wrap items-center gap-1.5 text-xs sm:flex">
-              <button
-                type="button"
-                onClick={() => updateFilter({ favorite_only: favoriteOnly ? null : '1' })}
-                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 transition-colors ${
-                  favoriteOnly
-                    ? 'border-amber-500 bg-amber-500 text-white'
-                    : 'border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)]'
-                }`}
-              >
-                <Heart size={11} fill={favoriteOnly ? 'currentColor' : 'none'} /> 已评喜爱
-              </button>
-              <button
-                type="button"
-                onClick={() => updateFilter({ has_chn_sub: hasChnSub ? null : '1' })}
-                className={`rounded-full border px-2.5 py-1 transition-colors ${
-                  hasChnSub
-                    ? 'border-emerald-500 bg-emerald-500 text-white'
-                    : 'border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)]'
-                }`}
-              >
-                中文字幕{facets?.with_chn_sub ? ` (${facets.with_chn_sub})` : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => updateFilter({ quality: quality === '4k' ? null : '4k' })}
-                className={`rounded-full border px-2.5 py-1 transition-colors ${
-                  quality === '4k'
-                    ? 'border-[var(--nv-action-primary)] bg-[var(--nv-action-primary)] text-white'
-                    : 'border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)]'
-                }`}
-              >
-                4K
-              </button>
-              <button
-                type="button"
-                onClick={() => updateFilter({ unwatched: unwatched ? null : '1' })}
-                className={`rounded-full border px-2.5 py-1 transition-colors ${
-                  unwatched
-                    ? 'border-[var(--nv-action-primary)] bg-[var(--nv-action-primary)] text-white'
-                    : 'border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)]'
-                }`}
-              >
-                未看
-              </button>
-              <button
-                type="button"
-                onClick={() => updateFilter({ missing_cover: missingCover ? null : '1' })}
-                className={`rounded-full border px-2.5 py-1 transition-colors ${
-                  missingCover
-                    ? 'border-amber-500 bg-amber-500 text-white'
-                    : 'border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)]'
-                }`}
-              >
-                缺封面{facets?.missing_cover ? ` (${facets.missing_cover})` : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => updateFilter({ needs_review: needsReview ? null : '1' })}
-                className={`rounded-full border px-2.5 py-1 transition-colors ${
-                  needsReview
-                    ? 'border-amber-500 bg-amber-500 text-white'
-                    : 'border-[var(--nv-border-subtle)] bg-[var(--nv-bg-control)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)]'
-                }`}
-              >
-                待确认{facets?.needs_review ? ` (${facets.needs_review})` : ''}
-              </button>
-
-              {(facets?.years || []).length > 0 && (
-                <Select
-                  value={year}
-                  onChange={(e) => updateFilter({ year: e.target.value || null })}
-                  aria-label="按年份筛选"
-                  className="ml-auto !h-7 !w-28 text-xs"
-                >
-                  <option value="">全部年份</option>
-                  {(facets?.years || []).map((y) => (
-                    <option key={y.value} value={y.value}>
-                      {y.value} ({y.count})
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </div>
-
+              </LibraryFilterGroup>
+            </Surface>
+          )}
             {/* 已激活筛选条件芯片（支持 Pin 固定） */}
             {activeChips.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--nv-border-subtle)] pt-2 text-xs">
@@ -816,8 +643,8 @@ export default function JavLibraryView({
                 </button>
               </div>
             )}
-          </div>
-        )}
+        </section>
+      )}
       {activeTab === 'idols' ? (
         <JavIdolView
           libraryId={libraryId}
@@ -882,10 +709,7 @@ export default function JavLibraryView({
             />
           ) : (
             <>
-              <div className="flex items-center justify-between text-xs text-[var(--nv-text-tertiary)]">
-                <span>共 <strong className="text-[var(--nv-text-primary)]">{total}</strong> 部作品</span>
-                <span>第 {page} / {totalPages} 页</span>
-              </div>
+              <p className="text-xs text-[var(--nv-text-secondary)]" aria-live="polite">共 {total} 部作品</p>
 
               <div className={layoutView === 'list' ? 'min-w-0 space-y-2.5' : gridClassName}>
                 {works.map((w) => {
@@ -1086,69 +910,6 @@ export default function JavLibraryView({
         </ModalFooter>
       </Modal>
 
-      {/* 移动端 390px 底部筛选抽屉 */}
-      {showMobileDrawer && (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/60 sm:hidden" onClick={() => setShowMobileDrawer(false)}>
-          <div
-            className="max-h-[82vh] w-full space-y-3 overflow-y-auto rounded-t-2xl bg-[var(--nv-bg-surface)] p-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-[var(--nv-border-subtle)] pb-2">
-              <span className="text-sm font-semibold text-[var(--nv-text-primary)]">高级筛选</span>
-              <button type="button" onClick={() => setShowMobileDrawer(false)} aria-label="关闭筛选">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <Select value={censor} onChange={(e) => updateFilter({ censor: e.target.value || null })}>
-                <option value="">全部类型</option>
-                <option value="censored">有码</option>
-                <option value="uncensored">无码</option>
-              </Select>
-              <Select value={actorCount} onChange={(e) => updateFilter({ actor_count: e.target.value || null })}>
-                <option value="">出演人数</option>
-                <option value="1">单体女优</option>
-                <option value="2">2人共演</option>
-                <option value="3plus">3人+共演</option>
-              </Select>
-            </div>
-            <div className="flex flex-wrap gap-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => updateFilter({ favorite_only: favoriteOnly ? null : '1' })}
-                className={`rounded-full border px-3 py-1 ${favoriteOnly ? 'border-amber-500 bg-amber-500 text-white' : 'border-[var(--nv-border-subtle)]'}`}
-              >
-                已评喜爱
-              </button>
-              <button
-                type="button"
-                onClick={() => updateFilter({ has_chn_sub: hasChnSub ? null : '1' })}
-                className={`rounded-full border px-3 py-1 ${hasChnSub ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-[var(--nv-border-subtle)]'}`}
-              >
-                中字
-              </button>
-              <button
-                type="button"
-                onClick={() => updateFilter({ quality: quality === '4k' ? null : '4k' })}
-                className={`rounded-full border px-3 py-1 ${quality === '4k' ? 'border-[var(--nv-action-primary)] bg-[var(--nv-action-primary)] text-white' : 'border-[var(--nv-border-subtle)]'}`}
-              >
-                4K
-              </button>
-              <button
-                type="button"
-                onClick={() => updateFilter({ unwatched: unwatched ? null : '1' })}
-                className={`rounded-full border px-3 py-1 ${unwatched ? 'border-[var(--nv-action-primary)] bg-[var(--nv-action-primary)] text-white' : 'border-[var(--nv-border-subtle)]'}`}
-              >
-                未看
-              </button>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button size="sm" variant="ghost" onClick={clearFilters}>清空</Button>
-              <Button size="sm" variant="primary" onClick={() => setShowMobileDrawer(false)}>完成</Button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

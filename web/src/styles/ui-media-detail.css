@@ -540,7 +540,10 @@
   .nv-cast-rail .nv-person-card:hover .nv-person-card-artwork { transform: translateY(-1px); box-shadow: none; }
 }
 
+.nv-media-detail-page .nv-media-info-mobile-only { display: none; }
+
 @media (max-width: 47.999rem) {
+  .nv-media-detail-page .nv-media-info-mobile-only { display: block; }
   .nv-media-detail-page {
     --nv-detail-hero-height: clamp(270px, min(87vw, 62svh), 400px);
   }

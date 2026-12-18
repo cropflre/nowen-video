@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { useEffect, useRef, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { libraryApi, mediaApi, recommendApi, streamApi } from '@/api'
 import { useWebSocket, WS_EVENTS } from '@/hooks/useWebSocket'
@@ -6,6 +6,8 @@ import { useTranslation } from '@/i18n'
 import { usePageCache } from '@/hooks/usePageCache'
 import { useAuthStore } from '@/stores/auth'
 import { useSettingsModalStore } from '@/stores/settingsModal'
+import LibraryTiles from '@/components/library/LibraryTiles'
+import { readRecentLibraryIds } from '@/utils/recentLibraries'
 import { episodeLabel, remainingMinutes } from '@/utils/viewing'
 import { formatProgress } from '@/utils/format'
 import type { Library, WatchHistory, RecommendedMedia, MixedItem } from '@/types'
@@ -16,7 +18,7 @@ import HeroCarousel from '@/components/HeroCarousel'
 import { Button, EmptyState, Section } from '@/components/design-system'
 import { NowenSpotlightCard } from '@/components/nowen'
 import { MediaArtwork, MediaRail } from '@/ui'
-import { ChevronRight, Film, Flame, LayoutGrid, Play, Popcorn, Sparkles, Tv } from 'lucide-react'
+import { ChevronRight, Flame, History, Play, Popcorn } from 'lucide-react'
 
 interface HomeData {
   recentItems: MixedItem[]
@@ -74,12 +76,11 @@ export default function HomePage() {
   const { on, off } = useWebSocket()
   const user = useAuthStore((state) => state.user)
   const { t, locale } = useTranslation()
-  const [includeAll, setIncludeAll] = useState(false)
-  const catalog = includeAll ? undefined : 'home'
+  const catalog = 'home'
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const { data, loading, refreshing, error, refetch, invalidate } = usePageCache<HomeData>(
-    `home:family:${user?.id || 'guest'}:${catalog ?? 'all'}`,
+    `home:family:${user?.id || 'guest'}:${catalog}`,
     async () => {
       const requests = [
         mediaApi.recentMixed(24, catalog),
@@ -108,8 +109,6 @@ export default function HomePage() {
   const continueList = data?.continueList ?? []
   const recommendations = data?.recommendations ?? []
   const libraries = data?.libraries ?? []
-  const hasBothModes = libraries.some((lib) => lib.content_mode === 'jav')
-    && libraries.some((lib) => lib.content_mode !== 'jav')
   const watchStateByMediaId = useMemo(() => Object.fromEntries(
     continueList.map((item) => [item.media_id, { position: item.position, duration: item.duration }]),
   ), [continueList])
@@ -182,13 +181,6 @@ export default function HomePage() {
   return (
     <div className="nv-home-page">
       <div className="nv-home-content-flow">
-        {!user?.child_mode && (hasBothModes || includeAll) && (
-          <div className="flex items-center gap-2" role="group" aria-label="首页内容范围">
-            <span className="text-sm text-[var(--nv-text-tertiary)]">首页显示</span>
-            <Button size="sm" variant={includeAll ? 'ghost' : 'secondary'} aria-pressed={!includeAll} onClick={() => setIncludeAll(false)}>常规影视</Button>
-            <Button size="sm" variant={includeAll ? 'secondary' : 'ghost'} aria-pressed={includeAll} onClick={() => setIncludeAll(true)}>全部媒体</Button>
-          </div>
-        )}
         {/* NOWEN 灵动迎宾条：编辑感问候 + 盲盒挑片 */}
         {!noContent && (
           <NowenSpotlightCard as="section" className="nv-home-welcome-banner" aria-label="影院迎宾">
@@ -238,7 +230,7 @@ export default function HomePage() {
             <HeroCarousel items={recommendations} fallbackItems={recentItems} maxItems={5} watchStateByMediaId={watchStateByMediaId} />
           </section>
         )}
-        {libraries.length > 0 && <HomeLibrarySection libraries={libraries} />}
+        {libraries.length > 0 && <HomeLibrarySection libraries={libraries} userId={user?.id || ''} />}
         {loading && noContent && (
           <div className="nv-section-stack" aria-busy="true" aria-label="正在加载首页内容">
             <HomeRailSkeleton title={t('home.continueWatching')} landscape />
@@ -342,44 +334,25 @@ function HomeRailSkeleton({ title, landscape = false }: { title: string; landsca
   )
 }
 
-function HomeLibrarySection({ libraries }: { libraries: Library[] }) {
+function HomeLibrarySection({ libraries, userId }: { libraries: Library[]; userId: string }) {
   const { t } = useTranslation()
-  if (libraries.length === 0) return null
+  const accessible = new Map(libraries.map((library) => [library.id, library]))
+  const recentLibraries = readRecentLibraryIds(userId).flatMap((id) => {
+    const library = accessible.get(id)
+    return library ? [library] : []
+  })
   return (
-    <section className="nv-home-library-section" aria-label={t('home.libraries')}>
-      <div className="nv-home-section-heading">
-        <span className="nv-home-section-icon nv-home-section-icon--accent" aria-hidden="true">
-          <Sparkles size={15} />
-        </span>
-        <h2>{t('home.libraries')}</h2>
-        <span className="nv-home-rail-count">{libraries.length}</span>
+    <section className="nv-home-library-section" aria-label={t('home.recentLibraries')}>
+      <div className="nv-home-section-heading flex-wrap">
+        <span className="nv-home-section-icon nv-home-section-icon--accent" aria-hidden="true"><History size={15} /></span>
+        <h2>{t('home.recentLibraries')}</h2>
+        <Link to="/library" className="nv-home-rail-title-link ml-auto shrink-0">
+          {t('libraries.viewAll')}<ChevronRight size={15} aria-hidden="true" />
+        </Link>
       </div>
-      <div className="nv-home-library-grid">
-        {libraries.map((library) => {
-          const tone = library.type === 'movie' ? 'movie' : library.type === 'tvshow' ? 'tvshow' : 'mixed'
-          return (
-            <NowenSpotlightCard key={library.id} interactive className="nv-home-library-card">
-              <Link to={`/library/${library.id}`} className="nv-home-library-tile">
-                <span className="nv-home-library-icon" data-tone={tone} aria-hidden="true">
-                  {library.type === 'movie' ? <Film size={18} /> : library.type === 'tvshow' ? <Tv size={18} /> : <LayoutGrid size={18} />}
-                </span>
-                <span className="nv-home-library-copy">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <strong>{library.name}</strong>
-                    {library.content_mode === 'jav' && (
-                      <span role="img" className="shrink-0 text-base leading-none" aria-label={t('home.adultLibrary')} title={t('home.adultLibrary')}>🔞</span>
-                    )}
-                  </span>
-                  {typeof library.media_count === 'number' && (
-                    <span className="nv-home-library-count">{t('home.libraryCount', { count: library.media_count })}</span>
-                  )}
-                </span>
-                <ChevronRight size={15} className="nv-home-library-arrow" aria-hidden="true" />
-              </Link>
-            </NowenSpotlightCard>
-          )
-        })}
-      </div>
+      {recentLibraries.length > 0
+        ? <LibraryTiles libraries={recentLibraries} />
+        : <p className="text-sm text-[var(--nv-text-secondary)]">{t('home.recentLibrariesEmpty')}</p>}
     </section>
   )
 }

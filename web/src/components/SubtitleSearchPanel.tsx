@@ -37,20 +37,6 @@ const providerName = (source: string) => {
   return source || 'Online'
 }
 
-// 媒体标题经常包含长描述（例如「CAND-181 女体育大学生 ...」）。
-// 在线字幕搜索优先提取片号/番号作为可编辑初始值，避免把整段展示标题传给 Provider。
-const initialSearchTitle = (title?: string) => {
-  const value = title?.trim() || ''
-  if (!value) return ''
-
-  const catalogCode = value.match(/(?:^|[\s[(])([A-Za-z]{2,12})[-_\s]?(\d{2,6})(?=$|[\s)\]._\-])/)
-  if (catalogCode) {
-    return `${catalogCode[1].toUpperCase()}-${catalogCode[2]}`
-  }
-
-  return value
-}
-
 async function activateDownloadedSubtitle(result: SubtitleDownloadResult) {
   const video = document.querySelector<HTMLVideoElement>('.group\\/player video') || document.querySelector<HTMLVideoElement>('video')
   if (!video || !result.file_path) return
@@ -115,50 +101,53 @@ async function activateDownloadedSubtitle(result: SubtitleDownloadResult) {
 export default function SubtitleSearchPanel({
   mediaId, title, year, type, onClose, onDownloaded,
 }: SubtitleSearchPanelProps) {
-  const [searchTitle, setSearchTitle] = useState(() => initialSearchTitle(title))
+  const [searchTitle, setSearchTitle] = useState('')
   const [language, setLanguage] = useState('zh-CN,zh-TW,en')
   const [results, setResults] = useState<OnlineSubtitleResult[]>([])
   const [searching, setSearching] = useState(false)
   const [downloading, setDownloading] = useState<string | null>(null)
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
-  const didAutoSearch = useRef(false)
+  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'empty'; text: string } | null>(null)
+  const searchController = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const handleSearch = useCallback(async () => {
+  const search = useCallback(async (input: string, languages: string) => {
+    searchController.current?.abort()
+    const controller = new AbortController()
+    searchController.current = controller
+    const keyword = input.trim()
     setSearching(true)
+    setResults([])
     setMessage(null)
     try {
-      const keyword = searchTitle.trim()
-      const synchronizedTitle = keyword || undefined
       const res = await subtitleSearchApi.search(mediaId, {
-        language,
-        title: synchronizedTitle,
-        year,
-        type,
-        query: synchronizedTitle,
-      })
+        language: languages,
+        ...(keyword ? { query: keyword } : { title, year, type }),
+      }, controller.signal)
+      if (controller.signal.aborted) return
       const data = (res.data.data || []) as OnlineSubtitleResult[]
       setResults(data)
       if (!data.length) {
         setMessage({
-          type: 'error',
-          text: keyword ? `未找到「${keyword}」的在线字幕` : '未找到与当前视频匹配的在线字幕',
+          type: 'empty',
+          text: keyword ? `未找到「${keyword}」的在线字幕` : '未找到匹配字幕。可以试试手动输入片名或番号。',
         })
       }
     } catch (err: any) {
-      setResults([])
+      if (controller.signal.aborted) return
       const errorText = err.response?.data?.error || err.message || '搜索失败'
       setMessage({ type: 'error', text: errorText.includes('暂时不可用') ? errorText : `字幕搜索失败：${errorText}` })
     } finally {
-      setSearching(false)
+      if (!controller.signal.aborted) setSearching(false)
     }
-  }, [language, mediaId, searchTitle, type, year])
+  }, [mediaId, title, type, year])
+
+  const handleSearch = () => search(searchTitle, language)
 
   useEffect(() => {
-    if (didAutoSearch.current) return
-    didAutoSearch.current = true
-    void handleSearch()
-  }, [handleSearch])
+    setSearchTitle('')
+    void search('', 'zh-CN,zh-TW,en')
+    return () => searchController.current?.abort()
+  }, [search])
 
   useEffect(() => {
     const timer = window.setTimeout(() => inputRef.current?.focus(), 120)
@@ -217,8 +206,8 @@ export default function SubtitleSearchPanel({
 
         <div className="border-b border-[var(--nv-player-border-subtle)] px-6 py-4">
           <div className="mb-2 flex items-center justify-between gap-3">
-            <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--nv-player-text-faint)]">搜索标题</span>
-            <span className="text-[10px] text-[var(--nv-player-text-faint)]">title / query 同步</span>
+            <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--nv-player-text-faint)]">搜索关键词</span>
+            <span className="text-[10px] text-[var(--nv-player-text-faint)]">{searchTitle.trim() ? '手动搜索' : '自动匹配'}</span>
           </div>
           <div className="flex gap-2">
             <div className="relative flex min-w-0 flex-1 items-center">
@@ -228,12 +217,13 @@ export default function SubtitleSearchPanel({
                 value={searchTitle}
                 onChange={event => setSearchTitle(event.target.value)}
                 onKeyDown={event => {
-                  if (event.key === 'Enter' && !searching) {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing && !searching) {
                     event.preventDefault()
                     void handleSearch()
                   }
                 }}
-                placeholder="输入片名 / 番号，例如 JUNY-146"
+                aria-label="搜索关键词"
+                placeholder="留空自动匹配，或输入片名 / 番号"
                 className="h-11 w-full rounded-[var(--nv-player-radius-control)] border border-[var(--nv-player-border)] bg-[var(--nv-player-surface-soft)] pl-10 pr-9 text-sm text-[var(--nv-player-text-primary)] outline-none transition-[background-color,border-color,box-shadow] placeholder:text-[var(--nv-player-text-faint)] focus:border-[var(--nv-player-border-hover)] focus:bg-[var(--nv-player-surface)] focus:shadow-[0_0_0_3px_var(--nv-player-accent-soft)]"
               />
               {searchTitle && (
@@ -241,6 +231,7 @@ export default function SubtitleSearchPanel({
                   type="button"
                   onClick={() => {
                     setSearchTitle('')
+                    void search('', language)
                     inputRef.current?.focus()
                   }}
                   className="absolute right-3 flex h-6 w-6 items-center justify-center rounded-[var(--nv-radius-sm)] text-[var(--nv-player-text-faint)] transition-colors hover:bg-[var(--nv-player-surface-hover)] hover:text-[var(--nv-player-text-secondary)]"
@@ -258,11 +249,11 @@ export default function SubtitleSearchPanel({
               className="flex h-11 shrink-0 items-center gap-2 rounded-[var(--nv-player-radius-control)] border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] px-4 text-xs font-medium text-[var(--nv-player-accent)] transition-[background-color,border-color] hover:bg-[var(--nv-player-accent-soft-hover)] hover:border-[var(--nv-player-border-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {searching ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}
-              {searching ? '搜索中...' : '搜索'}
+              {searching ? '搜索中…' : searchTitle.trim() ? '搜索' : '自动匹配'}
             </button>
           </div>
           <p className="mt-2 text-[10px] leading-relaxed text-[var(--nv-player-text-faint)]">
-            可直接修改搜索标题。请求时会把当前输入值同时传给 title 和 query；清空后则回退到当前视频文件名自动匹配。
+            自动匹配先查源文件名，找不到合适的字幕再试原文和中文标题。手动输入后，只搜索该关键词。
           </p>
         </div>
 
@@ -294,7 +285,9 @@ export default function SubtitleSearchPanel({
                   background: 'color-mix(in srgb, var(--nv-player-success) 8%, transparent)',
                   borderColor: 'color-mix(in srgb, var(--nv-player-success) 22%, transparent)',
                 }
-              : {
+              : message.type === 'empty'
+                ? { color: 'var(--nv-player-text-secondary)', borderColor: 'var(--nv-player-border-subtle)' }
+                : {
                   color: 'var(--nv-player-danger)',
                   background: 'var(--nv-player-danger-soft)',
                   borderColor: 'var(--nv-player-danger-border)',
@@ -327,7 +320,7 @@ export default function SubtitleSearchPanel({
                       {sub.language_name || languageName(sub.language)}
                     </span>
                     {sub.file_size && <span>{sub.file_size}</span>}
-                    {typeof sub.match_score === 'number' && sub.match_score > 0 && <span>匹配度 {sub.match_score}%</span>}
+                    {sub.auto_eligible ? <span>文件版本匹配</span> : <span>候选字幕 · 请核对版本</span>}
                     {sub.download_count > 0 && <span>{sub.download_count} 下载</span>}
                     <span className="uppercase text-[var(--nv-player-text-faint)]">{sub.format}</span>
                     {available.length > 0 && (

@@ -1,3 +1,5 @@
+import { browserPlayerNames, type BrowserPlayer } from './browserPlayer'
+
 export const defaultBindings = {
   play: ' ', rewind: 'ArrowLeft', forward: 'ArrowRight',
   louder: 'ArrowUp', quieter: 'ArrowDown', mute: 'm', fullscreen: 'f',
@@ -6,7 +8,9 @@ export type PlayerAction = keyof typeof defaultBindings
 export const playerActions = Object.keys(defaultBindings) as PlayerAction[]
 export const seekSteps = [5, 10, 15, 30, 60]
 export const playerDefaults = {
-  preferWeb: false,
+  defaultPlayer: 'mpv' as 'web' | 'mpv' | 'system',
+  helperCode: '',
+  browserPlayer: 'auto' as 'auto' | BrowserPlayer,
   webResume: true,
   webVolume: 100,
   mpvResume: true,
@@ -22,6 +26,11 @@ export const playerDefaults = {
 }
 export type PlayerPreferences = typeof playerDefaults
 
+export function resolvePlayer(preferred: PlayerPreferences['defaultPlayer'], desktop: boolean, allowSystem: boolean) {
+  if (preferred === 'system' && allowSystem) return 'system'
+  return desktop && preferred === 'mpv' ? 'mpv' : 'web'
+}
+
 export function validBinding(key: string) {
   // N is reserved for next episode. Escape and browser combinations stay native.
   return /^(?:[a-mo-z0-9 ]|Arrow(?:Left|Right|Up|Down))$/.test(key)
@@ -32,6 +41,15 @@ export function parsePlayerPreferences(raw: string | null): PlayerPreferences {
   try {
     const data = JSON.parse(raw)
     const result = { ...playerDefaults }
+    if (data.defaultPlayer === 'web' || data.defaultPlayer === 'mpv' || data.defaultPlayer === 'system') {
+      result.defaultPlayer = data.defaultPlayer
+    } else if (data.preferWeb === true) {
+      result.defaultPlayer = 'web'
+    }
+    if (typeof data.browserPlayer === 'string' && Object.prototype.hasOwnProperty.call(browserPlayerNames, data.browserPlayer)) {
+      result.browserPlayer = data.browserPlayer
+    }
+    if (typeof data.helperCode === 'string' && /^[A-Z2-7]{16}$/.test(data.helperCode)) result.helperCode = data.helperCode
     for (const key of Object.keys(playerDefaults) as (keyof PlayerPreferences)[]) {
       if (typeof result[key] === 'boolean' && typeof data[key] === 'boolean') Object.assign(result, { [key]: data[key] })
     }
@@ -70,13 +88,13 @@ export function downloadLanguages(subtitle: string, traditional: boolean) {
   return traditional ? ['zh-TW', 'zh-CN'] : ['zh-CN', 'zh-TW']
 }
 
-type Candidate = { id: string; source: string; language: string; match_score?: number; match_type: string }
+type Candidate = { id: string; source: string; language: string; match_score?: number; auto_eligible?: boolean }
 
 export function chooseSubtitle(results: Candidate[], languages: string[]) {
   for (const language of languages) {
     const matches = results.filter(item =>
       item.source === 'subtitlecat' && item.language.toLowerCase() === language.toLowerCase()
-      && (item.match_score ?? 0) >= (item.match_type === 'episode' ? 75 : 45))
-    if (matches.length) return matches.sort((a, b) => b.match_score! - a.match_score!)[0]
+      && item.auto_eligible === true)
+    if (matches.length) return matches.sort((a, b) => (b.match_score ?? 0) - (a.match_score ?? 0))[0]
   }
 }

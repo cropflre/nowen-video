@@ -5,6 +5,7 @@ import { collectionApi } from '@/api'
 import { usePageCache } from '@/hooks/usePageCache'
 import type { CollectionWithMedia } from '@/types'
 import { groupByMovie } from '@/utils/collectionGroup'
+import { libraryCollectionsPath, positiveCollectionPage, safeBrowseCollectionsReturn, safeLibraryCollectionsReturn } from '@/utils/collectionNavigation'
 import CollectionDetailHero from '@/components/media/CollectionDetailHero'
 import CollectionMovieBrowser from '@/components/media/CollectionMovieBrowser'
 import { Button, EmptyState, Surface } from '@/components/design-system'
@@ -16,7 +17,10 @@ export default function CollectionDetailPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const libraryId = searchParams.get('library_id') || undefined
-  const collectionsPath = libraryId ? `/library/${encodeURIComponent(libraryId)}?tab=collections` : '/collections'
+  const libraryPage = positiveCollectionPage(searchParams.get('collection_page'))
+  const browseReturn = safeBrowseCollectionsReturn(searchParams.get('browse_return'))
+  const libraryReturn = safeLibraryCollectionsReturn(searchParams.get('library_return'), libraryId)
+  const collectionsPath = browseReturn ?? libraryReturn ?? (libraryId ? libraryCollectionsPath(libraryId, libraryPage) : '/collections')
 
   const { data, loading, error } = usePageCache<CollectionWithMedia>(
     id ? `collection:detail:${id}:lib=${libraryId || ''}` : null,
@@ -64,7 +68,7 @@ export default function CollectionDetailPage() {
         movieCount={movieCount}
         fileCount={fileCount}
         onBack={() => {
-          if (!libraryId && window.history.length > 1) navigate(-1)
+          if (!browseReturn && !libraryId && window.history.length > 1) navigate(-1)
           else navigate(collectionsPath)
         }}
       />

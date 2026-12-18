@@ -1,6 +1,7 @@
 import { defaultSubtitleCandidates } from '@/utils/defaultSubtitles'
 import { useAutoSubtitle } from '@/hooks/useAutoSubtitle'
 import ShortcutHint from './player/ShortcutHint'
+import PlaybackSpeedPanel, { playbackSpeedForKey } from './player/PlaybackSpeedPanel'
 import { usePlayerPreferences } from '@/stores/playerPreferences'
 import { playerAction } from '@/utils/playerPreferences'
 import { useRef, useEffect, useCallback, useState, useMemo } from 'react'
@@ -276,7 +277,7 @@ export default function VideoPlayer({
 
   const [showSpeedMenu, setShowSpeedMenu] = useState(false)
   const [playbackRate, setPlaybackRate] = useState(1)
-  const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 7, 8]
+  const speedTriggerRef = useRef<HTMLButtonElement>(null)
 
   const displayDuration = (knownDuration && knownDuration > 0 && knownDuration > duration) ? knownDuration : duration
   const progress = displayDuration > 0 ? (currentTime / displayDuration) * 100 : 0
@@ -872,11 +873,12 @@ export default function VideoPlayer({
     video.muted = nextVolume === 0
   }
 
-  const changeSpeed = useCallback((rate: number) => {
+  const changeSpeed = useCallback((rate: number, keepMenuOpen = false) => {
     const video = videoRef.current
     if (!video) return
     video.playbackRate = rate
     setPlaybackRate(rate)
+    if (keepMenuOpen) return
     setShowSpeedMenu(false)
     clearTimeout(seekHintTimer.current)
     setSeekHint({ text: rate === 1 ? '正常速度' : `${rate}x 倍速`, visible: true })
@@ -977,31 +979,18 @@ export default function VideoPlayer({
         }
         return
       }
+      const speed = playbackSpeedForKey(playbackRate, event)
+      if (speed !== undefined && speed !== playbackRate) {
+        event.preventDefault()
+        changeSpeed(speed, showSpeedMenu)
+        return
+      }
       switch (event.key) {
         case 'Escape':
-          if (showContentSearch) setShowContentSearch(false)
+          if (showSpeedMenu) setShowSpeedMenu(false)
+          else if (showContentSearch) setShowContentSearch(false)
           else if (showSubtitleSearch) setShowSubtitleSearch(false)
           else if (onBack) onBack()
-          break
-        case '<':
-        case ',': {
-          event.preventDefault()
-          const index = SPEED_OPTIONS.indexOf(playbackRate)
-          if (index > 0) changeSpeed(SPEED_OPTIONS[index - 1])
-          break
-        }
-        case '>':
-        case '.': {
-          event.preventDefault()
-          const index = SPEED_OPTIONS.indexOf(playbackRate)
-          if (index < SPEED_OPTIONS.length - 1) changeSpeed(SPEED_OPTIONS[index + 1])
-          break
-        }
-        case 'Backspace':
-          if (playbackRate !== 1) {
-            event.preventDefault()
-            changeSpeed(1)
-          }
           break
         case 'n':
         case 'N':
@@ -1016,7 +1005,7 @@ export default function VideoPlayer({
     window.addEventListener('keydown', handleKeydown)
     return () => window.removeEventListener('keydown', handleKeydown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playbackRate, onNext, showContentSearch, showSubtitleSearch, prefs, mediaId, mode, displayDuration, onBack])
+  }, [playbackRate, onNext, showContentSearch, showSubtitleSearch, showSpeedMenu, prefs, mediaId, mode, displayDuration, onBack])
 
   const handleTouchStart = useCallback((event: React.TouchEvent) => {
     const touch = event.touches[0]
@@ -1269,14 +1258,14 @@ export default function VideoPlayer({
 
       <div className={clsx(
         'pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 transition-[opacity,transform] duration-200',
-        seekHint.visible ? 'scale-100 opacity-100' : 'scale-[0.96] opacity-0',
+        seekHint.visible && !showSpeedMenu ? 'scale-100 opacity-100' : 'scale-[0.96] opacity-0',
       )}>
         <div className="rounded-[var(--nv-player-radius-panel)] border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-surface)] px-6 py-3 font-mono text-2xl font-bold tabular-nums text-[var(--nv-player-text-primary)] shadow-[var(--nv-player-shadow)] backdrop-blur-xl">
           {seekHint.text}
         </div>
       </div>
 
-      {!isPlaying && !buffering && !loadError && nextCountdown === null && (
+      {!showSpeedMenu && !isPlaying && !buffering && !loadError && nextCountdown === null && (
         <button
           type="button"
           className="absolute left-1/2 top-1/2 z-10 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-text-primary)] shadow-[var(--nv-player-shadow)] backdrop-blur-xl transition-[background-color,border-color,transform] hover:bg-[var(--nv-player-accent-soft-hover)] active:scale-[0.98]"
@@ -1382,23 +1371,33 @@ export default function VideoPlayer({
           <div className="nv-player-dock-spacer flex-1" />
 
           <div className="relative">
-            <button type="button" onClick={() => openExclusive('speed')} className={clsx(PLAYER_CONTROL_CLASS, 'px-2 text-xs font-semibold tabular-nums', playbackRate !== 1 && 'border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-accent)]')} title="播放速度" aria-expanded={showSpeedMenu}>
-              {playbackRate !== 1 ? `${playbackRate}x` : <Gauge size={18} aria-hidden="true" />}
+            <button ref={speedTriggerRef} type="button" onClick={() => openExclusive('speed')}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+                if (event.key === 'Escape' && showSpeedMenu) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setShowSpeedMenu(false)
+                  return
+                }
+                const speed = playbackSpeedForKey(playbackRate, event)
+                if (speed !== undefined && speed !== playbackRate) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  changeSpeed(speed, showSpeedMenu)
+                }
+              }}
+              className={clsx(PLAYER_CONTROL_CLASS, 'px-2 text-xs font-semibold tabular-nums', playbackRate !== 1 && 'border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-accent)]')}
+              title="播放速度" aria-label="播放速度" aria-expanded={showSpeedMenu} aria-controls={showSpeedMenu ? 'nv-playback-speed' : undefined}>
+              {playbackRate !== 1 ? `${playbackRate}×` : <Gauge size={18} aria-hidden="true" />}
             </button>
             {showSpeedMenu && (
-              <div className={clsx(PLAYER_MENU_CLASS, 'grid max-h-[360px] min-w-[244px] grid-cols-2 gap-1.5 overflow-y-auto')} role="menu">
-                {playbackRate !== 1 && (
-                  <button type="button" onClick={() => changeSpeed(1)} className={clsx(PLAYER_MENU_ITEM, PLAYER_MENU_ACTIVE, 'col-span-2 justify-between')}>
-                    <span>恢复正常</span><span className="text-[10px] text-[var(--nv-player-text-faint)]">Backspace</span>
-                  </button>
-                )}
-                {SPEED_OPTIONS.map((speed) => (
-                  <button key={speed} type="button" onClick={() => changeSpeed(speed)} className={menuItemClass(speed === playbackRate)} role="menuitemradio" aria-checked={speed === playbackRate}>
-                    {speed === 1 ? '正常' : `${speed}x`}
-                  </button>
-                ))}
-                <div className="col-span-2 px-2 pt-1 text-[10px] text-[var(--nv-player-text-faint)]">‹ / › 调速 · Backspace 恢复</div>
-              </div>
+              <PlaybackSpeedPanel
+                id="nv-playback-speed" rate={playbackRate}
+                onSelect={(speed) => { changeSpeed(speed); speedTriggerRef.current?.focus({ preventScroll: true }) }}
+                onStep={(speed) => changeSpeed(speed, true)}
+                onClose={() => { setShowSpeedMenu(false); speedTriggerRef.current?.focus({ preventScroll: true }) }}
+              />
             )}
           </div>
 

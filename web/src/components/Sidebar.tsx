@@ -6,7 +6,7 @@ import { useTranslation } from '@/i18n'
 import { useToast } from '@/components/Toast'
 import { logoutDevice } from '@/utils/logoutDevice'
 import { BottomNavigation, NavigationRailLink, NavigationRailSection } from '@/ui'
-import { ChevronLeft, ChevronRight, Film, Heart, Home, LogOut, Moon, Search, Settings, Sun, UserRound } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Film, Heart, Home, LibraryBig, LogOut, Moon, Search, Settings, Sun, UserRound } from 'lucide-react'
 
 interface SidebarProps {
   isMobileOpen?: boolean
@@ -40,18 +40,19 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
     { to: '/', end: true, icon: <Home size={18} aria-hidden="true" />, label: t('nav.home') },
     {
       to: '/browse', icon: <Film size={18} aria-hidden="true" />, label: t('nav.browse'),
-      activeOn: ['/search', '/media/', '/series/', '/collections', '/library/', '/person/'],
+      activeOn: ['/search', '/media/', '/series/', '/collections', '/person/'],
     },
+    { to: '/library', icon: <LibraryBig size={18} aria-hidden="true" />, label: t('nav.libraryHub') },
     { to: '/favorites', icon: <Heart size={18} aria-hidden="true" />, label: t('nav.favorites') },
   ]
-  // Mobile bottom nav only: a fifth Search entry. The desktop rail keeps its
-  // four items, and '/search' no longer highlights Browse once Search exists.
+  // Keep the mobile search shortcut; the desktop toolbar already offers search.
   const searchNavigationItem = { to: '/search', icon: <Search size={18} aria-hidden="true" />, label: t('nav.search') }
   const bottomNavigationItems = [
     navigationItems[0],
     { ...navigationItems[1], activeOn: (navigationItems[1].activeOn ?? []).filter((prefix) => prefix !== '/search') },
-    searchNavigationItem,
     navigationItems[2],
+    searchNavigationItem,
+    navigationItems[3],
     { ...myNavigationItem, activeOn: [...myNavigationItem.activeOn, '/admin', '/manage-library'] },
   ]
 

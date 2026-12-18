@@ -13,7 +13,7 @@ import { AppShell } from '@/ui'
 
 const SCROLL_KEY_PREFIX = 'nowen_scroll_'
 const SIDEBAR_COLLAPSED_KEY = 'nowen_sidebar_collapsed'
-const WIDE_PAGE_PREFIXES = ['/browse', '/library/', '/files', '/preprocess', '/admin', '/collections', '/media/', '/series/', '/person/']
+const WIDE_PAGE_PREFIXES = ['/browse', '/search', '/library', '/files', '/preprocess', '/admin', '/collections', '/media/', '/series/', '/person/']
 const DETAIL_PAGE_PREFIXES = ['/media/', '/series/', '/person/']
 
 const TITLE_BY_PREFIX: Array<[string, string]> = [
@@ -30,6 +30,7 @@ const TITLE_BY_PREFIX: Array<[string, string]> = [
   ['/profile', '个人资料'],
   ['/my', '我的'],
   ['/library/', '媒体库'],
+  ['/library', '片库'],
   ['/series/', '剧集详情'],
   ['/media/', '媒体详情'],
   ['/person/', '人物详情'],

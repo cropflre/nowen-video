@@ -174,6 +174,10 @@ export const desktop = {
     return resolveServerBase()
   },
 
+  async openSystemPlayer(url: string): Promise<boolean> {
+    return (await invoke<boolean>('open_system_player', { url })) === true
+  },
+
   async playerAvailable(): Promise<boolean> {
     return Boolean(await invoke<boolean>('player_available'))
   },

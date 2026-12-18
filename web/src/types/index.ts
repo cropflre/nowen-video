@@ -1291,7 +1291,8 @@ export interface SubtitleSearchResult {
   download_count: number
   source: string
   download_url: string
-  match_type: 'hash' | 'title' | 'imdb'
+  match_type: 'hash' | 'title' | 'imdb' | 'filename' | 'episode'
+  auto_eligible?: boolean
 }
 
 export interface SubtitleDownloadResult {
@@ -2116,11 +2117,11 @@ export interface SubExtractProgressData {
 
 /** 电影系列合集 */
 export interface MovieCollection {
-  /** Deduplicated genres from visible members of this library’s collection. */
-  genres?: string[]
   id: string
   name: string
   name_zh?: string
+  /** Deduplicated genres from visible members of this library's collection. */
+  genres?: string[]
   overview: string
   poster_path: string
   tmdb_coll_id: number
