@@ -97,6 +97,8 @@ fun LoginScreen(viewModel: LoginViewModel = hiltViewModel()) {
             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
+                BrandMark(compact = true)
+                Spacer(Modifier.height(18.dp))
                 Text("登录服务器", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(6.dp))
                 Text(

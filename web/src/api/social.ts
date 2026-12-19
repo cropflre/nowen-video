@@ -80,4 +80,9 @@ export const statsApi = {
 
   getMyStats: () =>
     api.get<{ data: import('@/types').UserStatsOverview }>('/stats/me'),
+
+  getMostWatched: (page: number, size: number, signal?: AbortSignal) =>
+    api.get<{ data: import('@/types').UserStatsOverview['most_watched']; total: number; page: number; size: number }>(
+      '/stats/most-watched', { params: { page, size }, signal },
+    ),
 }

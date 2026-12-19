@@ -548,6 +548,11 @@ const jaJP: Record<string, string> = {
 
   // ==================== 視聴レポート ====================
   'stats.title': '視聴レポート',
+  'stats.reel': 'マイシアター',
+  'stats.subtitle': '観た作品を、自分だけの鑑賞記録に。',
+  'stats.peakDay': '最も視聴した日',
+  'stats.selectedDay': '選択した日',
+  'stats.rank': '第{rank}位',
   'stats.noData': '視聴データなし',
   'stats.noDataHint': '映画を視聴すると、ここに視聴レポートが表示されます',
   'stats.totalWatchTime': '総視聴時間',
@@ -563,6 +568,11 @@ const jaJP: Record<string, string> = {
   'stats.last30Days': '過去30日間',
   'stats.dailyTrend': '日別視聴トレンド',
   'stats.topGenres': '人気ジャンル',
+  'stats.posterView': 'ポスター',
+  'stats.listView': 'リスト',
+  'stats.pageSummary': '{page} / {pages} ページ · 全{total}作品',
+  'stats.rankingLoadFailed': '視聴ランキングを読み込めませんでした',
+  'stats.retryRanking': '再試行',
   'stats.mostWatched': '最も視聴した作品',
 
   // ==================== 管理（追加） ====================
@@ -633,6 +643,14 @@ const jaJP: Record<string, string> = {
   'about.ecosystemHint': "ノート、読書、ブックマークに使える関連ツールをご覧ください。",
   'about.openEcosystem': "Nowen エコシステムを見る",
   'about.downloads': "クライアントのダウンロード",
+  'about.community': "コミュニティ",
+  'about.qqTitle': "QQ グループ",
+  'about.qqHint': "QR コードから Nowen のグループに参加し、使い方や不具合について相談できます。",
+  'about.officialWechatTitle': "WeChat 公式アカウント",
+  'about.officialWechatHint': "「Nowen 開源実験室」をフォローして、更新情報や使い方をチェックできます。",
+  'about.copyGroup': "グループ番号をコピー",
+  'about.groupCopied': "グループ番号をコピーしました",
+  'about.groupCopyUnavailable': "自動コピーできません。番号を選択してコピーしてください。",
   'about.support': "プロジェクトを支援",
   'about.supportHint': "支援する場合は、対応アプリでコードを読み取ってください。画像を開くと原寸で表示されます。",
   'about.wechat': "WeChat 支援コード",

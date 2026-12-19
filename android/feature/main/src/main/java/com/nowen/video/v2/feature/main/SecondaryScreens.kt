@@ -1,5 +1,6 @@
 package com.nowen.video.v2.feature.main
 
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -14,17 +15,22 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -150,6 +156,8 @@ class SearchViewModel @Inject constructor(
 fun SearchScreen(
     modifier: Modifier = Modifier,
     initialQuery: String = "",
+    focusRequested: Boolean = false,
+    onFocusHandled: () -> Unit = {},
     onMediaClick: (MediaCard) -> Unit,
     onPersonClick: (String) -> Unit,
     onCollectionClick: (String) -> Unit,
@@ -158,6 +166,16 @@ fun SearchScreen(
     val state by viewModel.state.collectAsState()
     val session by viewModel.store.snapshot.collectAsState()
     var selectedKinds by rememberSaveable { mutableStateOf(SearchMediaKind.entries.toSet()) }
+
+    val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(focusRequested) {
+        if (focusRequested) {
+            searchFocus.requestFocus()
+            keyboard?.show()
+            onFocusHandled()
+        }
+    }
 
     LaunchedEffect(initialQuery) {
         if (initialQuery.isNotBlank() && state.query != initialQuery) {
@@ -177,11 +195,23 @@ fun SearchScreen(
                 .imePadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
-            HillsTextField(
-                value = state.query,
-                onValueChange = viewModel::query,
-                placeholder = "输入搜索内容",
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                HillsTextField(
+                    value = state.query,
+                    onValueChange = viewModel::query,
+                    placeholder = "输入搜索内容",
+                    leadingIcon = Icons.Default.Search,
+                    modifier = Modifier.weight(1f).focusRequester(searchFocus),
+                )
+                if (state.query.isNotBlank()) IconButton(onClick = { viewModel.query("") }) {
+                    Icon(Icons.Default.Close, contentDescription = "清空搜索")
+                }
+            }
+            if (state.query.isBlank()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    HillsState("搜索影视", "输入片名、演员或剧集名称。")
+                }
+            }
             if (state.query.isNotBlank()) {
                 val availableKinds = state.mediaResults.mapNotNull { media ->
                     when (media.type.lowercase()) {
@@ -250,12 +280,16 @@ fun SearchScreen(
                             }
                             if (state.peopleResults.isNotEmpty()) {
                                 item { SearchSectionHeader("人物", state.peopleResults.size) }
-                                items(state.peopleResults, key = { "person-${it.id}" }) { person ->
-                                    SearchPersonRow(
-                                        person = person,
-                                        imageUrl = personProfileUrl(session.activeServer?.baseUrl, person.id),
-                                        onClick = { onPersonClick(person.id) },
-                                    )
+                                item {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        items(state.peopleResults, key = { it.id }) { person ->
+                                            SearchPersonCard(
+                                                person = person,
+                                                imageUrl = personProfileUrl(session.activeServer?.baseUrl, person.id),
+                                                onClick = { onPersonClick(person.id) },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             if (state.collectionResults.isNotEmpty()) {
@@ -366,40 +400,6 @@ private fun SearchMediaRow(
 }
 
 @Composable
-private fun SearchPersonRow(
-    person: Person,
-    imageUrl: String?,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AsyncImage(
-            model = imageUrl,
-            contentDescription = person.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-        )
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(person.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            person.originalName.takeIf { it.isNotBlank() }?.let { originalName ->
-                Text(originalName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
 private fun SearchCollectionRow(
     collection: MovieCollection,
     imageUrl: String?,
@@ -415,7 +415,7 @@ private fun SearchCollectionRow(
     ) {
         AsyncImage(
             model = imageUrl,
-            contentDescription = collection.name,
+            contentDescription = collection.displayName(!LocalIsEnglish.current),
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .width(72.dp)
@@ -425,7 +425,7 @@ private fun SearchCollectionRow(
         )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(collection.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(collection.displayName(!LocalIsEnglish.current), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val subtitle = listOfNotNull(
                 collection.yearRange.takeIf { it.isNotBlank() },
                 collection.mediaCount.takeIf { it > 0 }?.let { "$it 部" },

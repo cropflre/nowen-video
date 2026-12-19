@@ -93,6 +93,7 @@ import com.nowen.video.v2.core.data.PlayerPreferencesStore
 import com.nowen.video.v2.core.data.supportedLongPressBoostSpeeds
 import com.nowen.video.v2.core.data.supportedPlaybackSpeeds
 import com.nowen.video.v2.core.data.ServerSessionStore
+import com.nowen.video.v2.core.designsystem.nowenAtmosphere
 import com.nowen.video.v2.core.designsystem.HillsDiscreteDragRail
 import com.nowen.video.v2.core.designsystem.HillsPressable
 import com.nowen.video.v2.core.designsystem.HillsSecondaryAction
@@ -613,7 +614,7 @@ internal fun SettingsScaffold(
     onBack: (() -> Unit)? = null,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize().nowenAtmosphere()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
@@ -829,14 +830,14 @@ private fun SettingsValuePickerDialog(
                 .fillMaxWidth(0.88f)
                 .widthIn(max = 420.dp),
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xFF242832),
+            color = MaterialTheme.colorScheme.surface,
             tonalElevation = 8.dp,
             shadowElevation = 16.dp,
         ) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
                 Text(
                     title,
-                    color = Color(0xFFF2F4FA),
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(bottom = 10.dp),
@@ -854,7 +855,7 @@ private fun SettingsValuePickerDialog(
                         ) {
                             Text(
                                 label,
-                                color = if (key == selected) Color(0xFF8397CE) else Color(0xFFD6DBE6),
+                                color = if (key == selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = if (key == selected) FontWeight.SemiBold else FontWeight.Normal,
                                 modifier = Modifier.weight(1f),
@@ -863,13 +864,13 @@ private fun SettingsValuePickerDialog(
                                 Icon(
                                     Icons.Default.Check,
                                     contentDescription = "当前选项",
-                                    tint = Color(0xFF8397CE),
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
                     }
                     if (index != options.lastIndex) {
-                        HorizontalDivider(color = Color(0xFF3A404D))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
                 Spacer(Modifier.height(12.dp))

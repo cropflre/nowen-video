@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-video/nowen-video/internal/service"
@@ -47,6 +48,23 @@ func (h *StatsHandler) GetUserStats(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": overview})
+}
+
+// GetMostWatched lists the current user's accessible ranking without the overview's legacy top-10 limit.
+func (h *StatsHandler) GetMostWatched(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+	page, pageErr := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, sizeErr := strconv.Atoi(c.DefaultQuery("size", "12"))
+	if pageErr != nil || sizeErr != nil || page < 1 || size < 1 || size > 48 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "分页参数错误"})
+		return
+	}
+	rows, total, actualPage, err := h.statsService.ForCatalog(requestCatalog(c)).GetMostWatchedPage(userID.(string), page, size)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取观看排行失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": rows, "total": total, "page": actualPage, "size": size})
 }
 
 // GetUserStatsAdmin 管理员查看指定用户的统计

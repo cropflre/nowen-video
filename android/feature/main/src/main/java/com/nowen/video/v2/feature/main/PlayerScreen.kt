@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +81,7 @@ import com.nowen.video.v2.core.model.PlaybackSessionHeartbeatRequest
 import com.nowen.video.v2.core.model.PlaybackSessionResult
 import com.nowen.video.v2.core.model.RestartPlaybackSessionRequest
 import com.nowen.video.v2.core.model.SubtitleTrack
+import com.nowen.video.v2.core.model.OnlineSubtitleResult
 import com.nowen.video.v2.core.model.episodeDisplayName
 import com.nowen.video.v2.core.model.seasonDisplayName
 import com.nowen.video.v2.core.model.userEpisodeTitle
@@ -93,7 +95,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -120,6 +124,10 @@ data class PlayerUiState(
     val resumePositionMs: Long = 0L,
     val mediaDurationMs: Long = 0L,
     val externalSubtitles: List<SubtitleTrack> = emptyList(),
+    val autoSubtitleDownload: Boolean = false,
+    val subtitleInventoryEmpty: Boolean = false,
+    val downloadedCaptions: DownloadedCaptionTrack? = null,
+    val showDownloadedCaptions: Boolean = false,
     val nextEpisode: MediaDetail? = null,
     val previousEpisode: MediaDetail? = null,
     val seriesEpisodes: List<MediaDetail> = emptyList(),
@@ -135,6 +143,9 @@ data class PlayerUiState(
     val sessionGenerationId: Long = 0L,
     val sourceOffsetMs: Long = 0L,
     val remuxSeekCount: Int = 0,
+    val directReloadCount: Int = 0,
+    val directRetryPositionMs: Long? = null,
+    val directAutoRetryUsed: Boolean = false,
     val sessionHeartbeatIntervalMs: Long = DEFAULT_SESSION_HEARTBEAT_INTERVAL_MS,
     val sessionProfileId: String = "auto",
     val sessionMaxBitrate: Int = 0,
@@ -182,6 +193,7 @@ class PlayerViewModel @Inject constructor(
                         longPressBoostSpeed = preferences.longPressBoostSpeed,
                         resizeMode = preferences.resizeMode,
                         autoPlayNext = preferences.autoPlayNext,
+                        autoSubtitleDownload = preferences.autoSubtitleDownload,
                     )
                 }
             }
@@ -207,6 +219,9 @@ class PlayerViewModel @Inject constructor(
                     resumePositionMs = 0L,
                     mediaDurationMs = 0L,
                     externalSubtitles = emptyList(),
+                    subtitleInventoryEmpty = false,
+                    downloadedCaptions = null,
+                    showDownloadedCaptions = false,
                     nextEpisode = null,
                     previousEpisode = null,
                     seriesEpisodes = emptyList(),
@@ -217,6 +232,9 @@ class PlayerViewModel @Inject constructor(
                     sessionGenerationId = 0L,
                     sourceOffsetMs = 0L,
                     remuxSeekCount = 0,
+                    directReloadCount = 0,
+                    directRetryPositionMs = null,
+                    directAutoRetryUsed = false,
                     sessionHeartbeatIntervalMs = DEFAULT_SESSION_HEARTBEAT_INTERVAL_MS,
                     sessionProfileId = "auto",
                     sessionMaxBitrate = 0,
@@ -233,6 +251,9 @@ class PlayerViewModel @Inject constructor(
             }
             val detail = repository.detail(mediaId).getOrNull()
             val subtitles = repository.subtitles(mediaId).getOrNull()
+            _state.update {
+                it.copy(subtitleInventoryEmpty = subtitles != null && subtitles.embedded.isNullOrEmpty() && subtitles.external.isNullOrEmpty())
+            }
             danmakuTitle = detail?.title?.ifBlank { detail.originalTitle }.orEmpty().ifBlank { stream.title }
             danmakuSeason = detail?.seasonNumber ?: 0
             danmakuEpisode = detail?.episodeNumber ?: 0
@@ -401,7 +422,7 @@ class PlayerViewModel @Inject constructor(
                 sessionManaged = true,
                 sessionId = result.session.id,
                 sessionGenerationId = result.session.currentGenerationId,
-                sourceOffsetMs = offsetMs.coerceAtLeast(0L),
+                sourceOffsetMs = (generation?.startPositionMs ?: offsetMs).coerceAtLeast(0L),
                 sessionHeartbeatIntervalMs = result.heartbeatIntervalSec.coerceAtLeast(5).toLong() * 1_000L,
                 sessionProfileId = generation?.profileId?.takeIf(String::isNotBlank)
                     ?: plan.sessionTemplate?.profileId.orEmpty().ifBlank { "auto" },
@@ -564,7 +585,7 @@ class PlayerViewModel @Inject constructor(
                         playbackUrl = playlist,
                         resumePositionMs = 0L,
                         sessionGenerationId = result.session.currentGenerationId,
-                        sourceOffsetMs = target,
+                        sourceOffsetMs = (result.session.generation?.startPositionMs ?: target).coerceAtLeast(0L),
                         sessionHeartbeatIntervalMs = result.heartbeatIntervalSec.coerceAtLeast(5).toLong() * 1_000L,
                         sessionProfileId = result.session.generation?.profileId?.takeIf(String::isNotBlank)
                             ?: it.sessionProfileId,
@@ -611,6 +632,26 @@ class PlayerViewModel @Inject constructor(
                 it.copy(
                     playbackDiagnostics = diagnostics.copy(lastError = error.errorCodeName),
                     error = error.errorCodeName.ifBlank { error.message ?: "实时转码播放失败" },
+                )
+            }
+            return
+        }
+
+        val directRecovery = directSourceRecovery(diagnostics, current.playbackUrl, error.errorCode, current.directAutoRetryUsed)
+        if (directRecovery != DirectSourceRecovery.NotDirect) {
+            val resume = clampPlaybackTargetMs(
+                if (relativePositionMs <= 0L) current.directRetryPositionMs ?: current.resumePositionMs else absolutePosition,
+                current.mediaDurationMs,
+            )
+            _state.update {
+                it.copy(
+                    playbackDiagnostics = diagnostics.copy(lastError = error.errorCodeName),
+                    directRetryPositionMs = resume,
+                    directAutoRetryUsed = true,
+                    error = directSourceErrorMessage(error.errorCode).takeIf { directRecovery == DirectSourceRecovery.ShowFailure },
+                    fallbackNotice = "正在重试直接播放…".takeIf { directRecovery == DirectSourceRecovery.RetrySameSource },
+                    resumePositionMs = if (directRecovery == DirectSourceRecovery.RetrySameSource) resume else it.resumePositionMs,
+                    directReloadCount = if (directRecovery == DirectSourceRecovery.RetrySameSource) it.directReloadCount + 1 else it.directReloadCount,
                 )
             }
             return
@@ -731,6 +772,94 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    suspend fun searchOnlineSubtitles(mediaId: String, language: String, keyword: String): List<OnlineSubtitleResult> {
+        check(loadedId == mediaId)
+        return repository.searchOnlineSubtitles(mediaId, language, keyword, _state.value.title).getOrThrow()
+    }
+
+    fun setAutoSubtitleDownload(enabled: Boolean) {
+        _state.update { it.copy(autoSubtitleDownload = enabled) }
+        viewModelScope.launch { preferencesStore.setAutoSubtitleDownload(enabled) }
+    }
+
+    suspend fun autoMatchSubtitle(mediaId: String): Boolean {
+        val match = chooseAutoSubtitle(searchOnlineSubtitles(mediaId, autoSubtitleLanguages.joinToString(","), "")) ?: return false
+        currentCoroutineContext().ensureActive()
+        val snapshot = sessionStore.snapshot.value
+        val current = _state.value
+        if (loadedId != mediaId || !current.autoSubtitleDownload || !current.subtitleInventoryEmpty ||
+            current.externalSubtitles.isNotEmpty() || !snapshot.isAuthenticated || snapshot.user?.childMode != false
+        ) return false
+        downloadAndUseSubtitle(mediaId, match.id, automatic = true)
+        return true
+    }
+
+    suspend fun downloadAndUseSubtitle(mediaId: String, fileId: String, automatic: Boolean = false) {
+        check(loadedId == mediaId)
+        val result = repository.downloadOnlineSubtitle(mediaId, fileId, automatic).getOrThrow()
+        currentCoroutineContext().ensureActive()
+        if (loadedId != mediaId || (automatic && !_state.value.autoSubtitleDownload)) return
+        check(result.filePath.isNotBlank()) { "未收到字幕文件" }
+        loadSidecarForPlayback(mediaId, result.asTrack(), automatic, rememberChoice = true)
+    }
+
+    private fun captionAccountKey(): String? = sessionStore.snapshot.value.let { snapshot ->
+        val server = snapshot.activeServerId ?: return@let null
+        val user = snapshot.user?.id ?: return@let null
+        "$server:$user"
+    }
+
+    suspend fun defaultLocalSidecar(mediaId: String, hasEmbedded: Boolean): SubtitleTrack? {
+        val previous = captionAccountKey()?.let { account ->
+            try {
+                preferencesStore.lastExternalSubtitle(account, mediaId)
+            } catch (_: java.io.IOException) { null }
+        }
+        return preferredLocalSidecar(_state.value.externalSubtitles, previous, hasEmbedded)
+    }
+
+    suspend fun loadSidecarForPlayback(
+        mediaId: String, track: SubtitleTrack, automatic: Boolean = false, rememberChoice: Boolean = false,
+    ) {
+        check(loadedId == mediaId)
+        val account = captionAccountKey()
+        val cached = _state.value.downloadedCaptions?.takeIf { !rememberChoice && it.track.sourcePath == track.sourcePath }
+        val captions = cached ?: try {
+            val bytes = repository.fetchFreshSidecar(track.sourcePath).getOrThrow()
+            withContext(Dispatchers.Default) { parseDownloadedCaptions(track, bytes) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            throw DownloadedSubtitleLoadException(failure)
+        }
+        currentCoroutineContext().ensureActive()
+        if (loadedId != mediaId || account != captionAccountKey() || (automatic && !_state.value.autoSubtitleDownload)) return
+        _state.update { it.copy(downloadedCaptions = captions, showDownloadedCaptions = true) }
+        if (rememberChoice && account != null) {
+            viewModelScope.launch {
+                try { preferencesStore.rememberExternalSubtitle(account, mediaId, track.sourcePath) }
+                catch (_: java.io.IOException) { /* Playback does not depend on saving a preference. */ }
+            }
+        }
+    }
+
+    fun showDownloadedSubtitles(enabled: Boolean) {
+        _state.update { it.copy(showDownloadedCaptions = enabled && it.downloadedCaptions != null) }
+    }
+
+    fun retryDirectPlayback() {
+        _state.update { current ->
+            val position = current.directRetryPositionMs ?: return@update current
+            if (current.error == null || current.playbackUrl.isBlank()) return@update current
+            current.copy(
+                resumePositionMs = position,
+                directReloadCount = current.directReloadCount + 1,
+                fallbackNotice = "正在重试直接播放…",
+                error = null,
+            )
+        }
+    }
+
     fun clearFallbackNotice() {
         _state.update { it.copy(fallbackNotice = null) }
     }
@@ -821,6 +950,7 @@ fun PlayerScreen(
     val danmakuPreferences by viewModel.danmakuPreferences.collectAsState(initial = DanmakuPreferences())
     val session by viewModel.sessionStore.snapshot.collectAsState()
     val context = LocalContext.current
+    val subtitleScope = rememberCoroutineScope()
     val pictureInPictureHost = remember(context) { context.findPlaybackPictureInPictureHost() }
     val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -832,6 +962,21 @@ fun PlayerScreen(
     var audioAutomatic by remember { mutableStateOf(true) }
     var subtitlesDisabled by remember { mutableStateOf(false) }
     var showSubtitlePicker by rememberSaveable(mediaId) { mutableStateOf(false) }
+    var showSubtitleSync by rememberSaveable(mediaId) { mutableStateOf(false) }
+    var subtitleSelectJob by remember(mediaId) { mutableStateOf<Job?>(null) }
+    var triedLocalSubtitle by remember(mediaId) { mutableStateOf(false) }
+    var subtitleSyncNotice by remember(mediaId) { mutableStateOf<String?>(null) }
+    var subtitleDelayMs by rememberSaveable(mediaId) { mutableIntStateOf(0) }
+    var showOnlineSubtitles by rememberSaveable(mediaId) { mutableStateOf(false) }
+    var showSpeedPicker by rememberSaveable(mediaId) { mutableStateOf(false) }
+    var showAudioPicker by rememberSaveable(mediaId) { mutableStateOf(false) }
+    var autoSubtitleApplied by remember(mediaId) { mutableStateOf(false) }
+    var subtitleManuallyChosen by rememberSaveable(mediaId) { mutableStateOf(false) }
+    var playbackTracksReady by remember(mediaId) { mutableStateOf(false) }
+    var triedAutoSubtitle by rememberSaveable(mediaId) { mutableStateOf(false) }
+    var autoSubtitleNotice by remember(mediaId) { mutableStateOf<String?>(null) }
+    var bufferedPositionMs by remember(mediaId) { mutableStateOf(0L) }
+    var buffering by remember(mediaId) { mutableStateOf(false) }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     var showNextEpisodePanel by rememberSaveable(mediaId) { mutableStateOf(false) }
     var showEpisodeList by rememberSaveable(mediaId) { mutableStateOf(false) }
@@ -879,12 +1024,36 @@ fun PlayerScreen(
     }
 
     fun selectSubtitle(choice: PlayerTrackChoice?) {
-        subtitlesDisabled = choice == null
-        player.trackSelectionParameters = if (choice == null) {
-            disableTextTracks(player.trackSelectionParameters)
-        } else {
-            applyTrackChoice(player.trackSelectionParameters, C.TRACK_TYPE_TEXT, choice)
+        subtitleManuallyChosen = true
+        subtitleSelectJob?.cancel()
+        subtitleSyncNotice = null
+        val sidecar = choice?.externalSubtitle
+        if (sidecar != null) {
+            subtitleSelectJob = subtitleScope.launch {
+                try {
+                    if (viewModel.state.value.downloadedCaptions?.track?.sourcePath == sidecar.sourcePath) {
+                        viewModel.showDownloadedSubtitles(true)
+                    } else {
+                        viewModel.loadSidecarForPlayback(mediaId, sidecar, rememberChoice = true)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    subtitleSyncNotice = "无法读取所选外挂字幕，当前字幕未更改。"
+                    showSubtitlePicker = true
+                }
+            }
+            return
         }
+        viewModel.showDownloadedSubtitles(false)
+        subtitlesDisabled = choice == null
+        player.trackSelectionParameters = if (choice == null) disableTextTracks(player.trackSelectionParameters)
+            else applyTrackChoice(player.trackSelectionParameters, C.TRACK_TYPE_TEXT, choice)
+    }
+
+    fun selectAudio(choice: PlayerTrackChoice?) {
+        audioAutomatic = choice == null
+        player.trackSelectionParameters = applyTrackChoice(player.trackSelectionParameters, C.TRACK_TYPE_AUDIO, choice)
     }
 
     fun reportCurrentProgress(force: Boolean) {
@@ -948,24 +1117,75 @@ fun PlayerScreen(
                 .build()
         } else uri
     }
-    LaunchedEffect(player, playbackUri, state.remuxSeekCount, state.resumePositionMs, state.externalSubtitles, session.activeServer?.baseUrl) {
+    LaunchedEffect(player, playbackUri, state.remuxSeekCount, state.directReloadCount, state.resumePositionMs, state.externalSubtitles, session.activeServer?.baseUrl) {
         if (state.playbackUrl.isNotBlank()) {
             val playWhenReady = !state.playbackDiagnostics.isRemux ||
                 player.currentMediaItem?.mediaId != state.playbackUrl || player.playWhenReady
             val item = MediaItem.Builder()
                 .setMediaId(state.playbackUrl)
                 .setUri(playbackUri)
-                .setSubtitleConfigurations(
-                    externalSubtitleConfigurations(
-                        baseUrl = session.activeServer?.baseUrl,
-                        tracks = state.externalSubtitles,
-                    ),
-                )
+                .setTag(state.sourceOffsetMs)
+                .setSubtitleConfigurations(externalSubtitleConfigurations(session.activeServer?.baseUrl, state.externalSubtitles.filterNot(::supportsCaptionOverlay)))
                 .build()
-            if (state.resumePositionMs > 0L && !state.sessionManaged) player.setMediaItem(item, state.resumePositionMs)
+            val localStartMs = playerLocalStartMs(state.resumePositionMs, state.sessionManaged || state.playbackDiagnostics.isRemux)
+            if (localStartMs > 0L) player.setMediaItem(item, localStartMs)
             else player.setMediaItem(item)
             player.prepare()
             player.playWhenReady = playWhenReady
+        }
+    }
+
+    val activeDownloadedCaptions = state.downloadedCaptions.takeIf { state.showDownloadedCaptions }
+    LaunchedEffect(state.downloadedCaptions) { subtitleDelayMs = 0 }
+    LaunchedEffect(player, activeDownloadedCaptions) {
+        if (activeDownloadedCaptions != null) {
+            subtitleManuallyChosen = true
+            subtitlesDisabled = false
+            player.trackSelectionParameters = disableTextTracks(player.trackSelectionParameters)
+        }
+    }
+    val librarySidecars = (state.externalSubtitles + listOfNotNull(state.downloadedCaptions?.track))
+        .filter(::supportsCaptionOverlay).distinctBy { it.sourcePath }
+    val menuSubtitleTracks = subtitleTracks.map {
+        if (activeDownloadedCaptions == null) it else it.copy(selected = false)
+    } + librarySidecars.mapIndexed { index, track ->
+        val label = track.filename.ifBlank { track.displayLabel }.takeLast(100)
+        PlayerTrackChoice(null, index, label, selected = activeDownloadedCaptions?.track?.sourcePath == track.sourcePath,
+            externalSubtitle = track)
+    }
+
+    val canStartLocalSubtitle = playbackTracksReady && !state.loading && state.error == null &&
+        librarySidecars.isNotEmpty() && !subtitleManuallyChosen && activeDownloadedCaptions == null && !showOnlineSubtitles
+    LaunchedEffect(mediaId, canStartLocalSubtitle) {
+        if (!canStartLocalSubtitle || triedLocalSubtitle) return@LaunchedEffect
+        triedLocalSubtitle = true
+        try {
+            val local = viewModel.defaultLocalSidecar(mediaId, hasEmbedded = subtitleTracks.isNotEmpty())
+            if (local != null) viewModel.loadSidecarForPlayback(mediaId, local)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            subtitleSyncNotice = "默认外挂字幕读取失败，可以手动换一条。"
+        }
+    }
+
+    val allowOnlineSubtitles = session.isAuthenticated && session.user?.childMode == false
+    val canAutoMatch = allowOnlineSubtitles && state.autoSubtitleDownload && state.subtitleInventoryEmpty &&
+        !state.loading && state.error == null && playbackTracksReady && state.externalSubtitles.isEmpty() &&
+        subtitleTracks.isEmpty() && activeDownloadedCaptions == null && !subtitleManuallyChosen && !showOnlineSubtitles
+
+    LaunchedEffect(mediaId, canAutoMatch) {
+        if (!canAutoMatch || triedAutoSubtitle) return@LaunchedEffect
+        triedAutoSubtitle = true
+        autoSubtitleNotice = "正在自动匹配…"
+        try {
+            autoSubtitleNotice = if (viewModel.autoMatchSubtitle(mediaId)) null
+                else "没有找到可自动加载的版本，可手动搜索。"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            autoSubtitleNotice = null
+            throw cancelled
+        } catch (_: Exception) {
+            autoSubtitleNotice = "自动匹配暂未完成，可手动搜索。"
         }
     }
 
@@ -991,8 +1211,8 @@ fun PlayerScreen(
         playerView?.resizeMode = resizeModeForPreference(state.resizeMode)
     }
 
-    LaunchedEffect(controlsVisible, controlsEpoch, isPlaying, showSettings) {
-        if (controlsVisible && isPlaying && !showSettings) {
+    LaunchedEffect(controlsVisible, controlsEpoch, isPlaying, showSettings, showSpeedPicker, showAudioPicker, seekPreviewMs != null) {
+        if (controlsVisible && isPlaying && !showSettings && !showSpeedPicker && !showAudioPicker && seekPreviewMs == null) {
             delay(PLAYER_CONTROLS_TIMEOUT_MS)
             controlsVisible = false
         }
@@ -1020,6 +1240,7 @@ fun PlayerScreen(
     LaunchedEffect(player, state.sourceOffsetMs, state.mediaDurationMs) {
         while (true) {
             displayPositionMs = viewModel.absolutePositionMs(player.currentPosition)
+            bufferedPositionMs = viewModel.absolutePositionMs(player.bufferedPosition).coerceAtLeast(displayPositionMs)
             val reportedDuration = state.mediaDurationMs.takeIf { it > 0L }
             val exoDuration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
             playerDurationMs = reportedDuration ?: exoDuration?.let { viewModel.absolutePositionMs(it) }
@@ -1055,6 +1276,8 @@ fun PlayerScreen(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                buffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) playbackTracksReady = true
                 val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                 if (duration != null) playerDurationMs = viewModel.absolutePositionMs(duration)
                 if (playbackState == Player.STATE_ENDED) {
@@ -1084,6 +1307,14 @@ fun PlayerScreen(
             override fun onTracksChanged(tracks: Tracks) {
                 audioTracks = extractTrackChoices(tracks, C.TRACK_TYPE_AUDIO)
                 subtitleTracks = extractTrackChoices(tracks, C.TRACK_TYPE_TEXT)
+                if (!autoSubtitleApplied && !subtitleManuallyChosen && subtitleTracks.isNotEmpty()) {
+                    autoSubtitleApplied = true
+                    if (subtitleTracks.none { it.selected }) {
+                        player.trackSelectionParameters = applyTrackChoice(
+                            player.trackSelectionParameters, C.TRACK_TYPE_TEXT, subtitleTracks.first(),
+                        )
+                    }
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -1141,13 +1372,17 @@ fun PlayerScreen(
                 modifier = Modifier.align(Alignment.Center),
                 color = MaterialTheme.colorScheme.primary,
             )
-            state.error != null -> HillsState(
-                title = "无法播放",
-                message = state.error!!,
-                actionLabel = "返回",
-                onAction = { leavePlayback("playback_error_back", onBack) },
-                modifier = Modifier.align(Alignment.Center),
-            )
+            state.error != null -> Column(
+                modifier = Modifier.align(Alignment.Center).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HillsState("无法播放", state.error.orEmpty())
+                if (state.directRetryPositionMs != null) {
+                    HillsPrimaryAction("重试直接播放", onClick = viewModel::retryDirectPlayback)
+                }
+                HillsSecondaryAction("返回", onClick = { leavePlayback("playback_error_back", onBack) })
+            }
             else -> {
                 AndroidView(
                     factory = { viewContext ->
@@ -1167,6 +1402,18 @@ fun PlayerScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
+
+                if (activeDownloadedCaptions != null) {
+                    DownloadedCaptionOverlay(
+                        track = activeDownloadedCaptions,
+                        positionMs = {
+                            val streamStart = player.currentMediaItem?.localConfiguration?.tag as? Long ?: 0L
+                            absolutePlaybackPositionMs(streamStart, player.currentPosition)
+                        },
+                        delayMs = subtitleDelayMs,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
                 if (!showSettings && !state.sessionRestarting && danmakuPreferences.enabled) {
                     DanmakuOverlay(
@@ -1231,6 +1478,7 @@ fun PlayerScreen(
                     isPlaying = isPlaying,
                     positionMs = displayPositionMs,
                     durationMs = durationMs,
+                    bufferedPositionMs = bufferedPositionMs,
                     seekPreviewMs = seekPreviewMs,
                     playbackSpeed = state.playbackSpeed,
                     boostingSpeed = boostingSpeed,
@@ -1263,10 +1511,11 @@ fun PlayerScreen(
                     onEpisodeListClick = { showEpisodeList = true },
                     hasAudioTracks = audioTracks.isNotEmpty(),
                     onAudioClick = {
-                        showSettings = true
-                        controlsVisible = false
+                        showAudioPicker = true
+                        revealControls()
                     },
-                    hasSubtitleTracks = subtitleTracks.isNotEmpty(),
+                    hasSubtitleTracks = true,
+                    subtitleActive = menuSubtitleTracks.any { it.selected } && !subtitlesDisabled,
                     onSubtitleClick = {
                         showSubtitlePicker = true
                         controlsVisible = false
@@ -1287,8 +1536,8 @@ fun PlayerScreen(
                         seekToAbsolute(target, "android_timeline_seek")
                     },
                     onSpeedClick = {
-                        showSettings = true
-                        controlsVisible = false
+                        showSpeedPicker = true
+                        revealControls()
                     },
                     onSpeedDecrease = {
                         viewModel.setPlaybackSpeed(neighborPlaybackSpeed(state.playbackSpeed, -1))
@@ -1298,15 +1547,14 @@ fun PlayerScreen(
                         viewModel.setPlaybackSpeed(neighborPlaybackSpeed(state.playbackSpeed, 1))
                         revealControls()
                     },
-                    episodeLabel = state.seriesEpisodes
-                        .firstOrNull { it.id == mediaId }
-                        ?.let { episodeDisplayName(it.seasonNumber, it.episodeNumber) }
-                        ?: playerEpisodeLabel(state.title),
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
 
+        if (buffering && !state.loading && state.error == null && !rememberPictureInPictureMode()) {
+            CircularProgressIndicator(Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.primary)
+        }
         val statusNotice = state.fallbackNotice
             ?: when {
                 state.sessionRestarting -> "正在生成新的播放时间线…"
@@ -1395,9 +1643,43 @@ fun PlayerScreen(
         }
     }
 
+    if (showSpeedPicker) {
+        NowenSpeedPicker(
+            speed = state.playbackSpeed,
+            onChange = { viewModel.setPlaybackSpeed(it); revealControls() },
+            onDismiss = { showSpeedPicker = false; revealControls() },
+        )
+    }
+    if (showAudioPicker) {
+        AudioPickerDialog(
+            tracks = audioTracks,
+            automatic = audioAutomatic,
+            onDismiss = { showAudioPicker = false; revealControls() },
+            onSelect = { selectAudio(it); showAudioPicker = false; revealControls() },
+        )
+    }
+
     if (showSubtitlePicker) {
         SubtitlePickerDialog(
-            tracks = subtitleTracks,
+            tracks = menuSubtitleTracks,
+            onOnlineSearch = if (allowOnlineSubtitles) ({
+                showSubtitlePicker = false
+                showOnlineSubtitles = true
+            }) else null,
+            syncNotice = subtitleSyncNotice,
+            onSync = if (activeDownloadedCaptions != null) ({
+                showSubtitlePicker = false
+                showSubtitleSync = true
+            }) else null,
+            autoDownload = state.autoSubtitleDownload,
+            autoDownloadNotice = autoSubtitleNotice,
+            onAutoDownloadChange = if (allowOnlineSubtitles) ({ enabled ->
+                if (enabled) {
+                    triedAutoSubtitle = false
+                    autoSubtitleNotice = null
+                }
+                viewModel.setAutoSubtitleDownload(enabled)
+            }) else null,
             onDismiss = {
                 showSubtitlePicker = false
                 revealControls()
@@ -1407,6 +1689,22 @@ fun PlayerScreen(
                 showSubtitlePicker = false
                 revealControls()
             },
+        )
+    }
+
+    if (showSubtitleSync && activeDownloadedCaptions != null) {
+        SubtitleSyncDialog(
+            delayMs = subtitleDelayMs,
+            onChange = { subtitleDelayMs = it },
+            onDismiss = { showSubtitleSync = false; revealControls() },
+        )
+    }
+
+    if (showOnlineSubtitles && allowOnlineSubtitles) {
+        OnlineSubtitleSearchDialog(
+            onSearch = { language, keyword -> viewModel.searchOnlineSubtitles(mediaId, language, keyword) },
+            onDownload = { result -> viewModel.downloadAndUseSubtitle(mediaId, result.id) },
+            onDismiss = { showOnlineSubtitles = false; revealControls() },
         )
     }
 
@@ -1450,15 +1748,8 @@ fun PlayerScreen(
             onAutoPlayNextChange = viewModel::setAutoPlayNext,
             audioTracks = audioTracks,
             audioAutomatic = audioAutomatic,
-            onAudioTrackSelected = { choice ->
-                audioAutomatic = choice == null
-                player.trackSelectionParameters = applyTrackChoice(
-                    tracks = player.trackSelectionParameters,
-                    trackType = C.TRACK_TYPE_AUDIO,
-                    choice = choice,
-                )
-            },
-            subtitleTracks = subtitleTracks,
+            onAudioTrackSelected = ::selectAudio,
+            subtitleTracks = menuSubtitleTracks,
             subtitlesDisabled = subtitlesDisabled,
             danmakuAvailable = danmakuPreferences.apiBaseUrl.isNotBlank(),
             onSubtitleTrackSelected = ::selectSubtitle,

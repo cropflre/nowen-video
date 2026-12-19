@@ -69,6 +69,8 @@ import androidx.lifecycle.viewModelScope
 import com.nowen.video.v2.core.data.NowenRepository
 import com.nowen.video.v2.core.data.ServerDiscoveryManager
 import com.nowen.video.v2.core.data.ServerSessionStore
+import com.nowen.video.v2.core.designsystem.NowenIdentityIcon
+import com.nowen.video.v2.core.designsystem.nowenAtmosphere
 import com.nowen.video.v2.core.designsystem.HillsEmptyState
 import com.nowen.video.v2.core.designsystem.HillsPressable
 import com.nowen.video.v2.core.designsystem.HillsPrimaryAction
@@ -221,7 +223,7 @@ fun ServerSetupScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .nowenAtmosphere()
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -347,6 +349,8 @@ private fun ServerHubHeader(onAdd: () -> Unit) {
             .padding(horizontal = NowenMobileMetrics.PageHorizontal, vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        NowenIdentityIcon(Modifier.size(42.dp))
+        Spacer(Modifier.width(12.dp))
         Text("服务器", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
         HillsPressable(onClick = onAdd, modifier = Modifier.size(44.dp)) {
             Icon(

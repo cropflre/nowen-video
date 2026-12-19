@@ -29,6 +29,7 @@ data class UserProfile(
     val nickname: String = "",
     val role: String = "user",
     @SerialName("must_change_pwd") val mustChangePassword: Boolean = false,
+    @SerialName("child_mode") val childMode: Boolean = false,
 )
 
 data class SessionSnapshot(

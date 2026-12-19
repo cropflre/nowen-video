@@ -10,6 +10,9 @@ import com.nowen.video.v2.core.model.LibraryFilter
 import com.nowen.video.v2.core.model.LibrarySummary
 import com.nowen.video.v2.core.model.MediaCard
 import com.nowen.video.v2.core.model.MediaDetail
+import com.nowen.video.v2.core.model.OnlineSubtitleDownload
+import com.nowen.video.v2.core.model.OnlineSubtitleDownloadRequest
+import com.nowen.video.v2.core.model.OnlineSubtitleSearchResponse
 import com.nowen.video.v2.core.model.NullableMediaDetailEnvelope
 import com.nowen.video.v2.core.model.PaginatedEnvelope
 import com.nowen.video.v2.core.model.PlaybackSessionHeartbeatRequest
@@ -17,6 +20,7 @@ import com.nowen.video.v2.core.model.PlaybackSessionResult
 import com.nowen.video.v2.core.model.ProgressUpdate
 import com.nowen.video.v2.core.model.RestartPlaybackSessionRequest
 import com.nowen.video.v2.core.model.StreamInfo
+import com.nowen.video.v2.core.model.SubtitleTracksPayload
 import com.nowen.video.v2.core.model.SubtitleTracksResponse
 import com.nowen.video.v2.core.model.WatchProgress
 import dagger.Module
@@ -32,12 +36,15 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
 import retrofit2.HttpException
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Headers
+import retrofit2.http.Streaming
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -101,7 +108,30 @@ interface CatalogApi {
         @Query("reason") reason: String,
     ): Response<Unit>
 
-    @GET("subtitle/{id}/tracks") suspend fun subtitles(@Path("id") id: String): ApiEnvelope<SubtitleTracksResponse>
+    @GET("subtitle/{id}/tracks") suspend fun subtitles(@Path("id") id: String): ApiEnvelope<SubtitleTracksPayload>
+
+    @GET("subtitle/{id}/search")
+    suspend fun searchOnlineSubtitles(
+        @Path("id") id: String,
+        @Query("language") language: String,
+        @Query("query") query: String?,
+        @Query("title") title: String?,
+    ): OnlineSubtitleSearchResponse
+
+    @POST("subtitle/{id}/download")
+    suspend fun downloadOnlineSubtitle(
+        @Path("id") id: String,
+        @Body request: OnlineSubtitleDownloadRequest,
+    ): ApiEnvelope<OnlineSubtitleDownload>
+
+    @Streaming
+    @Headers("Cache-Control: no-cache")
+    @GET("subtitle/external")
+    suspend fun fetchSidecar(
+        @Query("path") path: String,
+        @Query("format") format: String = "raw",
+        @Query("revision") revision: String,
+    ): ResponseBody
 
     @GET("series/{id}/next")
     suspend fun nextEpisode(
@@ -188,7 +218,29 @@ class CatalogRepository @Inject constructor(
         }
     }
 
-    suspend fun subtitles(id: String): Result<SubtitleTracksResponse> = call { api.subtitles(id).data }
+    suspend fun subtitles(id: String): Result<SubtitleTracksResponse> = call { api.subtitles(id).data.normalized() }
+
+    suspend fun searchOnlineSubtitles(id: String, language: String, keyword: String, displayedTitle: String) = call {
+        val query = keyword.trim().takeIf(String::isNotBlank)
+        api.searchOnlineSubtitles(id, language, query, displayedTitle.takeIf { query == null && it.isNotBlank() })
+            .data.orEmpty().filter { it.id.isNotBlank() }.distinctBy { it.id }
+    }
+
+    suspend fun downloadOnlineSubtitle(id: String, fileId: String, automatic: Boolean = false) = call {
+        api.downloadOnlineSubtitle(id, OnlineSubtitleDownloadRequest(fileId, automatic)).data
+    }
+
+    suspend fun fetchFreshSidecar(path: String): Result<ByteArray> = call {
+        val body = api.fetchSidecar(path, revision = java.util.UUID.randomUUID().toString())
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            body.use {
+                val maxBytes = 8L * 1024 * 1024
+                val source = it.source()
+                if (source.request(maxBytes + 1L)) throw IOException("字幕文件过大")
+                source.readByteArray()
+            }
+        }
+    }
 
     suspend fun nextEpisode(seriesId: String, season: Int, episode: Int): Result<MediaDetail?> = call {
         api.nextEpisode(seriesId, season, episode).data?.withCanonicalImageRoutes()

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
@@ -12,14 +13,17 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,25 +31,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -54,15 +64,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +103,9 @@ import com.nowen.video.v2.core.model.LibrarySummary
 import com.nowen.video.v2.core.model.MediaCard
 import com.nowen.video.v2.core.designsystem.HillsBottomDock
 import com.nowen.video.v2.core.designsystem.HillsMetrics
+import com.nowen.video.v2.core.designsystem.HillsPressable
+import com.nowen.video.v2.core.designsystem.NowenTheme
+import com.nowen.video.v2.core.designsystem.nowenAtmosphere
 import com.nowen.video.v2.core.designsystem.NowenMotion
 import com.nowen.video.v2.core.designsystem.NowenMobileMetrics
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -107,8 +123,11 @@ enum class MainTab(
     val selectedIcon: ImageVector,
 ) {
     Home("home", "首页", Icons.Outlined.Home, Icons.Filled.Home),
-    Favorites("favorites", "收藏", Icons.Outlined.FavoriteBorder, Icons.Filled.Favorite),
+    Browse("browse", "找片", Icons.Outlined.Movie, Icons.Filled.Movie),
+    Libraries("libraries", "片库", Icons.Outlined.VideoLibrary, Icons.Filled.VideoLibrary),
     Search("search", "搜索", Icons.Outlined.Search, Icons.Filled.Search),
+    Favorites("favorites", "想看", Icons.Outlined.FavoriteBorder, Icons.Filled.Favorite),
+    Profile("profile", "我的", Icons.Outlined.Person, Icons.Filled.Person),
 }
 
 private const val LIBRARY_BROWSE_ROUTE = "library/{libraryId}/{libraryName}"
@@ -153,15 +172,19 @@ class MainShellViewModel @Inject constructor(
 }
 
 @Composable
-fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
+fun MainShell(dark: Boolean, onToggleTheme: () -> Unit, viewModel: MainShellViewModel = hiltViewModel()) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val session by viewModel.store.snapshot.collectAsState()
+    val child = session.user?.childMode == true
     val selectedTab = when (currentRoute) {
-        MainTab.Home.route, LIBRARY_BROWSE_ROUTE, DETAIL_ROUTE, SERIES_DETAIL_ROUTE, SEASON_EPISODES_ROUTE -> MainTab.Home
+        MainTab.Home.route -> MainTab.Home
+        MainTab.Browse.route, COLLECTIONS_ROUTE, COLLECTION_DETAIL_ROUTE -> MainTab.Browse
+        MainTab.Libraries.route, LIBRARY_BROWSE_ROUTE -> MainTab.Libraries
+        MainTab.Profile.route, HISTORY_ROUTE, DOWNLOADS_ROUTE, SETTINGS_ROUTE -> MainTab.Profile
         MainTab.Favorites.route -> MainTab.Favorites
         MainTab.Search.route, PERSON_DETAIL_ROUTE -> MainTab.Search
-        HISTORY_ROUTE, DOWNLOADS_ROUTE, SETTINGS_ROUTE, COLLECTIONS_ROUTE, COLLECTION_DETAIL_ROUTE -> null
         else -> null
     }
     val searchKeyboardVisible = currentRoute == MainTab.Search.route &&
@@ -192,8 +215,12 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
         }
     }
 
+    var recentLibraryId by rememberSaveable(session.activeServerId, session.user?.id) { mutableStateOf("") }
+    var recentLibraryName by rememberSaveable(session.activeServerId, session.user?.id) { mutableStateOf("") }
     fun openLibraryBrowse(library: LibrarySummary) {
         if (library.id.isBlank()) return
+        recentLibraryId = library.id
+        recentLibraryName = library.name
         navController.navigate("library/${Uri.encode(library.id)}/${Uri.encode(library.name)}")
     }
 
@@ -252,26 +279,67 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
         navController.currentBackStackEntry?.savedStateHandle?.set("search_query", normalized)
     }
 
+    fun selectTab(item: MainTab) {
+        navController.navigate(item.route) {
+            popUpTo(MainTab.Home.route) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
     var showWorkspace by rememberSaveable { mutableStateOf(false) }
+    val homeScroll = rememberLazyListState()
+    val scrollScope = rememberCoroutineScope()
+    LaunchedEffect(currentRoute) { showWorkspace = false }
+    BackHandler(enabled = showWorkspace) { showWorkspace = false }
+    val showToolbar = currentRoute == MainTab.Home.route ||
+        currentRoute == MainTab.Profile.route || currentRoute == MainTab.Libraries.route
+    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // Match the floating dock's real geometry, including gesture/3-button navigation.
     val navigationBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val dockContentInset = HillsMetrics.dockHeight + HillsMetrics.dockBottomGap * 2 + navigationBottomInset
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize().nowenAtmosphere()) {
         NavHost(
             navController = navController,
             startDestination = MainTab.Home.route,
-            modifier = Modifier.fillMaxSize().padding(bottom = if (showBottomBar) dockContentInset else 0.dp),
+            modifier = Modifier.fillMaxSize().padding(
+                top = if (showToolbar) 58.dp + topInset else 0.dp,
+                bottom = if (showBottomBar) dockContentInset else 0.dp,
+            ),
             enterTransition = { fadeIn(tween(NowenMotion.ContentEnterMs)) },
             exitTransition = { fadeOut(tween(NowenMotion.ContentExitMs)) },
         ) {
             composable(MainTab.Home.route) {
-                LibraryScreen(
+                WebMobileHomeScreen(
+                    listState = homeScroll,
                     onMediaClick = ::openCatalogDetail,
                     onPlay = ::openPlayer,
-                    onBrowseLibrary = ::openLibraryBrowse,
-                    onOpenSettings = { navController.navigate(SETTINGS_ROUTE) },
-                    onOpenWorkspace = { showWorkspace = true },
+                    onLibraryClick = { selectTab(MainTab.Browse) },
+                    onLibraryHub = { selectTab(MainTab.Libraries) },
+                    onHistoryClick = { navController.navigate(HISTORY_ROUTE) },
+                    recentLibraryId = recentLibraryId,
+                    onRecentLibrary = { openLibraryBrowse(LibrarySummary(recentLibraryId, recentLibraryName)) },
+                )
+            }
+            composable(MainTab.Browse.route) {
+                LibraryBrowseScreen(
+                    libraryId = "",
+                    libraryName = "找片",
+                    onBack = null,
+                    onMediaClick = ::openCatalogDetail,
+                    onOpenCollections = if (child) null else ({ navController.navigate(COLLECTIONS_ROUTE) }),
+                )
+            }
+            composable(MainTab.Libraries.route) {
+                MobileWebLibraryHub(onOpen = ::openLibraryBrowse, onBrowseAll = { selectTab(MainTab.Browse) })
+            }
+            composable(MainTab.Profile.route) {
+                MobileWebProfile(
+                    username = session.user?.let { it.nickname.ifBlank { it.username } }.orEmpty(),
+                    onHistory = { navController.navigate(HISTORY_ROUTE) },
+                    onDownloads = { navController.navigate(DOWNLOADS_ROUTE) },
+                    onFavorites = { selectTab(MainTab.Favorites) },
+                    onSettings = { navController.navigate(SETTINGS_ROUTE) },
                 )
             }
             composable(
@@ -296,8 +364,11 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
                 val initialQuery by entry.savedStateHandle
                     .getStateFlow("search_query", "")
                     .collectAsState()
+                val focusRequested by entry.savedStateHandle.getStateFlow("focus_search", false).collectAsState()
                 SearchScreen(
                     initialQuery = initialQuery,
+                    focusRequested = focusRequested,
+                    onFocusHandled = { entry.savedStateHandle["focus_search"] = false },
                     onMediaClick = ::openCatalogDetail,
                     onPersonClick = ::openPerson,
                     onCollectionClick = ::openCollection,
@@ -368,15 +439,17 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
                 popEnterTransition = { detailPopEnterTransition },
                 popExitTransition = { detailPopExitTransition },
             ) { entry ->
-                SeriesDetailScreen(
-                    seriesId = entry.arguments?.getString("seriesId").orEmpty(),
-                    onBack = { navController.popBackStack() },
-                    onEpisodeClick = ::openDetail,
-                    onPlayEpisode = ::openPlayer,
-                    onGenreClick = ::openSearch,
-                    onPersonClick = ::openPerson,
-                    onSeasonClick = { season -> openSeason(entry.arguments?.getString("seriesId").orEmpty(), season) },
-                )
+                NowenTheme(darkTheme = true, atmosphere = false) {
+                    SeriesDetailScreen(
+                        seriesId = entry.arguments?.getString("seriesId").orEmpty(),
+                        onBack = { navController.popBackStack() },
+                        onEpisodeClick = ::openDetail,
+                        onPlayEpisode = ::openPlayer,
+                        onGenreClick = ::openSearch,
+                        onPersonClick = ::openPerson,
+                        onSeasonClick = { season -> openSeason(entry.arguments?.getString("seriesId").orEmpty(), season) },
+                    )
+                }
             }
             composable(
                 route = SEASON_EPISODES_ROUTE,
@@ -406,17 +479,19 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
                 popExitTransition = { detailPopExitTransition },
             ) { entry ->
                 val mediaId = entry.arguments?.getString("mediaId").orEmpty()
-                MediaDetailScreen(
-                    mediaId = mediaId,
-                    onBack = { navController.popBackStack() },
-                    onPlay = ::openPlayer,
-                    onHighlightPlay = ::openPlayerAt,
-                    onPersonClick = ::openPerson,
-                    onCollectionClick = ::openCollection,
-                    onMediaClick = ::openDetail,
-                    onRecommendationClick = ::openCatalogDetail,
-                    onSeriesClick = ::openSeries,
-                )
+                NowenTheme(darkTheme = true, atmosphere = false) {
+                    MediaDetailScreen(
+                        mediaId = mediaId,
+                        onBack = { navController.popBackStack() },
+                        onPlay = ::openPlayer,
+                        onHighlightPlay = ::openPlayerAt,
+                        onPersonClick = ::openPerson,
+                        onCollectionClick = ::openCollection,
+                        onMediaClick = ::openDetail,
+                        onRecommendationClick = ::openCatalogDetail,
+                        onSeriesClick = ::openSeries,
+                    )
+                }
             }
             composable(
                 route = PLAYER_ROUTE,
@@ -451,25 +526,28 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
                 }
             }
         }
-        if (showWorkspace) {
-            WorkspaceMenu(
-                onDismiss = { showWorkspace = false },
-                onHistory = {
-                    showWorkspace = false
-                    navController.navigate(HISTORY_ROUTE)
+        if (showToolbar) {
+            MobileWebToolbar(
+                dark = dark,
+                onHome = { selectTab(MainTab.Home) },
+                onSearch = {
+                    selectTab(MainTab.Search)
+                    navController.currentBackStackEntry?.savedStateHandle?.set("focus_search", true)
                 },
-                onDownloads = {
-                    showWorkspace = false
-                    navController.navigate(DOWNLOADS_ROUTE)
-                },
-                onCollections = {
-                    showWorkspace = false
-                    navController.navigate(COLLECTIONS_ROUTE)
-                },
-                onSettings = {
-                    showWorkspace = false
-                    navController.navigate(SETTINGS_ROUTE)
-                },
+                onToggleTheme = onToggleTheme,
+            )
+        }
+        if (showBottomBar && showWorkspace) {
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .30f)).clickable(onClick = { showWorkspace = false }))
+            MobileWebQuickMenu(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = dockContentInset + 3.dp),
+                dark = dark,
+                child = child,
+                onToggleTheme = { onToggleTheme(); showWorkspace = false },
+                onHistory = { showWorkspace = false; navController.navigate(HISTORY_ROUTE) },
+                onCollections = { showWorkspace = false; navController.navigate(COLLECTIONS_ROUTE) },
+                onSettings = { showWorkspace = false; navController.navigate(SETTINGS_ROUTE) },
+                onScrollTop = if (currentRoute == MainTab.Home.route) ({ showWorkspace = false; scrollScope.launch { homeScroll.scrollToItem(0) }; Unit }) else null,
             )
         }
         if (showBottomBar) {
@@ -479,100 +557,27 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
                         WebMobileBottomBarItem(
                             item = item,
                             selected = selectedTab == item,
-                            onClick = {
-                                navController.navigate(item.route) {
-                                    popUpTo(MainTab.Home.route) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { selectTab(item) },
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    HillsPressable(
+                        onClick = { showWorkspace = !showWorkspace },
+                        role = Role.Button,
+                        modifier = Modifier.size(44.dp)
+                            .testTag("nowen-web-parity-quick-menu")
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(com.nowen.video.v2.core.designsystem.NowenColors.Brand, Color(0xFFBC449E))))
+                            .then(Modifier.semantics { this.selected = showWorkspace }),
+                    ) {
+                        Icon(
+                            if (showWorkspace) Icons.Default.Close else Icons.Default.AutoAwesome,
+                            contentDescription = if (showWorkspace) tr("关闭快捷菜单", "Close shortcuts") else tr("打开快捷菜单", "Open shortcuts"),
+                            tint = Color.White,
+                            modifier = Modifier.align(Alignment.Center).size(21.dp),
+                        )
+                    }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WorkspaceMenu(
-    onDismiss: () -> Unit,
-    onHistory: () -> Unit,
-    onDownloads: () -> Unit,
-    onCollections: () -> Unit,
-    onSettings: () -> Unit,
-) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("工作区") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                WorkspaceMenuRow(Icons.Default.History, "观看历史", "继续播放或管理记录", onHistory)
-                WorkspaceMenuRow(Icons.Default.CloudDownload, "离线下载", "管理本机媒体与空间", onDownloads)
-                WorkspaceMenuRow(Icons.Default.Collections, "系列合集", "按合集浏览影片", onCollections)
-                WorkspaceMenuRow(Icons.Default.Settings, tr("设置", "Settings"), tr("播放、下载、语言与账号", "Playback, downloads, language & account"), onSettings)
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("关闭") } },
-    )
-}
-
-@Composable
-private fun WorkspaceMenuRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Column(Modifier.padding(start = 14.dp).weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun WebMobileBottomBar(
-    selectedTab: MainTab?,
-    onSelect: (MainTab) -> Unit,
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 0.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(NowenMobileMetrics.BottomBarHeight)
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MainTab.entries.forEach { item ->
-                val selected = selectedTab == item
-                WebMobileBottomBarItem(
-                    item = item,
-                    selected = selected,
-                    onClick = { onSelect(item) },
-                    modifier = Modifier.weight(1f),
-                )
             }
         }
     }
@@ -591,15 +596,20 @@ private fun WebMobileBottomBarItem(
         animationSpec = tween(NowenMotion.ContentEnterMs),
         label = "bottom_nav_selection",
     )
-    Box(
+    val underline by animateDpAsState(
+        targetValue = if (selected) 16.dp else 0.dp,
+        animationSpec = spring(dampingRatio = .84f, stiffness = 470f),
+        label = "nowen_dock_orbit",
+    )
+    HillsPressable(
+        onClick = onClick,
+        role = Role.Tab,
         modifier = modifier
-            .padding(horizontal = 3.dp)
-            .height(NowenMobileMetrics.TouchTarget)
+            .padding(horizontal = 1.dp)
+            .height(51.dp)
             .clip(RoundedCornerShape(NowenMobileMetrics.ControlRadius))
             .background(containerColor)
-            .semantics { this.selected = selected }
-            .clickable(role = Role.Tab, onClick = onClick),
-        contentAlignment = Alignment.Center,
+            .semantics { this.selected = selected },
     ) {
         // Keep all items the same size; selecting a tab must not change its layout.
         Column(
@@ -611,18 +621,20 @@ private fun WebMobileBottomBarItem(
                 if (selected) item.selectedIcon else item.icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(17.dp),
             )
             Text(
                 item.label,
                 color = contentColor,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 lineHeight = 13.sp,
                 textAlign = TextAlign.Center,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Box(Modifier.padding(top = 2.dp).height(2.dp).size(width = underline, height = 2.dp)
+                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape))
         }
     }
 }
@@ -645,5 +657,7 @@ private fun PlaybackPictureInPictureBinding(
         }
     }
 
-    content(inPictureInPictureMode, available)
+    NowenTheme(darkTheme = true, atmosphere = false) {
+        content(inPictureInPictureMode, available)
+    }
 }

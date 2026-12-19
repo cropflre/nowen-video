@@ -1,6 +1,7 @@
 package com.nowen.video.v2.core.designsystem
 
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -15,6 +16,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -26,22 +32,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
-/** Semantic colors for the independently branded Android client. */
+/** NOWEN Deep Space / Solar Clarity, aligned with the Web palette. */
 object NowenColors {
-    val NightBackground = Color(0xFF111318)
-    val NightSurface = Color(0xFF1A1D24)
-    val NightRaised = Color(0xFF252932)
-    val NightOutline = Color(0xFF343944)
-    val Brand = Color(0xFF5D6F9A)
-    val BrandPressed = Color(0xFF4C5F87)
-    val BrandContainer = Color(0xFF29334A)
+    val NightBackground = Color(0xFF090A10)
+    val NightSurface = Color(0xFF131521)
+    val NightRaised = Color(0xFF1D2031)
+    val NightOutline = Color(0xFF3B3D56)
+    val Brand = Color(0xFF6253E4)
+    val ActionEnd = Color(0xFF494DCA)
+    val OrbitViolet = Color(0xFF9E8BFF)
+    val OrbitCyan = Color(0xFF3CCEDB)
+    val OrbitPink = Color(0xFFE66DAE)
+    val BrandPressed = Color(0xFF503FC7)
+    val BrandContainer = Color(0xFF2A2453)
     val Gold = Color(0xFFE8AE4D)
-    val LightBackground = Color(0xFFF5F6F8)
+    val LightBackground = Color(0xFFF8F9FC)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightRaised = Color(0xFFE9ECF1)
-    val Ink = Color(0xFF20242C)
-    val Muted = Color(0xFF69707D)
-    val LightOutline = Color(0xFFD9DEE6)
+    val LightRaised = Color(0xFFEDF0F9)
+    val Ink = Color(0xFF15182A)
+    val Muted = Color(0xFF52586E)
+    val LightOutline = Color(0xFFD9DCEE)
 }
 
 /** Shared mobile density. Keep media pages compact and touch targets stable. */
@@ -49,11 +59,11 @@ object NowenMobileMetrics {
     val PageHorizontal = 20.dp
     val SectionPadding = 16.dp
     val SectionRadius = 16.dp
-    val CardRadius = 10.dp
-    val CompactCardRadius = 10.dp
+    val CardRadius = 15.dp
+    val CompactCardRadius = 14.dp
     val RailGap = 12.dp
     val SectionGap = 24.dp
-    val ControlRadius = 12.dp
+    val ControlRadius = 14.dp
     val BottomBarHeight = 64.dp
     val TouchTarget = 48.dp
     val FloatingActionSize = 56.dp
@@ -70,10 +80,12 @@ object NowenMotion {
 }
 
 private val DarkScheme = darkColorScheme(
-    primary = NowenColors.Brand,
-    onPrimary = Color.White,
+    primary = NowenColors.OrbitViolet,
+    onPrimary = Color(0xFF15102C),
     primaryContainer = NowenColors.BrandContainer,
-    onPrimaryContainer = Color(0xFFDCE5FF),
+    onPrimaryContainer = Color(0xFFE4DDFF),
+    tertiary = NowenColors.OrbitCyan,
+    onTertiary = Color(0xFF052B30),
     secondary = NowenColors.Gold,
     onSecondary = Color(0xFF302000),
     background = NowenColors.NightBackground,
@@ -89,8 +101,10 @@ private val DarkScheme = darkColorScheme(
 private val LightScheme = lightColorScheme(
     primary = NowenColors.Brand,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCE5FF),
-    onPrimaryContainer = Color(0xFF263553),
+    primaryContainer = Color(0xFFEAE5FF),
+    onPrimaryContainer = Color(0xFF3B2A9B),
+    tertiary = Color(0xFF007A86),
+    onTertiary = Color.White,
     secondary = Color(0xFF8B5A00),
     onSecondary = Color.White,
     background = NowenColors.LightBackground,
@@ -106,9 +120,9 @@ private val LightScheme = lightColorScheme(
 private val Shapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),
     small = RoundedCornerShape(6.dp),
-    medium = RoundedCornerShape(8.dp),
-    large = RoundedCornerShape(10.dp),
-    extraLarge = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp),
 )
 
 private val Type = Typography(
@@ -123,7 +137,8 @@ private val Type = Typography(
 
 @Composable
 fun NowenTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    atmosphere: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(
@@ -135,8 +150,50 @@ fun NowenTheme(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            content = content,
-        )
+        ) {
+            Box(if (atmosphere) Modifier.fillMaxSize().nowenAtmosphere() else Modifier.fillMaxSize()) {
+                content()
+            }
+        }
+    }
+}
+
+/** Static aurora: no blur layers, pointer tracking or infinite animation on handhelds. */
+@Composable
+fun Modifier.nowenAtmosphere(): Modifier {
+    val scheme = MaterialTheme.colorScheme
+    return this.background(scheme.background).drawBehind {
+        if (size.minDimension > 0f) {
+            drawRect(Brush.radialGradient(
+                listOf(scheme.primary.copy(alpha = .13f), Color.Transparent),
+                center = Offset(size.width * .92f, size.height * .08f),
+                radius = size.width * .96f,
+            ))
+            drawRect(Brush.radialGradient(
+                listOf(scheme.tertiary.copy(alpha = .09f), Color.Transparent),
+                center = Offset(0f, size.height * .67f),
+                radius = size.width * .88f,
+            ))
+        }
+    }
+}
+
+/** Compact native version of the desktop N/play mark. */
+@Composable
+fun NowenIdentityIcon(modifier: Modifier = Modifier) {
+    Canvas(
+        modifier.clip(RoundedCornerShape(13.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF21224A), Color(0xFF141632)))),
+    ) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * .085f
+        drawLine(Color.White, Offset(w * .29f, h * .70f), Offset(w * .29f, h * .31f), stroke, StrokeCap.Round)
+        drawLine(Color.White, Offset(w * .29f, h * .31f), Offset(w * .62f, h * .68f), stroke, StrokeCap.Round)
+        drawLine(Color.White, Offset(w * .62f, h * .68f), Offset(w * .62f, h * .49f), stroke, StrokeCap.Round)
+        drawPath(Path().apply {
+            moveTo(w * .61f, h * .23f); lineTo(w * .82f, h * .34f); lineTo(w * .61f, h * .45f); close()
+        }, NowenColors.OrbitCyan)
     }
 }
 
@@ -149,7 +206,7 @@ fun NowenPage(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .nowenAtmosphere()
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(contentPadding),
         content = content,
@@ -159,19 +216,7 @@ fun NowenPage(
 @Composable
 fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(if (compact) 36.dp else 44.dp)
-                .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
-                .background(MaterialTheme.colorScheme.primary),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = ">",
-                color = MaterialTheme.colorScheme.onPrimary,
-                style = MaterialTheme.typography.headlineMedium,
-            )
-        }
+        NowenIdentityIcon(Modifier.size(if (compact) 36.dp else 44.dp))
         Spacer(Modifier.width(10.dp))
         Column {
             Text(ProductIdentity.wordmark, style = MaterialTheme.typography.titleMedium)
@@ -274,7 +319,7 @@ fun HillsPressable(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale = androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.98f else 1f,
+        targetValue = if (pressed && enabled) 0.97f else 1f,
         animationSpec = tween(if (pressed) NowenMotion.PressInMs else NowenMotion.PressOutMs),
         label = "hills_press_scale",
     )
@@ -313,7 +358,7 @@ fun HillsEmptyState(
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
-            Text("+", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+            NowenIdentityIcon(Modifier.size(56.dp))
         }
         Text(title, style = MaterialTheme.typography.titleLarge)
         Text(

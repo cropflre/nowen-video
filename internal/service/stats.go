@@ -66,3 +66,7 @@ func (s *StatsService) GetUserOverview(userID string) (*UserStatsOverview, error
 		MostWatched:  mostWatched,
 	}, nil
 }
+
+func (s *StatsService) GetMostWatchedPage(userID string, page, size int) ([]map[string]interface{}, int64, int, error) {
+	return s.statsRepo.GetMostWatchedPage(userID, page, size)
+}

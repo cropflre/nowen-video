@@ -1,12 +1,5 @@
 package com.nowen.video.v2.feature.main
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -22,21 +15,25 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +41,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,14 +49,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,37 +66,37 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.nowen.video.v2.core.designsystem.HillsPressable
 import com.nowen.video.v2.core.designsystem.HillsPrimaryAction
-import com.nowen.video.v2.core.designsystem.HillsSecondaryAction
 import com.nowen.video.v2.core.designsystem.HillsState
-import com.nowen.video.v2.core.designsystem.NowenMotion
 import com.nowen.video.v2.core.model.MediaCard
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-private const val WEB_MOBILE_HERO_INTERVAL_MS = 7_000L
 private const val WEB_MOBILE_HERO_SWIPE_THRESHOLD = 54f
-private val WEB_MOBILE_HOME_GENRES = listOf("动画", "喜剧", "冒险", "家庭")
 
 /** Android 首页与当前 Web 移动端共享同一视觉层级。 */
 @Composable
 fun WebMobileHomeScreen(
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     onMediaClick: (MediaCard) -> Unit,
     onPlay: (String) -> Unit,
-    onRestart: (String) -> Unit = onPlay,
     onLibraryClick: () -> Unit,
+    onLibraryHub: () -> Unit,
     onHistoryClick: () -> Unit = {},
-    onFavoritesClick: () -> Unit = {},
+    recentLibraryId: String = "",
+    onRecentLibrary: () -> Unit = {},
+
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
     val session by viewModel.store.snapshot.collectAsState()
     val baseUrl = session.activeServer?.baseUrl
+    val recentLibrary = state.content.libraries.firstOrNull { it.id == recentLibraryId }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        state = listState,
+        modifier = modifier.fillMaxSize().testTag("nowen-web-parity-home"),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(17.dp),
     ) {
         if (state.loading) {
             item {
@@ -122,15 +119,11 @@ fun WebMobileHomeScreen(
             item { HillsState("暂时无法加载", message, "重试", viewModel::refresh) }
         }
 
-        if (state.content.heroItems.isNotEmpty()) {
+        if (!state.content.isEmpty) {
             item {
-                WebMobileHero(
-                    items = state.content.heroItems,
-                    baseUrl = baseUrl,
-                    onPlay = onPlay,
-                    onRestart = onRestart,
-                    onFavoritesClick = onFavoritesClick,
-                )
+                val name = session.user?.let { it.nickname.ifBlank { it.username } }.orEmpty()
+                WebMobileWelcome(name) { (state.content.recent.ifEmpty { state.content.heroItems })
+                    .randomOrNull()?.let(onMediaClick) }
             }
         }
 
@@ -162,24 +155,35 @@ fun WebMobileHomeScreen(
             }
         }
 
-        if (state.content.recommendations.isNotEmpty()) {
+        if (state.content.heroItems.isNotEmpty()) {
             item {
                 WebMobileSectionSurface {
-                    WebMobileSectionHeader(title = "为你推荐", action = "查看全部", onAction = onLibraryClick)
-                    Spacer(Modifier.height(10.dp))
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val cardWidth = twoAcrossWidth(maxWidth)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(state.content.recommendations, key = { "recommend-${it.resolvedId}" }) { media ->
-                                WebMobileLandscapeCard(
-                                    media = media,
-                                    imageUrl = webMobileArtwork(baseUrl, media, preferBackdrop = true),
-                                    width = cardWidth,
-                                    onClick = { onMediaClick(media) },
-                                )
-                            }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Box(Modifier.size(28.dp).background(MaterialTheme.colorScheme.secondary.copy(alpha = .16f), RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.LocalFireDepartment, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
                         }
+                        Text("今天可以看", style = MaterialTheme.typography.titleMedium)
                     }
+                    Spacer(Modifier.height(14.dp))
+                    WebMobileHero(
+                        items = state.content.heroItems,
+                        recommendedIds = state.content.recommendations.map(MediaCard::resolvedId).toSet(),
+                        baseUrl = baseUrl,
+                        onPlay = onPlay,
+                        onMediaClick = onMediaClick,
+                    )
+                }
+            }
+        }
+        if (state.content.libraries.isNotEmpty()) item {
+            WebMobileSectionSurface {
+                WebMobileSectionHeader("最近访问的片库", "查看全部片库", onLibraryHub,
+                    leading = { Icon(Icons.Default.History, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) })
+                if (recentLibrary == null) {
+                    Text("打开一个片库后，它会显示在这里。", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+                } else {
+                    TextButton(onClick = onRecentLibrary) { Text(recentLibrary.name) }
                 }
             }
         }
@@ -196,23 +200,47 @@ fun WebMobileHomeScreen(
             }
         }
 
-        WEB_MOBILE_HOME_GENRES.forEach { genre ->
-            val media = state.content.genreShelves[genre].orEmpty()
-            if (media.isNotEmpty()) {
-                item(key = "web-mobile-genre-$genre") {
-                    WebMobilePosterShelf(
-                        title = genre,
-                        items = media,
-                        baseUrl = baseUrl,
-                        onMore = onLibraryClick,
-                        onMediaClick = onMediaClick,
-                    )
+        if (!state.loading && "继续观看" in state.content.unavailableSections) item {
+            WebMobileSectionSurface {
+                HillsState("续播记录暂时无法加载", "其他首页内容不受影响。", "重试", viewModel::refresh)
+            }
+        }
+        if (!state.loading && state.error == null && state.content.isEmpty) {
+            item {
+                if ("最近添加" in state.content.unavailableSections || "片库" in state.content.unavailableSections) {
+                    HillsState("暂时无法加载", "请检查连接后重试。", "重试", viewModel::refresh)
+                } else {
+                    HillsState("暂无内容", "添加媒体后，这里会自动生成你的媒体首页。")
                 }
             }
         }
+    }
+}
 
-        if (!state.loading && state.error == null && state.content.isEmpty) {
-            item { HillsState("暂无内容", "添加媒体后，这里会自动生成你的媒体首页。") }
+@Composable
+private fun WebMobileWelcome(name: String, onPick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    val (tag, line) = when (hour) {
+        in 0..5 -> "午夜限定" to "夜深安静，适合独享一场好梦般的电影"
+        in 6..11 -> "早安放映" to "给今天挑一部想看的好片"
+        in 12..17 -> "午后放映" to "在忙碌之间，留一段光影时光"
+        else -> "晚间放映" to "今晚放松一下，给自己放一场好电影"
+    }
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        color = colors.surface, shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, colors.outlineVariant), shadowElevation = 3.dp) {
+        Column(Modifier.background(Brush.linearGradient(listOf(colors.primaryContainer, colors.surface)))
+            .padding(horizontal = 15.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.LocalFireDepartment, null, Modifier.size(14.dp), tint = colors.secondary)
+                Text(listOf(tag, "Hi, " + name).filterNot { it == "Hi, " }.joinToString("  ·  "), style = MaterialTheme.typography.labelSmall)
+            }
+            Text(line, fontFamily = FontFamily.Serif, fontSize = 16.sp, lineHeight = 22.sp, color = colors.onSurface)
+            FilledTonalButton(onClick = onPick, colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.surface, contentColor = colors.onSurface)) {
+                Icon(Icons.Default.AutoAwesome, null, Modifier.size(15.dp), tint = colors.primary)
+                Spacer(Modifier.width(6.dp)); Text("帮我选一部")
+            }
         }
     }
 }
@@ -220,183 +248,69 @@ fun WebMobileHomeScreen(
 @Composable
 private fun WebMobileHero(
     items: List<MediaCard>,
+    recommendedIds: Set<String>,
     baseUrl: String?,
     onPlay: (String) -> Unit,
-    onRestart: (String) -> Unit,
-    onFavoritesClick: () -> Unit,
+    onMediaClick: (MediaCard) -> Unit,
 ) {
     var index by remember(items.map(MediaCard::resolvedId)) { mutableIntStateOf(0) }
-    var previousIndex by remember { mutableIntStateOf(0) }
-    var dragDistance by remember { mutableStateOf(0f) }
-    val safeIndex = index.coerceIn(0, items.lastIndex)
-    val media = items[safeIndex]
-    val forward = safeIndex >= previousIndex || (previousIndex == items.lastIndex && safeIndex == 0)
-
-    fun selectIndex(next: Int) {
-        previousIndex = safeIndex
-        index = next
-    }
-
-    LaunchedEffect(items.map(MediaCard::resolvedId), safeIndex) {
-        if (items.size <= 1) return@LaunchedEffect
-        delay(WEB_MOBILE_HERO_INTERVAL_MS)
-        selectIndex((safeIndex + 1) % items.size)
-    }
-
+    val selected = index.coerceIn(0, items.lastIndex)
+    val item = items[selected]
+    val colors = MaterialTheme.colorScheme
+    val image = webMobileArtwork(baseUrl, item, preferBackdrop = true)
+    var artFailed by remember(image) { mutableStateOf(false) }
+    val hasArt = image != null && !artFailed
+    val ink = if (hasArt) Color.White else colors.onSurface
+    val height = (LocalConfiguration.current.screenHeightDp * if (hasArt) .48f else .34f).dp
+        .coerceIn(if (hasArt) 300.dp else 232.dp, if (hasArt) 410.dp else 310.dp)
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(500.dp)
-            .pointerInput(items.size, safeIndex) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragDistance = 0f },
-                    onHorizontalDrag = { _, amount -> dragDistance += amount },
+        Modifier.fillMaxWidth().heightIn(min = height)
+            .pointerInput(items.size, selected) {
+                var drag = 0f
+                detectHorizontalDragGestures(onDragStart = { drag = 0f },
+                    onHorizontalDrag = { _, amount -> drag += amount },
                     onDragEnd = {
-                        if (items.size > 1 && dragDistance > WEB_MOBILE_HERO_SWIPE_THRESHOLD) {
-                            selectIndex((safeIndex - 1 + items.size) % items.size)
-                        } else if (items.size > 1 && dragDistance < -WEB_MOBILE_HERO_SWIPE_THRESHOLD) {
-                            selectIndex((safeIndex + 1) % items.size)
+                        if (items.size > 1 && kotlin.math.abs(drag) > WEB_MOBILE_HERO_SWIPE_THRESHOLD.dp.toPx()) {
+                            index = (selected + if (drag < 0) 1 else items.size - 1) % items.size
                         }
-                        dragDistance = 0f
-                    },
-                )
+                    })
             },
-        shape = RoundedCornerShape(0.dp),
-        color = Color(0xFF080B16),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
+        color = colors.surface, shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, colors.outlineVariant), shadowElevation = 3.dp,
     ) {
-        AnimatedContent(
-            targetState = media,
-            transitionSpec = {
-                val direction = if (forward) 1 else -1
-                (fadeIn(tween(NowenMotion.HeroEnterMs)) +
-                    slideInHorizontally(tween(NowenMotion.HeroEnterMs)) { it * direction / 12 }) togetherWith
-                    (fadeOut(tween(NowenMotion.HeroExitMs)) +
-                        slideOutHorizontally(tween(NowenMotion.HeroExitMs)) { -it * direction / 20 })
-            },
-            label = "webMobileHero",
-        ) { item ->
-            val backdrop = resolveImage(baseUrl, item.resolvedBackdrop)
-            val poster = resolveImage(baseUrl, item.resolvedPoster)
-            var backdropFailed by remember(item.resolvedId, backdrop) { mutableStateOf(false) }
-            val posterFallback = backdrop == null || backdropFailed
-            val artwork = if (posterFallback) poster else backdrop
-
-            Box(Modifier.fillMaxSize()) {
-                if (artwork != null) {
-                    AsyncImage(
-                        model = artwork,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        onError = { if (!posterFallback && poster != null) backdropFailed = true },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (posterFallback) Modifier.graphicsLayer {
-                                    scaleX = 1.18f
-                                    scaleY = 1.18f
-                                }.blur(18.dp) else Modifier,
-                            ),
-                    )
-                }
-
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color(0x14050812),
-                                0.28f to Color(0x08050812),
-                                0.50f to Color(0x29070A16),
-                                0.72f to Color(0x8A070A16),
-                                1f to Color(0xF0070A16),
-                            ),
-                        ),
+        Box(Modifier.fillMaxWidth().heightIn(min = height).background(
+            Brush.linearGradient(listOf(colors.primaryContainer, colors.surface, colors.surfaceVariant))
+        )) {
+            if (hasArt) {
+                AsyncImage(image, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop,
+                    onError = { artFailed = true })
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    0f to Color(0x24090A10), .42f to Color(0x1A090A10), 1f to Color(0xFA090A10))))
+            }
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 85.dp, bottom = 15.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Text(if (item.resolvedId in recommendedIds) "为你推荐" else "最近添加",
+                    Modifier.background(if (hasArt) Color(0xA3322864) else colors.primaryContainer, RoundedCornerShape(7.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    color = if (hasArt) Color.White else colors.onPrimaryContainer, style = MaterialTheme.typography.labelSmall)
+                Text(item.displayTitle, color = ink, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val metadata = listOfNotNull(item.year?.toString(), item.genres.substringBefore(',').takeIf { it.isNotBlank() }).joinToString("  ·  ")
+                if (metadata.isNotBlank()) Text(metadata, color = ink.copy(alpha = .82f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                HillsPrimaryAction(
+                    label = when { item.isSeries -> "查看剧集"; item.normalizedProgress > 0f -> "继续播放"; else -> "立即播放" },
+                    onClick = { if (item.isSeries) onMediaClick(item) else onPlay(item.resolvedId) },
+                    modifier = Modifier.width(106.dp),
                 )
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 42.dp),
-                ) {
-                    Text(
-                        item.displayTitle,
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        lineHeight = 31.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (item.originalTitle.isNotBlank() && item.originalTitle != item.displayTitle) {
-                        Spacer(Modifier.height(5.dp))
-                        Text(
-                            item.originalTitle,
-                            color = Color.White.copy(alpha = 0.76f),
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.height(9.dp))
-                    WebMobileHeroMetadata(item)
-
-                    val overview = webMobileHeroOverview(item)
-                    if (overview.isNotBlank()) {
-                        Spacer(Modifier.height(9.dp))
-                        Text(
-                            overview,
-                            color = Color.White.copy(alpha = 0.78f),
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HillsPrimaryAction(
-                            label = if (item.normalizedProgress > 0f) "继续播放" else "立即播放",
-                            icon = Icons.Default.PlayArrow,
-                            onClick = { onPlay(item.resolvedId) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        HillsSecondaryAction(
-                            label = "从头播放",
-                            icon = Icons.Default.Replay,
-                            onClick = { onRestart(item.resolvedId) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    HillsSecondaryAction(
-                        label = "收藏",
-                        icon = Icons.Default.FavoriteBorder,
-                        onClick = onFavoritesClick,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
                 if (items.size > 1) {
-                    Row(
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(Modifier.align(Alignment.CenterHorizontally)) {
                         items.indices.forEach { dot ->
-                            Box(
-                                Modifier
-                                    .width(if (dot == safeIndex) 18.dp else 5.dp)
-                                    .height(5.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (dot == safeIndex) MaterialTheme.colorScheme.primary
-                                        else Color.White.copy(alpha = 0.28f),
-                                    ),
-                            )
+                            HillsPressable(onClick = { index = dot }, modifier = Modifier.size(35.dp)) {
+                                Box(Modifier.align(Alignment.Center).size(if (dot == selected) 16.dp else 6.dp, 6.dp)
+                                    .background(if (hasArt) Color.White.copy(alpha = if (dot == selected) 1f else .45f)
+                                        else colors.primary.copy(alpha = if (dot == selected) 1f else .35f), CircleShape))
+                            }
                         }
                     }
                 }
@@ -406,42 +320,11 @@ private fun WebMobileHero(
 }
 
 @Composable
-private fun WebMobileHeroMetadata(media: MediaCard) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (media.rating > 0) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Star, null, tint = Color(0xFFFFC84A), modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(2.dp))
-                Text("%.1f".format(media.rating), color = Color(0xFFFFC84A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-        media.year?.takeIf { it > 0 }?.let { Text(it.toString(), color = Color.White.copy(alpha = 0.82f), fontSize = 11.sp) }
-        if (media.runtime > 0) Text(webMobileRuntime(media.runtime), color = Color.White.copy(alpha = 0.82f), fontSize = 11.sp)
-        media.resolution.takeIf(String::isNotBlank)?.let { WebMobileHeroChip(it) }
-        media.genres.split(',').map(String::trim).firstOrNull(String::isNotBlank)?.let { WebMobileHeroChip(it) }
-    }
-}
-
-@Composable
-private fun WebMobileHeroChip(label: String) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = Color.Black.copy(alpha = 0.32f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-    ) {
-        Text(label, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp), color = Color.White.copy(alpha = 0.90f), fontSize = 9.sp)
-    }
-}
-
-@Composable
-private fun WebMobileSectionSurface(content: @Composable ColumnScope.() -> Unit) {
+private fun WebMobileSectionSurface(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 14.dp),
         content = content,
     )
 }
@@ -546,7 +429,7 @@ private fun WebMobilePosterShelf(
     onMore: () -> Unit,
     onMediaClick: (MediaCard) -> Unit,
 ) {
-    WebMobileSectionSurface {
+    WebMobileSectionSurface(modifier = Modifier.testTag("nowen-home-shelf-" + title)) {
         WebMobileSectionHeader(title = title, action = "更多", onAction = onMore)
         Spacer(Modifier.height(10.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -617,19 +500,4 @@ private fun threeAcrossWidth(available: Dp): Dp = (available - 20.dp) / 3
 private fun webMobileArtwork(baseUrl: String?, media: MediaCard, preferBackdrop: Boolean): String? {
     val path = if (preferBackdrop) media.resolvedBackdrop ?: media.resolvedPoster else media.resolvedPoster
     return resolveImage(baseUrl, path)
-}
-
-private fun webMobileHeroOverview(media: MediaCard): String = when {
-    media.overview.isNotBlank() -> media.overview
-    media.episodeTitle.isNotBlank() -> media.episodeTitle
-    media.genres.isNotBlank() -> "${media.genres.replace(",", " · ")} · 继续探索这部作品。"
-    else -> "在你的媒体库中继续探索这部作品。"
-}
-
-private fun webMobileRuntime(minutes: Int): String = if (minutes >= 60) {
-    val hours = minutes / 60
-    val rest = minutes % 60
-    if (rest == 0) "${hours}小时" else "${hours}小时${rest}分钟"
-} else {
-    "${minutes}分钟"
 }

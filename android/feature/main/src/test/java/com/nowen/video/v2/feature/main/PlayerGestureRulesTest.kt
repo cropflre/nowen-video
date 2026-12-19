@@ -44,7 +44,9 @@ class PlayerGestureRulesTest {
     fun `speed step follows supported discrete values`() {
         assertEquals(1.5f, neighborPlaybackSpeed(1.25f, 1))
         assertEquals(1f, neighborPlaybackSpeed(1.25f, -1))
-        assertEquals(3f, neighborPlaybackSpeed(2.25f, 1))
+        assertEquals(2.5f, neighborPlaybackSpeed(2.25f, 1))
+        assertEquals(5f, neighborPlaybackSpeed(4f, 1))
+        assertEquals(7f, neighborPlaybackSpeed(6f, 1))
         assertEquals(2f, neighborPlaybackSpeed(2.25f, -1))
         assertEquals(8f, neighborPlaybackSpeed(8f, 1))
         assertEquals(0.5f, neighborPlaybackSpeed(0.5f, -1))
@@ -60,7 +62,7 @@ class PlayerGestureRulesTest {
         val timelineSource = source.substring(timelineStart, timelineEnd)
         assertTrue(
             "播放器时间轴必须避开 Android 导航手势区域",
-            timelineSource.contains(".windowInsetsPadding(WindowInsets.navigationBars)"),
+            timelineSource.contains(".windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))"),
         )
     }
 

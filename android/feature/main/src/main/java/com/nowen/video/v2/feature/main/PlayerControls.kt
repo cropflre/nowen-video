@@ -2,6 +2,17 @@ package com.nowen.video.v2.feature.main
 
 import android.content.res.Configuration
 import android.os.SystemClock
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,7 +49,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -86,10 +97,6 @@ private const val HORIZONTAL_SEEK_RANGE_MS = 60_000L
 private const val DOUBLE_TAP_TIMEOUT_MS = 300L
 private val PLAYER_CONTROL_SIZE = 48.dp
 private val PLAYER_ICON_SIZE = 18.dp
-private val PLAYER_SIDE_GUTTER = 25.dp
-private val PLAYER_TITLE_START = 12.dp
-private val PLAYER_TIME_WIDTH = 96.dp
-private val PLAYER_RAIL_WIDTH = 48.dp
 
 internal fun playerDoubleTapSeekDeltaMs(x: Float, width: Float): Long =
     if (x < width / 2f) -DOUBLE_TAP_SEEK_MS else DOUBLE_TAP_SEEK_MS
@@ -113,7 +120,7 @@ internal fun verticalVolumeDelta(current: Int, deltaY: Float, height: Float, max
 }
 
 @Composable
-private fun rememberPictureInPictureMode(): Boolean {
+internal fun rememberPictureInPictureMode(): Boolean {
     val context = LocalContext.current
     val host = remember(context) { context.findPlaybackPictureInPictureHost() }
     val fallback = remember { MutableStateFlow(false) }
@@ -216,12 +223,13 @@ internal fun PlayerGestureLayer(
 private enum class GestureMode { SEEK, BRIGHTNESS, VOLUME, BOOST }
 
 @Composable
-internal fun NowenPlayerControls(
+fun NowenPlayerControls(
     visible: Boolean,
     title: String,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
+    bufferedPositionMs: Long = 0L,
     seekPreviewMs: Long?,
     playbackSpeed: Float,
     boostingSpeed: Float?,
@@ -242,15 +250,15 @@ internal fun NowenPlayerControls(
     pictureInPictureAvailable: Boolean = false,
     hasPreviousEpisode: Boolean = false,
     onPreviousEpisode: () -> Unit = {},
-    hasAudioTracks: Boolean = true,
+    hasAudioTracks: Boolean = false,
     onAudioClick: () -> Unit = onSettings,
     hasSubtitleTracks: Boolean = false,
+    subtitleActive: Boolean = false,
     onSubtitleClick: () -> Unit = onSettings,
     hasEpisodeList: Boolean = false,
     onEpisodeListClick: () -> Unit = {},
     onSpeedDecrease: () -> Unit = {},
     onSpeedIncrease: () -> Unit = {},
-    episodeLabel: String = title,
     modifier: Modifier = Modifier,
 ) {
     val inPictureInPictureMode = rememberPictureInPictureMode()
@@ -296,11 +304,11 @@ internal fun NowenPlayerControls(
                 )
 
                 PlayerBottomControls(
-                    episodeLabel = episodeLabel,
                     isPlaying = isPlaying,
                     onPlayPause = onPlayPause,
                     positionMs = positionMs,
                     durationMs = durationMs,
+                    bufferedPositionMs = bufferedPositionMs,
                     seekPreviewMs = seekPreviewMs,
                     seekingEnabled = seekingEnabled,
                     landscape = landscape,
@@ -311,6 +319,7 @@ internal fun NowenPlayerControls(
                     hasAudioTracks = hasAudioTracks,
                     onAudioClick = onAudioClick,
                     hasSubtitleTracks = hasSubtitleTracks,
+                    subtitleActive = subtitleActive,
                     onSubtitleClick = onSubtitleClick,
                     hasEpisodeList = hasEpisodeList,
                     onEpisodeListClick = onEpisodeListClick,
@@ -318,27 +327,13 @@ internal fun NowenPlayerControls(
                     onSpeedClick = onSpeedClick,
                     onSpeedDecrease = onSpeedDecrease,
                     onSpeedIncrease = onSpeedIncrease,
+                    onSeekBy = onSeekBy,
                     onSeekFractionChange = onSeekFractionChange,
                     onSeekFinished = onSeekFinished,
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                if (!landscape) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.Center),
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.48f),
-                    ) {
-                        PlayerIconButton(onClick = onPlayPause) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "暂停" else "播放",
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp),
-                            )
-                        }
-                    }
-                }
+
             }
         }
 
@@ -377,34 +372,19 @@ private fun PlayerTopBar(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (landscape) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing))
-            .padding(
-                start = if (landscape) 0.dp else 10.dp,
-                top = if (landscape) 16.dp else 0.dp,
-                end = if (landscape) 0.dp else 10.dp,
-            ),
+        modifier = modifier.fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(horizontal = if (landscape) 12.dp else 6.dp, vertical = 4.dp),
     ) {
-        PlayerIconButton(
-            onClick = onBack,
-            modifier = Modifier.align(Alignment.TopStart),
-        ) {
+        PlayerIconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "退出播放", tint = Color.White, modifier = Modifier.size(PLAYER_ICON_SIZE))
         }
-        if (!landscape) {
-            Text(
-                text = title,
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 80.dp, vertical = 14.dp),
-            )
-        }
+        Text(
+            text = title, color = Color.White, style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.CenterStart).fillMaxWidth()
+                .padding(start = 50.dp, end = if (pictureInPictureAvailable) 146.dp else 100.dp),
+        )
         Row(
             modifier = Modifier.align(Alignment.TopEnd),
             horizontalArrangement = Arrangement.spacedBy(0.dp),
@@ -439,11 +419,11 @@ private fun PlayerTopBar(
 
 @Composable
 private fun PlayerBottomControls(
-    episodeLabel: String,
     isPlaying: Boolean,
     onPlayPause: () -> Unit,
     positionMs: Long,
     durationMs: Long,
+    bufferedPositionMs: Long,
     seekPreviewMs: Long?,
     seekingEnabled: Boolean,
     landscape: Boolean,
@@ -454,6 +434,7 @@ private fun PlayerBottomControls(
     hasAudioTracks: Boolean,
     onAudioClick: () -> Unit,
     hasSubtitleTracks: Boolean,
+    subtitleActive: Boolean,
     onSubtitleClick: () -> Unit,
     hasEpisodeList: Boolean,
     onEpisodeListClick: () -> Unit,
@@ -461,167 +442,126 @@ private fun PlayerBottomControls(
     onSpeedClick: () -> Unit,
     onSpeedDecrease: () -> Unit,
     onSpeedIncrease: () -> Unit,
+    onSeekBy: (Long) -> Unit,
     onSeekFractionChange: (Float) -> Unit,
     onSeekFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val preview = seekPreviewMs ?: positionMs
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.navigationBars),
-    ) {
-        if (landscape) {
-            Text(
-                text = episodeLabel,
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = PLAYER_TITLE_START, bottom = 98.dp),
-            )
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(start = PLAYER_TITLE_START, end = 8.dp, bottom = 44.dp)
-                    .height(48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${formatPlaybackTime(preview)} / ${formatPlaybackTime(durationMs)}",
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    modifier = Modifier.width(PLAYER_TIME_WIDTH),
+    val canSeek = seekingEnabled && durationMs > 0L
+    Box(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (landscape) 15.dp else 10.dp, vertical = 5.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(formatPlaybackTime(preview), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                PlaybackTimeline(
+                    played = timelineFraction(preview, durationMs),
+                    buffered = timelineFraction(bufferedPositionMs, durationMs),
+                    enabled = canSeek,
+                    onChange = onSeekFractionChange,
+                    onFinished = onSeekFinished,
+                    modifier = Modifier.weight(1f).padding(horizontal = 7.dp),
                 )
-                Slider(
-                    value = if (durationMs > 0L) {
-                        (preview.toDouble() / durationMs.toDouble()).coerceIn(0.0, 1.0).toFloat()
-                    } else 0f,
-                    onValueChange = onSeekFractionChange,
-                    onValueChangeFinished = onSeekFinished,
-                    enabled = seekingEnabled && durationMs > 0L,
-                    modifier = Modifier.weight(1f),
-                )
+                Text(formatPlaybackTime(durationMs), color = Color.White.copy(alpha = .75f), style = MaterialTheme.typography.labelSmall)
             }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(start = 0.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FixedPlayerSlot(enabled = hasPreviousEpisode, onClick = onPreviousEpisode) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "上一集", tint = Color.White, modifier = Modifier.size(PLAYER_ICON_SIZE))
-                }
-                FixedPlayerSlot(enabled = true, onClick = onPlayPause) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "暂停" else "播放",
-                        tint = Color.White,
-                        modifier = Modifier.size(PLAYER_ICON_SIZE),
-                    )
-                }
-                FixedPlayerSlot(enabled = hasNextEpisode, onClick = onNextEpisode) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "下一集", tint = Color.White, modifier = Modifier.size(PLAYER_ICON_SIZE))
-                }
-                Spacer(Modifier.weight(1f))
-                FixedPlayerSlot(enabled = hasAudioTracks, onClick = onAudioClick) {
-                    Icon(Icons.Default.QueueMusic, contentDescription = "音频", tint = Color.White, modifier = Modifier.size(PLAYER_ICON_SIZE))
-                }
-                if (hasSubtitleTracks) {
-                    PlayerIconButton(onClick = onSubtitleClick) {
-                        Icon(Icons.Default.Subtitles, contentDescription = "字幕", tint = Color.White, modifier = Modifier.size(PLAYER_ICON_SIZE))
+            val transport: @Composable () -> Unit = {
+                if (landscape && hasPreviousEpisode) {
+                    PlayerIconButton(onClick = onPreviousEpisode) {
+                        Icon(Icons.Default.SkipPrevious, "上一集", Modifier.size(PLAYER_ICON_SIZE), Color.White)
                     }
                 }
-                if (hasEpisodeList) {
-                    PlayerIconButton(onClick = onEpisodeListClick) {
-                        Icon(Icons.Default.FormatListNumbered, contentDescription = "选集", tint = Color.White, modifier = Modifier.size(PLAYER_ICON_SIZE))
-                    }
+                FixedPlayerSlot(enabled = canSeek, onClick = { onSeekBy(-DOUBLE_TAP_SEEK_MS) }) {
+                    Icon(Icons.Default.FastRewind, "后退 10 秒", Modifier.size(PLAYER_ICON_SIZE), Color.White)
                 }
-            }
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 122.dp, end = PLAYER_SIDE_GUTTER)
-                    .width(48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                PlayerIconButton(onClick = onSpeedIncrease) {
-                    Icon(Icons.Default.Add, contentDescription = "提高倍速", tint = Color.White, modifier = Modifier.size(PLAYER_ICON_SIZE))
-                }
-                PlayerIconButton(onClick = onSpeedClick) {
-                    Text(
-                        text = speedDisplayLabel(playbackSpeed).removeSuffix("×"),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                PlayerIconButton(onClick = onSpeedDecrease) {
-                    Icon(Icons.Default.Remove, contentDescription = "降低倍速", tint = Color.White, modifier = Modifier.size(PLAYER_ICON_SIZE))
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth(),
-            ) {
-                Text(
-                    text = episodeLabel,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 2.dp),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${formatPlaybackTime(preview)} / ${formatPlaybackTime(durationMs)}",
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        modifier = Modifier.width(94.dp),
-                    )
-                    Slider(
-                        value = if (durationMs > 0L) {
-                            (preview.toDouble() / durationMs.toDouble()).coerceIn(0.0, 1.0).toFloat()
-                        } else 0f,
-                        onValueChange = onSeekFractionChange,
-                        onValueChangeFinished = onSeekFinished,
-                        enabled = seekingEnabled && durationMs > 0L,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            Surface(
-                modifier = Modifier.align(Alignment.Center),
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.48f),
-            ) {
                 PlayerIconButton(onClick = onPlayPause) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "暂停" else "播放",
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp),
-                    )
+                    Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        if (isPlaying) "暂停" else "播放", Modifier.size(23.dp), Color.White)
+                }
+                FixedPlayerSlot(enabled = canSeek, onClick = { onSeekBy(DOUBLE_TAP_SEEK_MS) }) {
+                    Icon(Icons.Default.FastForward, "前进 10 秒", Modifier.size(PLAYER_ICON_SIZE), Color.White)
+                }
+                if (landscape && hasNextEpisode) {
+                    PlayerIconButton(onClick = onNextEpisode) {
+                        Icon(Icons.Default.SkipNext, "下一集", Modifier.size(PLAYER_ICON_SIZE), Color.White)
+                    }
+                }
+            }
+            val tools: @Composable () -> Unit = {
+                if (hasAudioTracks) PlayerIconButton(onClick = onAudioClick) {
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, "音轨", Modifier.size(PLAYER_ICON_SIZE), Color.White)
+                }
+                if (hasSubtitleTracks) PlayerIconButton(onClick = onSubtitleClick) {
+                    Icon(Icons.Default.Subtitles, "字幕", Modifier.size(PLAYER_ICON_SIZE),
+                        if (subtitleActive) MaterialTheme.colorScheme.primary else Color.White)
+                }
+                if (hasEpisodeList) PlayerIconButton(onClick = onEpisodeListClick) {
+                    Icon(Icons.Default.FormatListNumbered, "选集", Modifier.size(PLAYER_ICON_SIZE), Color.White)
+                }
+                Surface(shape = RoundedCornerShape(13.dp), color = Color.White.copy(alpha = .12f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (landscape) PlayerIconButton(onClick = onSpeedDecrease) {
+                            Icon(Icons.Default.Remove, "降低倍速", Modifier.size(16.dp), Color.White)
+                        }
+                        IconButton(onClick = onSpeedClick, modifier = Modifier.width(62.dp).height(48.dp)
+                            .semantics { contentDescription = "播放速度 " + speedDisplayLabel(playbackSpeed) }) {
+                            Text(speedDisplayLabel(playbackSpeed), color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                        if (landscape) PlayerIconButton(onClick = onSpeedIncrease) {
+                            Icon(Icons.Default.Add, "提高倍速", Modifier.size(16.dp), Color.White)
+                        }
+                    }
+                }
+            }
+            val wide = landscape && LocalConfiguration.current.screenWidthDp >= 600
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                transport()
+                Spacer(Modifier.weight(1f))
+                if (wide) tools()
+                if (!landscape && hasNextEpisode) PlayerIconButton(onClick = onNextEpisode) {
+                    Icon(Icons.Default.SkipNext, "下一集", Modifier.size(PLAYER_ICON_SIZE), Color.White)
+                }
+            }
+            if (!wide) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    if (!landscape && hasPreviousEpisode) PlayerIconButton(onClick = onPreviousEpisode) {
+                        Icon(Icons.Default.SkipPrevious, "上一集", Modifier.size(PLAYER_ICON_SIZE), Color.White)
+                    }
+                    tools()
                 }
             }
         }
+    }
+}
+
+/** Keep the Material slider's hit target and accessibility, and paint a slimmer Web-style timeline. */
+@Composable
+private fun PlaybackTimeline(
+    played: Float,
+    buffered: Float,
+    enabled: Boolean,
+    onChange: (Float) -> Unit,
+    onFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Box(modifier.height(42.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxWidth().height(14.dp).padding(horizontal = 8.dp)) {
+            val y = size.height / 2f
+            fun line(fraction: Float, color: Color) {
+                if (fraction > 0f) drawLine(color, Offset(0f, y), Offset(size.width * fraction, y), 4.dp.toPx(), StrokeCap.Round)
+            }
+            line(1f, Color.White.copy(alpha = .22f))
+            line(maxOf(buffered, played), Color.White.copy(alpha = .44f))
+            line(played, accent)
+            if (enabled) drawCircle(accent, 5.dp.toPx(), Offset(size.width * played, y))
+        }
+        Slider(
+            value = played, onValueChange = onChange, onValueChangeFinished = onFinished, enabled = enabled,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "播放进度" },
+            colors = SliderDefaults.colors(
+                thumbColor = Color.Transparent, activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent,
+                disabledThumbColor = Color.Transparent, disabledActiveTrackColor = Color.Transparent, disabledInactiveTrackColor = Color.Transparent,
+            ),
+        )
     }
 }
 

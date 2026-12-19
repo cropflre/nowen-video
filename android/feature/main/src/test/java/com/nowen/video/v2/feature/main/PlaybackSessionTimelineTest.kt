@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PlaybackSessionTimelineTest {
+    @org.junit.Test
+    fun remuxAndManagedSessionsDoNotSeekToTheResumePositionTwice() {
+        org.junit.Assert.assertEquals(0L, playerLocalStartMs(90_000L, startsAtSourceOffset = true))
+        org.junit.Assert.assertEquals(90_000L, playerLocalStartMs(90_000L, startsAtSourceOffset = false))
+        org.junit.Assert.assertEquals(92_000L, absolutePlaybackPositionMs(90_000L, 2_000L))
+    }
+
     @Test
     fun generationRelativePositionMapsToAbsoluteMediaTimeline() {
         assertEquals(

@@ -219,6 +219,7 @@ func registerCoreAPI(
 
 	api.POST("/stats/playback", handlers.Stats.RecordPlayback)
 	api.GET("/stats/me", handlers.Stats.GetUserStats)
+	api.GET("/stats/most-watched", handlers.Stats.GetMostWatched)
 
 	api.GET("/media/:id/collection", handlers.Collection.GetMediaCollection)
 	api.GET("/collections", handlers.Collection.ListCollections)

@@ -599,6 +599,11 @@ const zhCN: Record<string, string> = {
 
   // ==================== 观影报告 ====================
   'stats.title': '观影报告',
+  'stats.reel': '我的放映室',
+  'stats.subtitle': '把每一次观影，攒成自己的放映履历。',
+  'stats.peakDay': '看得最多的一天',
+  'stats.selectedDay': '选中日期',
+  'stats.rank': '第 {rank} 名',
   'stats.noData': '暂无观影数据',
   'stats.noDataHint': '开始观看影片后，这里将展示您的观影报告',
   'stats.totalWatchTime': '总观看时长',
@@ -614,6 +619,11 @@ const zhCN: Record<string, string> = {
   'stats.last30Days': '最近30天',
   'stats.dailyTrend': '每日观看趋势',
   'stats.topGenres': '最爱类型',
+  'stats.posterView': '海报',
+  'stats.listView': '列表',
+  'stats.pageSummary': '第 {page} / {pages} 页 · 共 {total} 部',
+  'stats.rankingLoadFailed': '没能加载观看排行',
+  'stats.retryRanking': '重试',
   'stats.mostWatched': '看得最多',
 
   // ==================== 管理后台 ====================
@@ -684,6 +694,14 @@ const zhCN: Record<string, string> = {
   'about.ecosystemHint': "了解同系列的笔记、阅读和书签工具。",
   'about.openEcosystem': "探索弄文生态",
   'about.downloads': "客户端下载",
+  'about.community': "社区交流",
+  'about.qqTitle': "QQ 群",
+  'about.qqHint': "扫码加入 Nowen 开发交流群，交流用法、反馈问题。",
+  'about.officialWechatTitle': "微信公众号",
+  'about.officialWechatHint': "微信扫码关注「Nowen 开源实验室」，获取版本更新和教程。",
+  'about.copyGroup': "复制群号",
+  'about.groupCopied': "群号已复制",
+  'about.groupCopyUnavailable': "无法自动复制，可选中上方群号手动复制。",
   'about.support': "赞赏支持",
   'about.supportHint': "如愿意支持项目，可以用对应 App 扫码。点击图片查看原图。",
   'about.wechat': "微信赞赏码",

@@ -103,7 +103,7 @@ fun CollectionsScreen(
                 ) {
                         AsyncImage(
                             model = collectionPosterUrl(session.activeServer?.baseUrl, collection.id),
-                            contentDescription = collection.name,
+                            contentDescription = collection.displayName(!LocalIsEnglish.current),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .width(76.dp)
@@ -113,7 +113,7 @@ fun CollectionsScreen(
                         )
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(collection.name, style = MaterialTheme.typography.titleLarge)
+                            Text(collection.displayName(!LocalIsEnglish.current), style = MaterialTheme.typography.titleLarge)
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 listOfNotNull(
@@ -196,7 +196,7 @@ fun CollectionDetailScreen(
                     ) {
                             AsyncImage(
                                 model = collectionPosterUrl(session.activeServer?.baseUrl, detail.collection.id),
-                                contentDescription = detail.collection.name,
+                                contentDescription = detail.collection.displayName(!LocalIsEnglish.current),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .width(112.dp)
@@ -206,7 +206,7 @@ fun CollectionDetailScreen(
                             )
                             Spacer(Modifier.width(18.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(detail.collection.name, style = MaterialTheme.typography.headlineSmall)
+                                Text(detail.collection.displayName(!LocalIsEnglish.current), style = MaterialTheme.typography.headlineSmall)
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     listOfNotNull(

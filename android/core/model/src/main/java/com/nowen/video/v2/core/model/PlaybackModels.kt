@@ -165,8 +165,15 @@ data class SubtitleTrack(
         }
 }
 
-@Serializable
 data class SubtitleTracksResponse(
     val embedded: List<SubtitleTrack> = emptyList(),
     val external: List<SubtitleTrack> = emptyList(),
 )
+
+@Serializable
+data class SubtitleTracksPayload(
+    val embedded: List<SubtitleTrack>? = null,
+    val external: List<SubtitleTrack>? = null,
+) {
+    fun normalized() = SubtitleTracksResponse(embedded.orEmpty(), external.orEmpty())
+}

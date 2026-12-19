@@ -34,4 +34,21 @@ class PlaybackDiagnosticsTest {
         assertEquals("兼容转码", playbackMethodLabel("transcode"))
         assertEquals("自动选择", playbackMethodLabel("unknown"))
     }
+    @Test
+    fun directSourceNeverEntersTranscodeFallback() {
+        val direct = PlaybackDiagnostics(method = "direct", fallbackMethod = "transcode", fallbackUrl = "https://local/hls")
+        assertEquals(DirectSourceRecovery.RetrySameSource, directSourceRecovery(direct, "https://local/stream", 2002, false))
+        assertEquals(DirectSourceRecovery.ShowFailure, directSourceRecovery(direct, "https://local/stream", 2002, true))
+        assertEquals(DirectSourceRecovery.ShowFailure, directSourceRecovery(direct, "https://local/stream", 4003, false))
+        assertEquals(DirectSourceRecovery.ShowFailure, directSourceRecovery(PlaybackDiagnostics(), "https://local/api/stream/a/direct?x=1", 2004, false))
+        assertEquals(DirectSourceRecovery.NotDirect, directSourceRecovery(PlaybackDiagnostics(method = "remux"), "https://local/remux", 2002, false))
+    }
+
+    @Test
+    fun progressAndBufferFractionsStayWithinTrack() {
+        assertEquals(0.4f, timelineFraction(400, 1000))
+        assertEquals(1f, timelineFraction(1100, 1000))
+        assertEquals(0f, timelineFraction(-50, 1000))
+        assertEquals(0f, timelineFraction(10, 0))
+    }
 }

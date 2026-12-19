@@ -452,6 +452,7 @@ func main() {
 		// 播放统计
 		api.POST("/stats/playback", handlers.Stats.RecordPlayback)
 		api.GET("/stats/me", handlers.Stats.GetUserStats)
+		api.GET("/stats/most-watched", handlers.Stats.GetMostWatched)
 
 		// ==================== V2: 音乐库 ====================
 		api.GET("/music/tracks", handlers.Music.ListTracks)

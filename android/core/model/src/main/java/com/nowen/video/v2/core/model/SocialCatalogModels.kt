@@ -46,7 +46,11 @@ data class MovieCollection(
     @SerialName("file_count") val fileCount: Int = 0,
     @SerialName("auto_matched") val autoMatched: Boolean = true,
     @SerialName("year_range") val yearRange: String = "",
-)
+    @SerialName("name_zh") val nameZh: String? = null,
+) {
+    fun displayName(preferChinese: Boolean): String =
+        if (preferChinese) nameZh?.trim()?.takeIf(String::isNotBlank) ?: name else name
+}
 
 @Serializable
 data class CollectionMediaItem(

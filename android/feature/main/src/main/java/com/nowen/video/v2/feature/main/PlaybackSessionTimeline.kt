@@ -20,3 +20,8 @@ internal fun clampRemuxStartMs(targetMs: Long, durationMs: Long): Long {
     // FFmpeg needs frames after the start position to produce a playable stream.
     return targetMs.coerceIn(0L, (durationMs - 1_000L).coerceAtLeast(0L))
 }
+
+
+// Remux URLs and managed sessions already start at the requested source offset.
+internal fun playerLocalStartMs(resumePositionMs: Long, startsAtSourceOffset: Boolean): Long =
+    if (startsAtSourceOffset) 0L else resumePositionMs.coerceAtLeast(0L)

@@ -120,6 +120,7 @@ func TestLibraryAccessForNonChild(t *testing.T) {
 		"/persons/:id/media":          h.Media.GetPersonMedia,
 		"/persons/:id":                h.Media.GetPersonDetail,
 		"/stats/me":                   h.Stats.GetUserStats,
+		"/stats/most-watched":         h.Stats.GetMostWatched,
 	} {
 		api.GET(path, handler)
 	}
@@ -173,6 +174,32 @@ func TestLibraryAccessForNonChild(t *testing.T) {
 			}
 		})
 	}
+	t.Run("watch ranking paginates only visible titles and aggregates series", func(t *testing.T) {
+		for _, id := range []string{"one", "three", "hidden-two"} {
+			create(&model.PlaybackStats{UserID: viewer.ID, MediaID: id, WatchMinutes: 2})
+		}
+		for _, tc := range []struct {
+			query, want, page string
+		}{
+			{"?page=1&size=1", "Public show", "1"},
+			{"?page=2&size=1", "Public film", "2"},
+			{"?page=99&size=1", "Public film", "2"},
+		} {
+			resp := performChildRequest(t, r, "GET", "/api/stats/most-watched"+tc.query, token, "")
+			body := resp.Body.String()
+			if resp.Code != http.StatusOK || !strings.Contains(body, tc.want) || !strings.Contains(body, `"total":2`) ||
+				!strings.Contains(body, `"page":`+tc.page) || strings.Contains(body, "Hidden") {
+				t.Fatalf("unexpected ranking for %s: %d %s", tc.query, resp.Code, body)
+			}
+			if resp.Header().Get("Cache-Control") != "private, no-store" {
+				t.Fatal("ranking response is cacheable")
+			}
+		}
+		resp := performChildRequest(t, r, "GET", "/api/stats/most-watched?size=49", token, "")
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("oversized page accepted: %d", resp.Code)
+		}
+	})
 	for _, path := range []string{"/series/hidden-show", "/series/hidden-show/seasons", "/series/hidden-show/seasons/1", "/series/hidden-show/next", "/series/hidden-show/poster", "/media/hidden-ep", "/media/hidden-parent", "/recommend/similar/hidden-film", "/collections/hidden-group", "/media/mixed?library_id=private", "/series?library_id=private"} {
 		resp := performChildRequest(t, r, "GET", "/api"+path, token, "")
 		if resp.Code != http.StatusForbidden && resp.Code != http.StatusNotFound {

@@ -176,6 +176,7 @@ fun OfflinePlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val player = remember(mediaId) { ExoPlayer.Builder(context).build() }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showSpeedPicker by rememberSaveable { mutableStateOf(false) }
     var controlsVisible by rememberSaveable(mediaId) { mutableStateOf(false) }
     var controlsEpoch by remember(mediaId) { mutableStateOf(0) }
     var displayPositionMs by remember(mediaId) { mutableStateOf(0L) }
@@ -427,8 +428,8 @@ fun OfflinePlayerScreen(
                     },
                     onSeekFinished = { seekToAbsolute(seekPreviewMs ?: displayPositionMs) },
                     onSpeedClick = {
-                        showSettings = true
-                        controlsVisible = false
+                        showSpeedPicker = true
+                        revealControls()
                     },
                     onSpeedDecrease = {
                         viewModel.setPlaybackSpeed(neighborPlaybackSpeed(playerPreferences.playbackSpeed, -1))
@@ -438,7 +439,6 @@ fun OfflinePlayerScreen(
                         viewModel.setPlaybackSpeed(neighborPlaybackSpeed(playerPreferences.playbackSpeed, 1))
                         revealControls()
                     },
-                    episodeLabel = playerEpisodeLabel(state.title),
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -477,6 +477,13 @@ fun OfflinePlayerScreen(
         }
     }
 
+    if (showSpeedPicker) {
+        NowenSpeedPicker(
+            speed = playerPreferences.playbackSpeed,
+            onChange = { viewModel.setPlaybackSpeed(it); revealControls() },
+            onDismiss = { showSpeedPicker = false; revealControls() },
+        )
+    }
     if (showSettings) {
         PlayerSettingsSheet(
             onDismiss = {

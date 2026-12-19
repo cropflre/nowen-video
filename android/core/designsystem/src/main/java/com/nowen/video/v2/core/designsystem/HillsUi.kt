@@ -4,6 +4,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.selectable
@@ -51,6 +54,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -72,10 +77,10 @@ import androidx.compose.ui.layout.ContentScale
 object HillsMetrics {
     val gutter = 20.dp
     val sectionGap = 28.dp
-    val dockHeight = 64.dp
+    val dockHeight = 66.dp
     val dockBottomGap = 10.dp
-    val imageRadius = 10.dp
-    val panelRadius = 12.dp
+    val imageRadius = 14.dp
+    val panelRadius = 16.dp
     val controlHeight = 48.dp
 }
 
@@ -87,7 +92,7 @@ fun HillsScreen(
 ) {
     Column(
         modifier.fillMaxSize()
-            .background(NowenColors.NightBackground)
+            .nowenAtmosphere()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         top?.let {
@@ -95,7 +100,7 @@ fun HillsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .background(NowenColors.NightBackground.copy(alpha = 0.96f)),
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = .94f)),
             ) { it() }
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -125,21 +130,21 @@ fun HillsTopBar(
                 role = Role.Button,
                 modifier = Modifier.size(NowenMobileMetrics.TouchTarget).clip(CircleShape),
             ) {
-                Icon(navigationIcon, contentDescription = "返回", tint = Color(0xFFF2F4FA), modifier = Modifier.align(Alignment.Center))
+                Icon(navigationIcon, contentDescription = "返回", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.align(Alignment.Center))
             }
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
                 title,
-                color = Color(0xFFF2F4FA),
+                color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, color = Color(0xFFB6BCC8), style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         actions()
@@ -159,8 +164,8 @@ fun HillsState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, color = Color(0xFFF2F4FA), style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
-        Text(message, color = Color(0xFFB6BCC8), style = androidx.compose.material3.MaterialTheme.typography.bodyLarge)
+        Text(title, color = MaterialTheme.colorScheme.onSurface, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
+        Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = androidx.compose.material3.MaterialTheme.typography.bodyLarge)
         if (actionLabel != null && onAction != null) {
             HillsPrimaryAction(actionLabel, onClick = onAction)
         }
@@ -173,10 +178,15 @@ fun HillsPrimaryAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    containerColor: Color = NowenColors.Brand,
+    containerColor: Color = Color.Unspecified,
     contentColor: Color = Color.White,
     enabled: Boolean = true,
 ) {
+    val fill = if (containerColor == Color.Unspecified) {
+        Brush.linearGradient(listOf(NowenColors.Brand, NowenColors.ActionEnd).map { it.copy(alpha = if (enabled) 1f else .42f) })
+    } else {
+        SolidColor(if (enabled) containerColor else containerColor.copy(alpha = .42f))
+    }
     HillsPressable(
         onClick = onClick,
         enabled = enabled,
@@ -184,7 +194,7 @@ fun HillsPrimaryAction(
         modifier = modifier
             .heightIn(min = HillsMetrics.controlHeight)
             .clip(RoundedCornerShape(18.dp))
-            .background(if (enabled) containerColor else containerColor.copy(alpha = 0.42f)),
+            .background(fill),
     ) {
         val resolvedContentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.62f)
         Row(
@@ -215,19 +225,19 @@ fun HillsSecondaryAction(
         modifier = modifier
             .heightIn(min = HillsMetrics.controlHeight)
             .clip(RoundedCornerShape(16.dp))
-            .background(NowenColors.NightRaised),
+            .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Row(
             Modifier.align(Alignment.Center).padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = Color(0xFFB6BCC8))
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(8.dp))
             }
             Text(
                 label,
-                color = if (enabled) Color(0xFFD6DBE6) else Color(0xFF737987),
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .55f),
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
             )
@@ -245,7 +255,7 @@ fun HillsToggle(
     val trackColor by animateColorAsState(
         targetValue = when {
             !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-            checked -> NowenColors.Brand
+            checked -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
         },
         animationSpec = tween(NowenMotion.ContentEnterMs),
@@ -360,7 +370,7 @@ fun HillsDiscreteDragRail(
             options.forEachIndexed { itemIndex, (_, label) ->
                 Text(
                     text = label,
-                    color = if (itemIndex == index) Color(0xFF8397CE) else Color(0xFFB6BCC8),
+                    color = if (itemIndex == index) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (itemIndex == index) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
@@ -373,7 +383,7 @@ fun HillsDiscreteDragRail(
                     .fillMaxWidth()
                     .height(3.dp)
                     .align(Alignment.Center)
-                    .background(Color(0xFF39404D)),
+                    .background(MaterialTheme.colorScheme.outlineVariant),
             )
             Box(
                 modifier = Modifier
@@ -386,7 +396,7 @@ fun HillsDiscreteDragRail(
                             y = 0,
                         )
                     }
-                    .background(Color(0xFF8397CE), CircleShape),
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
             )
         }
     }
@@ -406,7 +416,7 @@ fun HillsChoiceRail(
         options.forEach { (key, label) ->
             val active = key == selected
             val textColor by animateColorAsState(
-                targetValue = if (active) Color(0xFF8397CE) else Color(0xFFB6BCC8),
+                targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 animationSpec = tween(NowenMotion.ContentEnterMs),
                 label = "rail_selection",
             )
@@ -437,23 +447,38 @@ fun HillsTextField(
     singleLine: Boolean = true,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    leadingIcon: ImageVector? = null,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(HillsMetrics.panelRadius)
     BasicTextField(
         value = value,
+        interactionSource = interaction,
+        cursorBrush = SolidColor(scheme.primary),
         onValueChange = onValueChange,
         singleLine = singleLine,
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
-        textStyle = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(color = Color(0xFFF2F4FA)),
+        textStyle = androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(HillsMetrics.panelRadius))
-            .background(NowenColors.NightRaised)
+            .heightIn(min = HillsMetrics.controlHeight)
+            .clip(shape)
+            .background(scheme.surfaceVariant)
+            .border(1.dp, if (focused) scheme.primary else scheme.outlineVariant, shape)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         decorationBox = { inner ->
-            Box {
-                if (value.isBlank()) Text(placeholder, color = Color(0xFF98A0B0))
-                inner()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (leadingIcon != null) {
+                    Icon(leadingIcon, null, tint = scheme.primary, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(10.dp))
+                }
+                Box(Modifier.weight(1f)) {
+                    if (value.isBlank()) Text(placeholder, color = scheme.onSurfaceVariant)
+                    inner()
+                }
             }
         },
     )
@@ -475,7 +500,7 @@ fun HillsPoster(
                     .fillMaxWidth()
                     .aspectRatio(2f / 3f)
                     .clip(RoundedCornerShape(HillsMetrics.imageRadius))
-                    .background(NowenColors.NightRaised),
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 AsyncImage(
                     model = imageUrl,
@@ -489,26 +514,28 @@ fun HillsPoster(
                             .align(Alignment.BottomStart)
                             .fillMaxWidth(progress.coerceIn(0f, 1f))
                             .height(3.dp)
-                            .background(Color(0xFF8397CE)),
+                            .background(MaterialTheme.colorScheme.primary),
                     )
                 }
             }
         }
         Spacer(Modifier.height(7.dp))
-        Text(title, color = Color(0xFFF2F4FA), maxLines = 1, overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-        if (!subtitle.isNullOrBlank()) Text(subtitle, color = Color(0xFF98A0B0), maxLines = 1, overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+        Text(title, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+        if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
 fun HillsBottomDock(content: @Composable RowScope.() -> Unit) {
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = HillsMetrics.gutter, vertical = HillsMetrics.dockBottomGap)) {
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = HillsMetrics.dockBottomGap)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(HillsMetrics.dockHeight)
-                .clip(RoundedCornerShape(32.dp))
-                .background(NowenColors.NightSurface)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceVariant)))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
+                .selectableGroup()
                 .padding(7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,

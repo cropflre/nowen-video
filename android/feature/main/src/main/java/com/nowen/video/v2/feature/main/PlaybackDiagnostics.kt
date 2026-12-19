@@ -14,6 +14,9 @@ data class PlaybackDiagnostics(
     val fallbackAvailable: Boolean
         get() = fallbackUrl.isNotBlank() && !usingFallback
 
+    val isDirect: Boolean
+        get() = method.equals("direct", ignoreCase = true)
+
     val isRemux: Boolean
         get() = method.equals("remux", ignoreCase = true) || method.equals("smart_remux", ignoreCase = true)
 }
@@ -38,3 +41,28 @@ internal fun shouldAttemptPlaybackFallback(
     // These are the failures a server-provided transcode fallback can reasonably recover from.
     return errorCode in 2_000..4_999
 }
+
+/** Direct-source failures never request another rendition or switch playback modes. */
+internal enum class DirectSourceRecovery { NotDirect, RetrySameSource, ShowFailure }
+
+internal fun directSourceRecovery(
+    diagnostics: PlaybackDiagnostics,
+    url: String,
+    errorCode: Int,
+    autoRetryUsed: Boolean,
+): DirectSourceRecovery {
+    val directPath = url.substringBefore('?').substringBefore('#').trimEnd('/').endsWith("/direct", ignoreCase = true)
+    if (!diagnostics.isDirect && !directPath) return DirectSourceRecovery.NotDirect
+    if (!autoRetryUsed && errorCode in 2000..2002) return DirectSourceRecovery.RetrySameSource
+    return DirectSourceRecovery.ShowFailure
+}
+
+internal fun directSourceErrorMessage(errorCode: Int): String = when (errorCode) {
+    2000, 2001, 2002 -> "网络连接中断或超时。可以从刚才的位置重试直接播放。"
+    2004, 2005, 2006 -> "原片地址不可用或当前账号没有播放权限。"
+    in 3000..4999 -> "设备暂时无法解析或解码原片，未自动切换转码。"
+    else -> "直接播放失败，未自动切换转码。"
+}
+
+internal fun timelineFraction(timeMs: Long, durationMs: Long): Float =
+    if (durationMs > 0L) (timeMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat() else 0f

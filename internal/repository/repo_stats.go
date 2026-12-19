@@ -192,17 +192,18 @@ func (r *PlaybackStatsRepo) GetMediaStats(mediaID string) (totalMinutes float64,
 // 避免显示为单集的文件名；同一部电视剧的所有集的观看时长会累加到一起。
 // 返回字段中的 media_type 为 'series'（电视剧）或 'movie'（电影），便于前端选择正确的海报接口。
 func (r *PlaybackStatsRepo) GetMostWatchedMedia(userID string, limit int) ([]map[string]interface{}, error) {
-	var results []map[string]interface{}
-	// 使用子查询先计算出聚合维度（media_id/title/poster_path/media_type），
-	// 外层再按这些别名进行 GROUP BY，避免 SQLite 在 GROUP BY 时因 m.title 与 s.title
-	// 同名而报 "ambiguous column name: title" 的错误。
-	err := r.db.Raw(`
-		SELECT media_id, title, poster_path, media_type, SUM(watch_minutes) as total_minutes
+	return r.mostWatchedRows(r.db, userID, limit, 0)
+}
+
+func (r *PlaybackStatsRepo) mostWatchedGroups(db *gorm.DB, userID string) *gorm.DB {
+	// Group the permission-filtered media by the same identity used in the report.
+	return db.Raw(`
+		SELECT media_id, MAX(title) AS title, MAX(poster_path) AS poster_path, media_type, SUM(watch_minutes) AS total_minutes
 		FROM (
 			SELECT
 				CASE WHEN m.media_type = 'episode' AND m.series_id != '' THEN m.series_id ELSE ps.media_id END AS media_id,
-				CASE WHEN m.media_type = 'episode' AND s.title != '' THEN s.title ELSE m.title END AS title,
-				CASE WHEN m.media_type = 'episode' AND s.poster_path != '' THEN s.poster_path ELSE m.poster_path END AS poster_path,
+				CASE WHEN m.media_type = 'episode' AND COALESCE(s.title, '') != '' THEN s.title ELSE m.title END AS title,
+				CASE WHEN m.media_type = 'episode' THEN COALESCE(s.poster_path, '') ELSE m.poster_path END AS poster_path,
 				CASE WHEN m.media_type = 'episode' AND m.series_id != '' THEN 'series' ELSE 'movie' END AS media_type,
 				ps.watch_minutes AS watch_minutes
 			FROM playback_stats ps
@@ -210,9 +211,30 @@ func (r *PlaybackStatsRepo) GetMostWatchedMedia(userID string, limit int) ([]map
 			LEFT JOIN series s ON m.series_id = s.id AND s.deleted_at IS NULL
 			WHERE ps.user_id = ?
 		) t
-		GROUP BY media_id, title, poster_path, media_type
-		ORDER BY total_minutes DESC
-		LIMIT ?
-	`, r.statsMedia(), userID, limit).Scan(&results).Error
-	return results, err
+		GROUP BY media_id, media_type
+	`, r.statsMedia(), userID)
+}
+
+func (r *PlaybackStatsRepo) mostWatchedRows(db *gorm.DB, userID string, limit, offset int) ([]map[string]interface{}, error) {
+	rows := make([]map[string]interface{}, 0)
+	err := db.Raw(`SELECT * FROM (?) ranked
+		ORDER BY total_minutes DESC, media_type ASC, media_id ASC LIMIT ? OFFSET ?
+	`, r.mostWatchedGroups(db, userID), limit, offset).Scan(&rows).Error
+	return rows, err
+}
+
+// GetMostWatchedPage returns the actual grouped total and a stable page from the same read snapshot.
+func (r *PlaybackStatsRepo) GetMostWatchedPage(userID string, page, size int) (rows []map[string]interface{}, total int64, actualPage int, err error) {
+	size = max(1, min(size, 48))
+	err = r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Raw("SELECT COUNT(*) FROM (?) ranked", r.mostWatchedGroups(tx, userID)).Scan(&total).Error; err != nil {
+			return err
+		}
+		lastPage := max(1, (total+int64(size)-1)/int64(size))
+		actualPage = int(max(1, min(int64(page), lastPage)))
+		var err error
+		rows, err = r.mostWatchedRows(tx, userID, size, (actualPage-1)*size)
+		return err
+	})
+	return
 }

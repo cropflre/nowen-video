@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, m, useReducedMotion } from 'framer-motion'
 import { ArrowUp, Clock, FolderKanban, ListVideo, Moon, Settings, Sparkles, Sun, X } from 'lucide-react'
@@ -50,6 +50,32 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
   const { theme, toggleTheme } = useThemeStore()
   const prefersReducedMotion = useReducedMotion()
   const [menuOpen, setMenuOpen] = useState(false)
+  const menuId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  const haptic = () => {
+    if (!prefersReducedMotion) triggerHaptic()
+  }
+
+  const dismissMenu = (restoreFocus = false) => {
+    setMenuOpen(false)
+    if (restoreFocus) triggerRef.current?.focus()
+  }
+
+  const handleMenuKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    const focused = items.indexOf(document.activeElement as HTMLButtonElement)
+    const last = items.length - 1
+    const index = event.key === 'ArrowDown' ? (focused + 1) % items.length
+      : event.key === 'ArrowUp' ? (focused <= 0 ? last : focused - 1)
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? last
+      : -1
+    if (index < 0) return
+    event.preventDefault()
+    items[index]?.focus()
+  }
 
   useEffect(() => {
     setMenuOpen(false)
@@ -57,8 +83,15 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
 
   useEffect(() => {
     if (!menuOpen) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false)
+    const firstAction = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+    // When invoked by keyboard, hand focus to the menu without forcing focus on touch.
+    if (triggerRef.current?.matches(':focus-visible')) firstAction?.focus()
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMenuOpen(false)
+        triggerRef.current?.focus()
+      }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
@@ -76,9 +109,9 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
       icon: isDark ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />,
       tone: 'warm',
       onSelect: (event) => {
-        triggerHaptic()
+        haptic()
         toggleTheme({ x: event.clientX, y: event.clientY })
-        setMenuOpen(false)
+        dismissMenu(event.detail === 0)
       },
     },
     {
@@ -88,7 +121,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
       icon: <Clock size={18} aria-hidden="true" />,
       tone: 'accent',
       onSelect: () => {
-        triggerHaptic()
+        haptic()
         setMenuOpen(false)
         navigate('/history')
       },
@@ -102,7 +135,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
             icon: <ListVideo size={18} aria-hidden="true" />,
             tone: 'playful' as const,
             onSelect: () => {
-              triggerHaptic()
+              haptic()
               setMenuOpen(false)
               navigate('/playlists')
             },
@@ -114,7 +147,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
             icon: <FolderKanban size={18} aria-hidden="true" />,
             tone: 'primary' as const,
             onSelect: () => {
-              triggerHaptic()
+              haptic()
               setMenuOpen(false)
               navigate('/collections')
             },
@@ -128,7 +161,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
       icon: <Settings size={18} aria-hidden="true" />,
       tone: 'primary',
       onSelect: () => {
-        triggerHaptic()
+        haptic()
         setMenuOpen(false)
         openSettings(defaultPersonalSection)
       },
@@ -139,9 +172,9 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
       subtitle: '轻快滑回页面最上方',
       icon: <ArrowUp size={18} aria-hidden="true" />,
       tone: 'accent',
-      onSelect: () => {
-        triggerHaptic()
-        setMenuOpen(false)
+      onSelect: (event) => {
+        haptic()
+        dismissMenu(event.detail === 0)
         const scroller = document.getElementById('main-scroll-container')
         scroller?.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' })
       },
@@ -160,12 +193,15 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
               className="nv-mobile-orb-backdrop"
-              onClick={() => setMenuOpen(false)}
+              onClick={() => dismissMenu()}
               aria-hidden="true"
             />
             <m.div
               key="mobile-orb-sheet"
+              id={menuId}
+              ref={menuRef}
               role="menu"
+              onKeyDown={handleMenuKeys}
               aria-label="移动端快捷能量菜单"
               initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -210,7 +246,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
               key={item.to}
               to={item.to}
               end={item.end}
-              onClick={() => triggerHaptic()}
+              onClick={haptic}
               className={({ isActive }) => clsx(
                 'nv-mobile-nav-item',
                 (isActive || forceActive) && 'active',
@@ -225,7 +261,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
                   <>
                     {active && (
                       <m.span
-                        layoutId="nowen-mobile-active-pill"
+                        layoutId={prefersReducedMotion ? undefined : 'nowen-mobile-active-pill'}
                         className="nv-mobile-nav-pill"
                         transition={prefersReducedMotion ? { duration: 0.01 } : nowenMotion.liquidCapsule}
                         aria-hidden="true"
@@ -233,6 +269,7 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
                     )}
                     <span className="nv-mobile-nav-icon">{item.icon}</span>
                     <span className="nv-mobile-nav-label">{item.label}</span>
+                    {active && <span className="nv-mobile-nav-signal" aria-hidden="true" />}
                   </>
                 )
               }}
@@ -241,14 +278,17 @@ export function BottomNavigation({ items, className }: BottomNavigationProps) {
         })}
 
         <button
+          ref={triggerRef}
           type="button"
           className={clsx('nv-mobile-orb-trigger', menuOpen && 'is-open')}
           onClick={() => {
-            triggerHaptic()
+            haptic()
             setMenuOpen((prev) => !prev)
           }}
           aria-label={menuOpen ? '收起快捷菜单' : '展开快捷菜单'}
           aria-expanded={menuOpen}
+          aria-haspopup="menu"
+          aria-controls={menuOpen ? menuId : undefined}
           title={menuOpen ? '收起快捷菜单' : '快捷能量球'}
         >
           {menuOpen ? <X size={18} aria-hidden="true" /> : <Sparkles size={18} aria-hidden="true" />}

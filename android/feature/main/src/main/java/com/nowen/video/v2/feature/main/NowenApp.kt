@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
@@ -12,6 +13,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -58,9 +63,18 @@ fun NowenApp(viewModel: AppViewModel = hiltViewModel()) {
     val session by viewModel.session.collectAsState()
     val preferences by viewModel.playerPreferences.collectAsState()
     val isEnglish = resolveIsEnglish(preferences.appLanguage)
+    val context = LocalContext.current
+    val appearance = remember(context) { context.getSharedPreferences("nowen_mobile_appearance", 0) }
+    var chosenTheme by remember(appearance) { mutableStateOf(appearance.getString("theme", null)) }
+    val dark = chosenTheme?.let { it == "dark" } ?: isSystemInDarkTheme()
+    val toggleTheme = {
+        val next = if (dark) "light" else "dark"
+        chosenTheme = next
+        appearance.edit().putString("theme", next).apply()
+    }
 
     CompositionLocalProvider(LocalIsEnglish provides isEnglish) {
-    NowenTheme {
+    NowenTheme(darkTheme = dark) {
         AnimatedContent(
             targetState = when {
                 !session.initialized -> RootDestination.Loading
@@ -86,7 +100,7 @@ fun NowenApp(viewModel: AppViewModel = hiltViewModel()) {
                     LoginScreen()
                 }
                 RootDestination.Password -> ForcePasswordScreen()
-                RootDestination.Main -> MainShell()
+                RootDestination.Main -> MainShell(dark = dark, onToggleTheme = toggleTheme)
             }
         }
     }

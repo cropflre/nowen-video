@@ -548,6 +548,11 @@ const enUS: Record<string, string> = {
 
   // ==================== Stats ====================
   'stats.title': 'Watch Report',
+  'stats.reel': 'My screening room',
+  'stats.subtitle': 'A little highlight reel of what you watch and love.',
+  'stats.peakDay': 'Most-watched day',
+  'stats.selectedDay': 'Selected date',
+  'stats.rank': 'Rank {rank}',
   'stats.noData': 'No watch data',
   'stats.noDataHint': 'Your watch report will appear here after you start watching',
   'stats.totalWatchTime': 'Total Watch Time',
@@ -563,6 +568,11 @@ const enUS: Record<string, string> = {
   'stats.last30Days': 'Last 30 days',
   'stats.dailyTrend': 'Daily Watch Trend',
   'stats.topGenres': 'Top Genres',
+  'stats.posterView': 'Posters',
+  'stats.listView': 'List',
+  'stats.pageSummary': 'Page {page} of {pages} · {total} titles',
+  'stats.rankingLoadFailed': 'Could not load the watch ranking',
+  'stats.retryRanking': 'Retry',
   'stats.mostWatched': 'Most Watched',
 
   // ==================== Admin (extra) ====================
@@ -633,6 +643,14 @@ const enUS: Record<string, string> = {
   'about.ecosystemHint': "Discover companion tools for notes, reading, and bookmarks.",
   'about.openEcosystem': "Explore the Nowen ecosystem",
   'about.downloads': "Client downloads",
+  'about.community': "Community",
+  'about.qqTitle': "QQ group",
+  'about.qqHint': "Scan to join the Nowen community, share tips, or report issues.",
+  'about.officialWechatTitle': "WeChat Official Account",
+  'about.officialWechatHint': "Follow Nowen Open Source Lab on WeChat for updates and tutorials.",
+  'about.copyGroup': "Copy group number",
+  'about.groupCopied': "Group number copied",
+  'about.groupCopyUnavailable': "Automatic copy is unavailable. Select the group number to copy it.",
   'about.support': "Support the project",
   'about.supportHint': "If you’d like to contribute, scan a code in the matching app. Open the image to view it full size.",
   'about.wechat': "WeChat support code",

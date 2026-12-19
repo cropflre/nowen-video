@@ -38,14 +38,14 @@ data class RecommendedMediaCard(
 )
 
 /**
- * Android 首页直接复刻 Web 移动端信息架构：Hero、续播、推荐、最近添加与分类货架。
+ * Android 首页直接复刻 Web 移动端信息架构：迎宾、续播、精选、最近访问片库与最近添加。
  * 每个分区允许独立失败，避免某一个接口异常导致整个首页空白。
  */
 data class MobileWebHomeContent(
     val recommendations: List<MediaCard> = emptyList(),
     val continueWatching: List<MediaCard> = emptyList(),
     val recent: List<MediaCard> = emptyList(),
-    val genreShelves: Map<String, List<MediaCard>> = emptyMap(),
+    val libraries: List<LibrarySummary> = emptyList(),
     val unavailableSections: Set<String> = emptySet(),
 ) {
     val heroItems: List<MediaCard>

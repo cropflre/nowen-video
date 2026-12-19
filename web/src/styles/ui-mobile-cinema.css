@@ -1,0 +1,256 @@
+/* Mobile-only NOWEN surfaces. Preserve desktop and keep the player separate. */
+@media (max-width: 47.999rem),
+       (max-width: 60rem) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .nv-navigation-shell {
+    --nv-mobile-tint: color-mix(in srgb, var(--color-primary) 12%, var(--color-bg-secondary));
+    --nv-mobile-wash: color-mix(in srgb, var(--color-accent) 9%, transparent);
+    --nv-mobile-energy: linear-gradient(128deg, var(--color-primary), var(--color-playful));
+    --nv-mobile-surface: color-mix(in srgb, var(--color-glass-strong) 80%, var(--color-bg-secondary));
+  }
+
+  .nv-mobile-nav {
+    border-radius: 24px;
+    background: linear-gradient(105deg, var(--nv-mobile-wash), transparent 50%),
+      var(--nv-mobile-surface);
+    box-shadow: var(--color-shadow), 0 5px 20px color-mix(in srgb, var(--color-bg-primary) 52%, transparent);
+    backdrop-filter: blur(10px) saturate(120%);
+    -webkit-backdrop-filter: blur(10px) saturate(120%);
+  }
+
+  .nv-mobile-nav-pill {
+    border-radius: 16px;
+    background: linear-gradient(158deg, color-mix(in srgb, var(--color-primary) 20%, transparent), var(--nv-mobile-wash));
+  }
+
+  [data-theme="light"] .nv-mobile-nav-pill {
+    background: linear-gradient(158deg, color-mix(in srgb, var(--color-primary) 12%, transparent), var(--nv-mobile-wash));
+  }
+
+  .nv-mobile-nav-signal {
+    position: absolute;
+    z-index: 1;
+    width: 11px;
+    height: 2px;
+    inset: auto 0 2px;
+    margin-inline: auto;
+    border-radius: 99px;
+    background: currentColor;
+  }
+
+  .nv-mobile-orb-trigger:not(.is-open) {
+    background: radial-gradient(ellipse at 20% 15%, color-mix(in srgb, white 24%, transparent), transparent 55%),
+      var(--nv-mobile-energy);
+  }
+
+  .nv-mobile-orb-trigger:not(.is-open)::before {
+    position: absolute;
+    inset: 4px;
+    content: '';
+    pointer-events: none;
+    border: 1px solid color-mix(in srgb, var(--nv-text-on-brand) 42%, transparent);
+    border-radius: 50%;
+    opacity: .75;
+  }
+
+  .nv-mobile-orb-trigger.is-open {
+    transform: none;
+    background: var(--nv-mobile-tint);
+  }
+
+  .nv-mobile-orb-backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .nv-mobile-orb-menu {
+    padding: 6px;
+    max-height: calc(100dvh - var(--nv-mobile-nav-height) - var(--nv-mobile-nav-offset) - max(26px, env(safe-area-inset-top, 0px)));
+  }
+
+  .nv-mobile-orb-card.nowen-glass {
+    background: linear-gradient(120deg, var(--nv-mobile-wash), transparent 75%), var(--color-bg-secondary);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  :is(.nv-mobile-nav-item, .nv-mobile-orb-trigger, .nv-mobile-orb-card, .nv-mobile-brand-orb, .nv-toolbar-theme-btn):focus-visible {
+    outline: 2px solid var(--nv-focus-ring);
+    outline-offset: 1px;
+  }
+}
+
+@media (max-width: 47.999rem) {
+  .nv-navigation-shell .nv-minimal-toolbar {
+    background: linear-gradient(104deg, var(--nv-mobile-wash), transparent 48%), var(--nv-mobile-surface);
+    backdrop-filter: blur(8px) saturate(125%);
+    -webkit-backdrop-filter: blur(8px) saturate(125%);
+  }
+
+  .nv-navigation-shell :is(.nv-toolbar-theme-btn, .nv-mobile-brand-orb) {
+    width: 44px;
+    min-height: 44px;
+    border-radius: 14px;
+  }
+
+  .nv-navigation-shell .nv-toolbar-theme-btn {
+    background: var(--nv-mobile-tint);
+    border-color: var(--color-glass-border);
+  }
+
+  .nv-navigation-shell .nv-toolbar-search {
+    height: 44px;
+    color: var(--nv-text-secondary);
+    background: var(--nv-bg-control);
+    box-shadow: none;
+  }
+
+  .nv-navigation-shell .nv-toolbar-search:focus-within,
+  .nv-navigation-shell .nv-toolbar-search:hover { transform: none; }
+
+  .nv-navigation-shell .nv-toolbar-search:focus-within {
+    box-shadow: 0 0 0 2px var(--nv-focus-ring);
+  }
+
+  .nv-home-welcome-banner.nowen-spotlight-card {
+    isolation: isolate;
+    background: radial-gradient(ellipse at 95% 12%, var(--nv-mobile-wash), transparent 56%),
+      linear-gradient(120deg, var(--nv-mobile-tint), var(--color-bg-secondary) 80%);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: var(--color-shadow);
+  }
+
+  .nv-home-welcome-banner::after {
+    position: absolute;
+    inset: -20px -25px auto auto;
+    z-index: 0;
+    width: 126px;
+    height: 82px;
+    content: '';
+    pointer-events: none;
+    border: 1px dashed color-mix(in srgb, var(--color-primary) 35%, transparent);
+    border-radius: 50%;
+    transform: rotate(-18deg);
+  }
+
+  .nv-home-welcome-eyebrow > span:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .nv-home-welcome-line { font-size: clamp(1.015rem, 4vw, 1.22rem); line-height: 1.4; }
+
+  .nv-home-welcome-actions .nowen-playful-pick-btn,
+  .nv-home-page .nv-media-hero-actions .nv-button { min-height: 44px !important; }
+
+  .nv-home-page .nv-hero-carousel {
+    box-shadow: var(--color-shadow);
+    border-color: var(--color-glass-border);
+  }
+
+  .nv-home-library-tile {
+    border-radius: 17px;
+    background: linear-gradient(135deg, var(--nv-mobile-wash), transparent 66%), var(--nv-bg-surface);
+  }
+
+  .nv-home-content-flow .nv-home-rail-title-link { min-height: 44px; }
+
+  .nv-section-stack > .nv-content-tabs > .nv-button[data-size] {
+    border-radius: 13px;
+    padding-inline: 12px;
+  }
+
+  .nv-section-stack > .nv-content-tabs > .nv-button:is([data-variant="primary"], [aria-selected="true"], [aria-pressed="true"]) {
+    box-shadow: 0 4px 12px -7px var(--color-primary);
+  }
+
+  .nv-browser-toolbar :is(.nv-browser-search.nv-search, .nv-browser-search-frame > .nv-search) {
+    background: color-mix(in srgb, var(--nv-bg-control) 72%, var(--nv-mobile-tint));
+  }
+
+  .nv-my-entry .nv-my-entry-chevron {
+    color: var(--nv-action-muted);
+  }
+
+  .nv-my-entry:active,
+  .nv-browser-views > .nv-button[aria-pressed="true"] {
+    background: var(--nv-fill-active);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (max-width: 47.999rem) {
+  .nv-mobile-nav-item.active .nv-mobile-nav-icon {
+    animation: nv-mobile-orbit-nod 260ms var(--nowen-ease-playful) both;
+  }
+}
+
+@keyframes nv-mobile-orbit-nod {
+  from { transform: translateY(2px) scale(.94); }
+  to { transform: translateY(-1px) scale(1.06); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-navigation-shell :is(.nv-mobile-nav-item, .nv-mobile-nav-icon, .nv-mobile-orb-trigger, .nv-mobile-orb-card, .nv-mobile-brand-orb, .nv-toolbar-theme-btn) {
+    animation: none !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
+
+@media (max-width: 47.999rem) {
+  /* Artwork still owns the stage when present. Give empty art an intentional poster. */
+  .nv-home-page .nv-hero-carousel:not(:has(img[data-artwork-kind])) {
+    min-height: clamp(232px, 34dvh, 310px);
+    background:
+      radial-gradient(ellipse at 88% 18%, var(--nv-mobile-wash), transparent 60%),
+      linear-gradient(145deg, var(--nv-mobile-tint), var(--nv-bg-surface));
+  }
+
+  .nv-home-page .nv-hero-carousel:not(:has(img[data-artwork-kind]))::after {
+    position: absolute;
+    z-index: 1;
+    inset: 13px 12px auto auto;
+    width: 125px;
+    aspect-ratio: 2 / 1;
+    content: '';
+    pointer-events: none;
+    border: 1px dashed color-mix(in srgb, var(--color-primary) 38%, transparent);
+    transform: rotate(-18deg);
+    border-radius: 50%;
+    background: radial-gradient(ellipse, var(--nv-mobile-wash), transparent 70%);
+  }
+
+  .nv-my-page > .nowen-spotlight-card {
+    background: linear-gradient(135deg, var(--nv-mobile-tint), var(--nv-mobile-surface) 75%);
+    box-shadow: var(--color-shadow);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .nv-my-page .nowen-spotlight-card:has(.nv-my-entry) {
+    background: linear-gradient(145deg, var(--nv-mobile-wash), transparent 75%), var(--nv-bg-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (min-width: 360px) and (max-width: 47.999rem) {
+  .nv-my-page .nv-section > .grid:has(.nv-my-entry) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .nv-my-page .nv-my-entry {
+    position: relative;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    height: 100%;
+    padding: 12px;
+  }
+
+  .nv-my-page .nv-my-entry-chevron {
+    position: absolute;
+    inset: 15px 12px auto auto;
+  }
+}

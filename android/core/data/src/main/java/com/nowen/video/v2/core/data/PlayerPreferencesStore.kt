@@ -13,12 +13,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.playerPreferencesDataStore by preferencesDataStore(name = "nowen_v2_player_preferences")
 private val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
 private val KEY_LONG_PRESS_BOOST_SPEED = floatPreferencesKey("long_press_boost_speed")
 private val KEY_RESIZE_MODE = intPreferencesKey("resize_mode")
+private val KEY_AUTO_SUBTITLE_DOWNLOAD = booleanPreferencesKey("auto_subtitle_download")
 private val KEY_AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
 private val KEY_PICTURE_IN_PICTURE = booleanPreferencesKey("picture_in_picture")
 private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
@@ -32,9 +34,12 @@ val supportedPlaybackSpeeds = listOf(
     1.5f,
     1.75f,
     2f,
+    2.5f,
     3f,
     4f,
+    5f,
     6f,
+    7f,
     8f,
 )
 private val supportedPlaybackSpeedSet = supportedPlaybackSpeeds.toSet()
@@ -47,6 +52,7 @@ data class PlayerPreferences(
     val longPressBoostSpeed: Float = 2f,
     val resizeMode: Int = 0,
     val autoPlayNext: Boolean = true,
+    val autoSubtitleDownload: Boolean = false,
     val pictureInPictureEnabled: Boolean = true,
     val appLanguage: String = "system",
 )
@@ -72,6 +78,7 @@ class PlayerPreferencesStore @Inject constructor(
                     ?.takeIf(supportedResizeModes::contains)
                     ?: 0,
                 autoPlayNext = values[KEY_AUTO_PLAY_NEXT] ?: true,
+                autoSubtitleDownload = values[KEY_AUTO_SUBTITLE_DOWNLOAD] ?: false,
                 pictureInPictureEnabled = values[KEY_PICTURE_IN_PICTURE] ?: true,
                 appLanguage = values[KEY_APP_LANGUAGE]?.takeIf(supportedAppLanguages::contains) ?: "system",
             )
@@ -93,6 +100,20 @@ class PlayerPreferencesStore @Inject constructor(
         context.playerPreferencesDataStore.edit { values ->
             values[KEY_RESIZE_MODE] = mode.takeIf(supportedResizeModes::contains) ?: 0
         }
+    }
+
+    suspend fun lastExternalSubtitle(accountKey: String, mediaId: String): String? =
+        context.playerPreferencesDataStore.data.first()[externalSubtitleKey(accountKey, mediaId)]
+
+    suspend fun rememberExternalSubtitle(accountKey: String, mediaId: String, path: String) {
+        context.playerPreferencesDataStore.edit { it[externalSubtitleKey(accountKey, mediaId)] = path }
+    }
+
+    private fun externalSubtitleKey(accountKey: String, mediaId: String) =
+        stringPreferencesKey("external_subtitle:$accountKey:$mediaId")
+
+    suspend fun setAutoSubtitleDownload(enabled: Boolean) {
+        context.playerPreferencesDataStore.edit { it[KEY_AUTO_SUBTITLE_DOWNLOAD] = enabled }
     }
 
     suspend fun setAutoPlayNext(enabled: Boolean) {

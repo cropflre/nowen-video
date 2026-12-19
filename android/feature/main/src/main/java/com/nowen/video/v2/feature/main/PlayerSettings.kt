@@ -1,7 +1,11 @@
 package com.nowen.video.v2.feature.main
 
+import androidx.compose.material3.FilterChip
 import android.content.res.Configuration
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
@@ -47,7 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -75,10 +84,11 @@ import com.nowen.video.v2.core.data.supportedLongPressBoostSpeeds
 import com.nowen.video.v2.core.data.supportedPlaybackSpeeds
 
 internal data class PlayerTrackChoice(
-    val group: TrackGroup,
+    val group: TrackGroup?,
     val trackIndex: Int,
     val label: String,
     val selected: Boolean,
+    val externalSubtitle: SubtitleTrack? = null,
 )
 
 internal fun extractTrackChoices(tracks: Tracks, trackType: Int): List<PlayerTrackChoice> =
@@ -130,8 +140,8 @@ internal fun applyTrackChoice(
     val builder = tracks.buildUpon()
         .setTrackTypeDisabled(trackType, false)
         .clearOverridesOfType(trackType)
-    if (choice != null) {
-        builder.setOverrideForType(TrackSelectionOverride(choice.group, choice.trackIndex))
+    choice?.group?.let { group ->
+        builder.setOverrideForType(TrackSelectionOverride(group, choice.trackIndex))
     }
     return builder.build()
 }
@@ -177,6 +187,7 @@ internal fun externalSubtitleConfigurations(
             .setMimeType(subtitleMimeType(track.format, path))
             .setLanguage(track.language.ifBlank { "und" })
             .setLabel(track.displayLabel)
+            .setId(path)
             .build()
     }
 }
@@ -184,6 +195,13 @@ internal fun externalSubtitleConfigurations(
 @Composable
 internal fun SubtitlePickerDialog(
     tracks: List<PlayerTrackChoice>,
+    onOnlineSearch: (() -> Unit)? = null,
+    syncLoading: Boolean = false,
+    syncNotice: String? = null,
+    onSync: (() -> Unit)? = null,
+    autoDownload: Boolean = false,
+    autoDownloadNotice: String? = null,
+    onAutoDownloadChange: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSelect: (PlayerTrackChoice?) -> Unit,
 ) {
@@ -191,12 +209,37 @@ internal fun SubtitlePickerDialog(
         onDismissRequest = onDismiss,
         title = { Text("字幕") },
         text = {
-            if (tracks.isEmpty()) {
-                Text("当前媒体没有可选字幕")
-            } else {
-                Column(
-                    Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()).selectableGroup(),
-                ) {
+            Column(
+                Modifier.heightIn(max = 250.dp).verticalScroll(rememberScrollState()),
+            ) {
+                if (onAutoDownloadChange != null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("播放时自动匹配")
+                            Text(
+                                if (autoDownload) autoDownloadNotice ?: "无字幕时，仅下载确认版本的字幕"
+                                else "开启后由服务端查询在线字幕源",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        HillsToggle(
+                            checked = autoDownload,
+                            onCheckedChange = onAutoDownloadChange,
+                            modifier = Modifier.semantics { contentDescription = "播放时自动匹配" },
+                        )
+                    }
+                }
+                if (onSync != null) {
+                    TextButton(onClick = onSync, enabled = !syncLoading) { Text(if (syncLoading) "读取字幕中…" else "字幕时间同步") }
+                }
+                syncNotice?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                if (tracks.isEmpty()) Text("当前媒体没有可选字幕")
+                else Column(Modifier.selectableGroup()) {
                     (listOf(null) + tracks).forEach { track ->
                         val selected = track?.selected ?: tracks.none { it.selected }
                         Row(
@@ -208,6 +251,105 @@ internal fun SubtitlePickerDialog(
                             RadioButton(selected = selected, onClick = null)
                             Text(track?.label ?: "关闭字幕", style = MaterialTheme.typography.bodyLarge)
                         }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (onOnlineSearch != null) TextButton(onClick = onOnlineSearch) { Text("在线搜索字幕") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun NowenSpeedPicker(speed: Float, onChange: (Float) -> Unit, onDismiss: () -> Unit) {
+    var showHighSpeeds by rememberSaveable { mutableStateOf(speed >= 3f) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SpeedMeter(speed)
+                Column {
+                    Text("播放倍速", style = MaterialTheme.typography.titleMedium)
+                    Text(speedDisplayLabel(speed), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge)
+                }
+            }
+        },
+        text = {
+            Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("常用倍速", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    supportedPlaybackSpeeds.filter { it < 3f }.forEach { rate ->
+                        FilterChip(selected = speed == rate, onClick = { onChange(rate) }, label = { Text(speedDisplayLabel(rate)) })
+                    }
+                }
+                TextButton(onClick = { showHighSpeeds = !showHighSpeeds }) {
+                    Text(if (showHighSpeeds) "收起高速档" else "更多倍速 · 3×–8×")
+                }
+                if (showHighSpeeds) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    supportedPlaybackSpeeds.filter { it >= 3f }.forEach { rate ->
+                        FilterChip(selected = speed == rate, onClick = { onChange(rate) }, label = { Text(speedDisplayLabel(rate)) })
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = { onChange(1f) }) { Text("恢复 1×") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+    )
+}
+
+@Composable
+private fun SpeedMeter(speed: Float) {
+    val index = supportedPlaybackSpeeds.indexOf(speed).coerceAtLeast(0)
+    val sweep by animateFloatAsState(
+        targetValue = 180f * (index + 1) / supportedPlaybackSpeeds.size,
+        animationSpec = tween(250),
+        label = "nowen_playback_speed_meter",
+    )
+    val colors = MaterialTheme.colorScheme
+    Canvas(Modifier.size(48.dp, 30.dp)) {
+        val edge = 4.dp.toPx()
+        val arcSize = Size(size.width - edge * 2, (size.height - edge) * 2)
+        val arcStart = Offset(edge, edge)
+        val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+        drawArc(colors.outlineVariant, 180f, 180f, false, arcStart, arcSize, style = stroke)
+        drawArc(colors.primary, 180f, sweep, false, arcStart, arcSize, style = stroke)
+        val radians = Math.toRadians((180f + sweep).toDouble())
+        val center = Offset(size.width / 2, size.height)
+        drawLine(
+            colors.tertiary, center,
+            Offset(center.x + (kotlin.math.cos(radians) * arcSize.width * .30).toFloat(),
+                center.y + (kotlin.math.sin(radians) * arcSize.height * .32).toFloat()),
+            strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
+        )
+        drawCircle(colors.primary, 2.5.dp.toPx(), center)
+    }
+}
+
+@Composable
+internal fun AudioPickerDialog(
+    tracks: List<PlayerTrackChoice>,
+    automatic: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (PlayerTrackChoice?) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("音轨") },
+        text = {
+            Column(Modifier.heightIn(max = 250.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
+                (listOf(null) + tracks).forEach { track ->
+                    val selected = if (track == null) automatic else !automatic && track.selected
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(track) }),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected, onClick = null)
+                        Text(track?.label ?: "自动选择")
                     }
                 }
             }
@@ -615,7 +757,7 @@ private fun <T> PlayerSettingsChoices(
     }
 }
 
-private fun trackKey(track: PlayerTrackChoice): String = "${track.trackIndex}:${track.label}"
+private fun trackKey(track: PlayerTrackChoice): String = track.externalSubtitle?.sourcePath ?: "${track.trackIndex}:${track.label}"
 
 private fun speedLabel(speed: Float): String = if (speed == 1f) {
     "1.0×"
