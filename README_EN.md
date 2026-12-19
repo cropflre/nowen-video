@@ -37,52 +37,52 @@ It covers the complete workflow from **media scanning, metadata scraping, librar
 
 ## 📸 Screenshots
 
-The current interface covers desktop and mobile clients with both light and dark themes. The home page combines a Hero carousel with continue watching, recommendations, recently added items, and genre sections. The library supports category tabs, filtering, sorting, grid / list views, and pagination. Media details bring together playback, favorites, playlists, subtitles, highlights, cast, similar recommendations, technical specifications, and ratings.
+These screenshots use the public demo library in the current web interface. They show desktop and mobile layouts in both light and dark themes: continue watching and recommendations on Home, browsing and filtering in the library, and playback, watchlist, cast, and media information on the details page.
 
 <table>
   <tr>
-    <td width="50%"><img src="./docs/assets/screenshots/desktop-light-home.png" alt="Desktop light-theme home page"></td>
-    <td width="50%"><img src="./docs/assets/screenshots/desktop-dark-home.png" alt="Desktop dark-theme home page"></td>
+    <td width="50%"><img src="./docs/assets/screenshots/desktop-light-home-en.webp" alt="Desktop light-theme home page"></td>
+    <td width="50%"><img src="./docs/assets/screenshots/desktop-dark-home-en.webp" alt="Desktop dark-theme home page"></td>
   </tr>
   <tr>
     <td align="center">Desktop · Light theme · Home</td>
     <td align="center">Desktop · Dark theme · Home</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/desktop-light-library.png" alt="Desktop light-theme media library"></td>
-    <td><img src="./docs/assets/screenshots/desktop-dark-library.png" alt="Desktop dark-theme media library"></td>
+    <td><img src="./docs/assets/screenshots/desktop-light-library-en.webp" alt="Desktop light-theme media library"></td>
+    <td><img src="./docs/assets/screenshots/desktop-dark-library-en.webp" alt="Desktop dark-theme media library"></td>
   </tr>
   <tr>
     <td align="center">Desktop · Light theme · Media library</td>
     <td align="center">Desktop · Dark theme · Media library</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/desktop-light-details.png" alt="Desktop light-theme media details"></td>
-    <td><img src="./docs/assets/screenshots/desktop-dark-details.png" alt="Desktop dark-theme media details"></td>
+    <td><img src="./docs/assets/screenshots/desktop-light-details-en.webp" alt="Desktop light-theme media details"></td>
+    <td><img src="./docs/assets/screenshots/desktop-dark-details-en.webp" alt="Desktop dark-theme media details"></td>
   </tr>
   <tr>
     <td align="center">Desktop · Light theme · Details</td>
     <td align="center">Desktop · Dark theme · Details</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/mobile-light-home.png" alt="Mobile light-theme home page"></td>
-    <td><img src="./docs/assets/screenshots/mobile-dark-home.png" alt="Mobile dark-theme home page"></td>
+    <td><img src="./docs/assets/screenshots/mobile-light-home-en.webp" alt="Mobile light-theme home page"></td>
+    <td><img src="./docs/assets/screenshots/mobile-dark-home-en.webp" alt="Mobile dark-theme home page"></td>
   </tr>
   <tr>
     <td align="center">Mobile · Light theme · Home</td>
     <td align="center">Mobile · Dark theme · Home</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/mobile-light-library.png" alt="Mobile light-theme media library"></td>
-    <td><img src="./docs/assets/screenshots/mobile-dark-library.png" alt="Mobile dark-theme media library"></td>
+    <td><img src="./docs/assets/screenshots/mobile-light-library-en.webp" alt="Mobile light-theme media library"></td>
+    <td><img src="./docs/assets/screenshots/mobile-dark-library-en.webp" alt="Mobile dark-theme media library"></td>
   </tr>
   <tr>
     <td align="center">Mobile · Light theme · Media library</td>
     <td align="center">Mobile · Dark theme · Media library</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/mobile-light-details.png" alt="Mobile light-theme media details"></td>
-    <td><img src="./docs/assets/screenshots/mobile-dark-details.png" alt="Mobile dark-theme media details"></td>
+    <td><img src="./docs/assets/screenshots/mobile-light-details-en.webp" alt="Mobile light-theme media details"></td>
+    <td><img src="./docs/assets/screenshots/mobile-dark-details-en.webp" alt="Mobile dark-theme media details"></td>
   </tr>
   <tr>
     <td align="center">Mobile · Light theme · Details</td>

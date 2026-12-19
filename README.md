@@ -38,56 +38,56 @@ Nowen Video（弄文影视）是基于 **Go + React + SQLite + FFmpeg** 构建�
 
 ## 📸 功能截图
 
-当前界面覆盖桌面端与移动端，并提供日间与夜间模式。首页聚合 Hero 推荐、继续观看、为你推荐、最近添加和类型分区；影视库支持分类切换、筛选、排序、网格 / 列表视图与分页；详情页提供播放、收藏、加入片单、字幕、精彩片段、演职员、相似推荐、技术规格和评分等完整信息。
+以下截图来自新版 Web 界面的公开演示片库，包含桌面和移动网页的浅色／深色主题。首页展示继续观看与推荐，片库支持筛选、排序、切换视图和分页，影片详情集中展示播放、片单、演职员与媒体信息。
 
 <table>
   <tr>
-    <td width="50%"><img src="./docs/assets/screenshots/desktop-light-home.png" alt="桌面端日间模式首页"></td>
-    <td width="50%"><img src="./docs/assets/screenshots/desktop-dark-home.png" alt="桌面端夜间模式首页"></td>
+    <td width="50%"><img src="./docs/assets/screenshots/desktop-light-home-zh.webp" alt="桌面网页日间模式首页"></td>
+    <td width="50%"><img src="./docs/assets/screenshots/desktop-dark-home-zh.webp" alt="桌面网页夜间模式首页"></td>
   </tr>
   <tr>
-    <td align="center">桌面端 · 日间模式 · 首页</td>
-    <td align="center">桌面端 · 夜间模式 · 首页</td>
+    <td align="center">桌面网页 · 日间模式 · 首页</td>
+    <td align="center">桌面网页 · 夜间模式 · 首页</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/desktop-light-library.png" alt="桌面端日间模式影视库列表页"></td>
-    <td><img src="./docs/assets/screenshots/desktop-dark-library.png" alt="桌面端夜间模式影视库列表页"></td>
+    <td><img src="./docs/assets/screenshots/desktop-light-library-zh.webp" alt="桌面网页日间模式影视库列表页"></td>
+    <td><img src="./docs/assets/screenshots/desktop-dark-library-zh.webp" alt="桌面网页夜间模式影视库列表页"></td>
   </tr>
   <tr>
-    <td align="center">桌面端 · 日间模式 · 影视库</td>
-    <td align="center">桌面端 · 夜间模式 · 影视库</td>
+    <td align="center">桌面网页 · 日间模式 · 影视库</td>
+    <td align="center">桌面网页 · 夜间模式 · 影视库</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/desktop-light-details.png" alt="桌面端日间模式媒体详情页"></td>
-    <td><img src="./docs/assets/screenshots/desktop-dark-details.png" alt="桌面端夜间模式媒体详情页"></td>
+    <td><img src="./docs/assets/screenshots/desktop-light-details-zh.webp" alt="桌面网页日间模式媒体详情页"></td>
+    <td><img src="./docs/assets/screenshots/desktop-dark-details-zh.webp" alt="桌面网页夜间模式媒体详情页"></td>
   </tr>
   <tr>
-    <td align="center">桌面端 · 日间模式 · 详情页</td>
-    <td align="center">桌面端 · 夜间模式 · 详情页</td>
+    <td align="center">桌面网页 · 日间模式 · 详情页</td>
+    <td align="center">桌面网页 · 夜间模式 · 详情页</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/mobile-light-home.png" alt="移动端日间模式首页"></td>
-    <td><img src="./docs/assets/screenshots/mobile-dark-home.png" alt="移动端夜间模式首页"></td>
+    <td><img src="./docs/assets/screenshots/mobile-light-home-zh.webp" alt="移动网页日间模式首页"></td>
+    <td><img src="./docs/assets/screenshots/mobile-dark-home-zh.webp" alt="移动网页夜间模式首页"></td>
   </tr>
   <tr>
-    <td align="center">移动端 · 日间模式 · 首页</td>
-    <td align="center">移动端 · 夜间模式 · 首页</td>
+    <td align="center">移动网页 · 日间模式 · 首页</td>
+    <td align="center">移动网页 · 夜间模式 · 首页</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/mobile-light-library.png" alt="移动端日间模式影视库列表页"></td>
-    <td><img src="./docs/assets/screenshots/mobile-dark-library.png" alt="移动端夜间模式影视库列表页"></td>
+    <td><img src="./docs/assets/screenshots/mobile-light-library-zh.webp" alt="移动网页日间模式影视库列表页"></td>
+    <td><img src="./docs/assets/screenshots/mobile-dark-library-zh.webp" alt="移动网页夜间模式影视库列表页"></td>
   </tr>
   <tr>
-    <td align="center">移动端 · 日间模式 · 影视库</td>
-    <td align="center">移动端 · 夜间模式 · 影视库</td>
+    <td align="center">移动网页 · 日间模式 · 影视库</td>
+    <td align="center">移动网页 · 夜间模式 · 影视库</td>
   </tr>
   <tr>
-    <td><img src="./docs/assets/screenshots/mobile-light-details.png" alt="移动端日间模式媒体详情页"></td>
-    <td><img src="./docs/assets/screenshots/mobile-dark-details.png" alt="移动端夜间模式媒体详情页"></td>
+    <td><img src="./docs/assets/screenshots/mobile-light-details-zh.webp" alt="移动网页日间模式媒体详情页"></td>
+    <td><img src="./docs/assets/screenshots/mobile-dark-details-zh.webp" alt="移动网页夜间模式媒体详情页"></td>
   </tr>
   <tr>
-    <td align="center">移动端 · 日间模式 · 详情页</td>
-    <td align="center">移动端 · 夜间模式 · 详情页</td>
+    <td align="center">移动网页 · 日间模式 · 详情页</td>
+    <td align="center">移动网页 · 夜间模式 · 详情页</td>
   </tr>
 </table>
 
