@@ -656,6 +656,7 @@ const jaJP: Record<string, string> = {
   'about.wechat': "WeChat 支援コード",
   'about.alipay': "Alipay 支援コード",
   'about.viewCode': "{name}を原寸で開く",
+  'about.inspiration': "一部の機能や体験は {name} を参考にしています。",
   'downloads.intro': "GitHub の正式リリースから端末に合うインストーラーを選べます。",
   'downloads.version': "最新の正式版 {version}",
   'downloads.loading': "インストーラーを取得中…",

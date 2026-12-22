@@ -656,6 +656,7 @@ const enUS: Record<string, string> = {
   'about.wechat': "WeChat support code",
   'about.alipay': "Alipay support code",
   'about.viewCode': "Open the full-size {name}",
+  'about.inspiration': "Selected features and workflows draw inspiration from {name}.",
   'downloads.intro': "Choose an installer for your device from the official GitHub release.",
   'downloads.version': "Latest stable release {version}",
   'downloads.loading': "Loading installers…",
