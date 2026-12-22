@@ -707,7 +707,6 @@ const zhCN: Record<string, string> = {
   'about.wechat': "微信赞赏码",
   'about.alipay': "支付宝赞赏码",
   'about.viewCode': "查看{name}原图",
-  'about.inspiration': "部分功能与体验参考自 {name}",
   'downloads.intro': "按设备选择安装包，文件来自 GitHub 正式发布。",
   'downloads.version': "最新正式版 {version}",
   'downloads.loading': "正在获取最新安装包…",

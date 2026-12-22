@@ -10,7 +10,6 @@ import officialWechatQr from './about-assets/nowen-lab-wechat.jpg'
 const qqGroupNumber = '1093473044'
 
 const repo = 'https://github.com/cropflre/nowen-video'
-const javBossRepo = 'https://github.com/Solr159/JavBoss'
 const links = [
   { label: 'about.source', icon: Github, url: repo },
   { label: 'about.releases', icon: History, url: repo + '/releases' },
@@ -20,7 +19,6 @@ const links = [
 
 export default function NowenVideoAboutPanel({ version, onOpenEcosystem }: { version: string; onOpenEcosystem: () => void }) {
   const { t } = useTranslation()
-  const [inspirationBefore, inspirationAfter = ''] = t('about.inspiration').split('{name}')
   const [qqCopyStatus, setQqCopyStatus] = useState<'copied' | 'unavailable' | null>(null)
   const copyQqGroup = async () => {
     try {
@@ -121,18 +119,6 @@ export default function NowenVideoAboutPanel({ version, onOpenEcosystem }: { ver
           </div>
         </details>
       </Surface>
-      <p className="px-1 text-xs leading-relaxed text-[var(--nv-text-tertiary)]">
-        {inspirationBefore}
-        <a
-          href={javBossRepo}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="rounded underline decoration-current/30 underline-offset-2 transition-colors hover:text-[var(--nv-text-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--nv-action-muted)]"
-        >
-          JavBoss
-        </a>
-        {inspirationAfter}
-      </p>
     </div>
   )
 }
