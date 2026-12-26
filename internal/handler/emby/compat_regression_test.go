@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/nowen-video/nowen-video/internal/middleware"
 	"github.com/nowen-video/nowen-video/internal/model"
 	"github.com/nowen-video/nowen-video/internal/service"
+	"github.com/nowen-video/nowen-video/internal/transcode/probe"
 	"gorm.io/gorm/logger"
 )
 
@@ -433,5 +435,179 @@ func TestRegressionScanCompletedTriggersEmbyWSLibraryChanged(t *testing.T) {
 	}
 	if len(msg.Data.ItemsUpdated) != 1 || msg.Data.ItemsUpdated[0] != e.h.idMap.ToEmbyID(e.movieLibID) {
 		t.Fatalf("unexpected LibraryChanged payload: %+v", msg.Data)
+	}
+}
+
+// TestRegressionHLSBitrateAndMP4AudioCodecFidelity 验证真实动态画面 HLS 降码率限速与 MP4 Remux 输出音频编码忠实匹配客户端声明。
+func TestRegressionHLSBitrateAndMP4AudioCodecFidelity(t *testing.T) {
+	requireFFmpegTools(t)
+
+	e := setupThirdPartyTestEnv(t)
+	mixedPath := filepath.Join(e.tempDir, "mixed_motion.mkv")
+	cmd := exec.Command("ffmpeg", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+		"-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000",
+		"-map", "0:v", "-map", "1:a", "-map", "2:a",
+		"-t", "6", "-g", "30", "-c:v", "libx264", "-preset", "ultrafast",
+		"-c:a:0", "aac", "-c:a:1", "ac3", mixedPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generate mixed motion mkv failed: %v %s", err, string(out))
+	}
+	fi, err := os.Stat(mixedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Model(&model.Media{}).Where("id = ?", e.movie1ID).Updates(map[string]any{
+		"file_path": mixedPath, "file_size": fi.Size(), "duration": 6,
+		"video_codec": "h264", "audio_codec": "aac", "resolution": "720p", "version_group": "", "subtitle_paths": "",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	m, err := e.repos.Media.FindByID(e.movie1ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := probe.NewService(e.db, "ffprobe", e.h.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ps.Probe(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+
+	e.cfg.Cache.CacheDir = filepath.Join(e.tempDir, "cache")
+	e.cfg.App.FFmpegPath = "ffmpeg"
+	e.cfg.App.FFprobePath = "ffprobe"
+	execution, err := service.NewMediaExecutionService(e.db, e.cfg, e.h.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h.stream = service.NewStreamService(e.repos.Media, e.repos.Series, execution, e.cfg, e.h.logger)
+	sessions, err := service.NewPlaybackSessionServiceWithExecution(e.repos.Media, execution, e.cfg, e.h.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &embyPlaybackRuntime{sessions: sessions, entries: make(map[string]*embyPlaybackMapping)}
+	embyPlaybackRuntimes.Store(e.h, rt)
+	t.Cleanup(func() {
+		embyPlaybackRuntimes.Delete(e.h)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = sessions.Shutdown(ctx)
+	})
+
+	// 1. HLS 降码率（1.5 Mbps & 256 Kbps）：完整 TS 分片平均总码率（含音频与封装开销）严格 <= 上限
+	movieEmbyID := e.h.idMap.ToEmbyID(e.movie1ID)
+	for _, limit := range []int{1500000, 256000} {
+		master := e.do(http.MethodGet, fmt.Sprintf("/emby/Videos/%s/master.m3u8?PlaySessionId=reg-cap&maxBitrate=%d", movieEmbyID, limit), "", e.authHeaders())
+		if master.Code != http.StatusOK {
+			t.Fatalf("master limit=%d failed: %d", limit, master.Code)
+		}
+		var subURL string
+		for _, line := range strings.Split(master.Body.String(), "\n") {
+			line = strings.TrimSpace(line)
+			if line != "" && !strings.HasPrefix(line, "#") {
+				subURL = line
+				break
+			}
+		}
+		deadline := time.Now().Add(25 * time.Second)
+		var playlist string
+		for {
+			w := e.do(http.MethodGet, subURL, "", e.authHeaders())
+			if w.Code != http.StatusOK {
+				t.Fatalf("playlist limit=%d failed: %d", limit, w.Code)
+			}
+			playlist = w.Body.String()
+			if strings.Contains(playlist, "#EXT-X-ENDLIST") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("HLS playlist limit=%d did not finish in time", limit)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		var tsBytes int
+		var secs float64
+		for _, line := range strings.Split(playlist, "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "#EXTINF:") {
+				if d, err := strconv.ParseFloat(strings.Split(strings.TrimPrefix(line, "#EXTINF:"), ",")[0], 64); err == nil {
+					secs += d
+				}
+				continue
+			}
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			seg := e.do(http.MethodGet, line, "", e.authHeaders())
+			if seg.Code != http.StatusOK {
+				t.Fatalf("segment limit=%d failed: %d", limit, seg.Code)
+			}
+			tsBytes += seg.Body.Len()
+		}
+		tsBps := float64(tsBytes*8) / secs
+		if tsBps > float64(limit) {
+			t.Fatalf("HLS total TS bitrate exceeded %d cap: %.0f bps", limit, tsBps)
+		}
+	}
+
+	// 2. 限速低于源码率时禁止 DirectPlay/DirectStream，保留真实源 Bitrate，并检验 EnableTranscoding=false 也不放行超限直通
+	origSrc := postPlaybackPrimarySource(t, e, `{"AudioStreamIndex":1,"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mp4","VideoCodec":"h264","AudioCodec":"aac"}]}}`)
+	cappedSrc := postPlaybackPrimarySource(t, e, `{"MaxStreamingBitrate":500000,"AudioStreamIndex":1,"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mp4","VideoCodec":"h264","AudioCodec":"aac"}]}}`)
+	if cappedSrc.Bitrate != origSrc.Bitrate || cappedSrc.SupportsDirectPlay || cappedSrc.SupportsDirectStream || cappedSrc.DirectStreamUrl != "" || !cappedSrc.SupportsTranscoding {
+		t.Fatalf("over-budget negotiation invalid: orig=%d capped=%+v", origSrc.Bitrate, cappedSrc)
+	}
+	noTranscodeSrc := postPlaybackPrimarySource(t, e, `{"MaxStreamingBitrate":500000,"EnableTranscoding":false,"AudioStreamIndex":1,"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mp4","VideoCodec":"h264","AudioCodec":"aac"}]}}`)
+	if noTranscodeSrc.SupportsDirectPlay || noTranscodeSrc.SupportsDirectStream || noTranscodeSrc.DirectStreamUrl != "" || noTranscodeSrc.SupportsTranscoding {
+		t.Fatalf("over-budget with EnableTranscoding=false must not offer over-budget stream: %+v", noTranscodeSrc)
+	}
+
+	// 3. 仅声明 AC-3 的客户端在受管 MP4 Remux 下必须收到 ac3（不得静默转成未声明的 aac）
+	src := postPlaybackPrimarySource(t, e, `{"AudioStreamIndex":2,"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mp4","VideoCodec":"h264","AudioCodec":"ac3"}]}}`)
+	if !src.SupportsDirectStream || src.DirectStreamUrl == "" {
+		t.Fatalf("expected MP4 AC-3 passthrough DirectStream: %+v", src)
+	}
+	rmx := e.do(http.MethodGet, "/emby"+src.DirectStreamUrl, "", e.authHeaders())
+	if rmx.Code != http.StatusOK {
+		t.Fatalf("AC-3 MP4 remux failed: %d", rmx.Code)
+	}
+	probeAudioCodec := func(data []byte) string {
+		prCmd := exec.Command("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name", "-of", "json", "pipe:0")
+		prCmd.Stdin = bytes.NewReader(data)
+		prOut, err := prCmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var codecInfo struct {
+			Streams []struct {
+				Codec string `json:"codec_name"`
+			}
+		}
+		if err := json.Unmarshal(prOut, &codecInfo); err != nil || len(codecInfo.Streams) != 1 {
+			t.Fatalf("unexpected audio streams: %s", string(prOut))
+		}
+		return codecInfo.Streams[0].Codec
+	}
+	if got := probeAudioCodec(rmx.Body.Bytes()); got != "ac3" {
+		t.Fatalf("expected ac3 output in MP4 remux, got %s", got)
+	}
+
+	// 4. 文件 mtime 变更使探测缓存失效后，仅声明 AAC 的客户端请求第 2 轨 AC-3 仍必须转出 aac
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(mixedPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	aacSrc := postPlaybackPrimarySource(t, e, `{"AudioStreamIndex":2,"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mp4","VideoCodec":"h264","AudioCodec":"aac"}]}}`)
+	if !aacSrc.SupportsDirectStream || aacSrc.DirectStreamUrl == "" {
+		t.Fatalf("expected AAC smart_remux after mtime change: %+v", aacSrc)
+	}
+	aacRmx := e.do(http.MethodGet, "/emby"+aacSrc.DirectStreamUrl, "", e.authHeaders())
+	if aacRmx.Code != http.StatusOK {
+		t.Fatalf("stale-probe AAC remux failed: %d", aacRmx.Code)
+	}
+	if got := probeAudioCodec(aacRmx.Body.Bytes()); got != "aac" {
+		t.Fatalf("stale-probe AAC-only client received undeclared codec %s", got)
 	}
 }

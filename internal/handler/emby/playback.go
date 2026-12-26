@@ -156,12 +156,14 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 		// 2. 基于 DeviceProfile 评估直放（DirectPlay）与直通封装（DirectStream）能力
 		if activeProfile != nil && len(activeProfile.DirectPlayProfiles) > 0 {
 			canRemuxToMP4 := false
+			hasManagedRuntime := false
 			if !src.IsRemote && h.stream != nil {
 				if _, ok, err := h.stream.CanManagedRemuxByID(scoped.resolveID(src.Id)); err == nil && ok {
 					canRemuxToMP4 = true
+					hasManagedRuntime = h.stream.HasManagedRemuxRuntime()
 				}
 			}
-			canDirectPlay, canDirectStream, directStreamContainer := evaluateDeviceProfile(activeProfile, src, canRemuxToMP4)
+			canDirectPlay, canDirectStream, directStreamContainer, remuxAudioCopy := evaluateDeviceProfile(activeProfile, src, canRemuxToMP4, hasManagedRuntime)
 			if !canDirectPlay {
 				src.SupportsDirectPlay = false
 			}
@@ -170,14 +172,16 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 				src.DirectStreamUrl = ""
 				src.SupportsTranscoding = true
 			} else if !canDirectPlay && directStreamContainer != "" {
-				// 客户端不支持原封装但同一 Profile 支持视频+音频编码且服务端可转封装为目标容器（MP4）：
-				// 必须将 DirectStreamUrl 指向目标容器、显式标记 Static=false 并透传所选音轨，
-				// 确保 Remux 实际输出目标封装与目标音轨而非原文件或默认第 1 轨。
+				// 客户端不支持原封装但同一 Profile 接受目标 MP4 封装、视频与实际输出音频编码：
+				// 显式标记 Static=false 并透传所选音轨及音频直拷开关，确保输出编码与客户端声明完全一致。
 				remuxURL := fmt.Sprintf("/Videos/%s/stream.%s", src.Id, directStreamContainer)
 				remuxParams := url.Values{}
 				remuxParams.Set("Static", "false")
 				if src.DefaultAudioStreamIndex != nil {
 					remuxParams.Set("AudioStreamIndex", strconv.Itoa(*src.DefaultAudioStreamIndex))
+				}
+				if remuxAudioCopy {
+					remuxParams.Set("AudioCopy", "1")
 				}
 				if token != "" {
 					remuxParams.Set("api_key", token)
@@ -195,9 +199,20 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 			src.DirectStreamUrl = ""
 		}
 
-		// 4. 码率超限或双直连均被禁用时，启用转码路径
-		if (!src.SupportsDirectPlay && !src.SupportsDirectStream) ||
-			(maxStreamingBitrate > 0 && src.Bitrate > 0 && maxStreamingBitrate < src.Bitrate) {
+		// 4. 源码率超出客户端 MaxStreamingBitrate 时，直放与视频 copy 转封装均会超限：
+		//    必须取消 DirectPlay / DirectStream 并清空 DirectStreamUrl，同时保留真实源 Bitrate，
+		//    仅通过 TranscodingUrl 传递目标 maxBitrate。
+		sourceBitrate := src.Bitrate
+		overBitrateBudget := maxStreamingBitrate > 0 && sourceBitrate > 0 && maxStreamingBitrate < sourceBitrate
+		if overBitrateBudget {
+			src.SupportsDirectPlay = false
+			src.SupportsDirectStream = false
+			src.DirectStreamUrl = ""
+			src.SupportsTranscoding = true
+		}
+
+		// 5. 双直连均不可用时启用转码路径（除非客户端显式关闭 EnableTranscoding）
+		if !src.SupportsDirectPlay && !src.SupportsDirectStream {
 			src.SupportsTranscoding = true
 		}
 		if enableTranscoding != nil && !*enableTranscoding {
@@ -218,7 +233,6 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 			}
 			if maxStreamingBitrate > 0 {
 				values.Set("maxBitrate", strconv.Itoa(maxStreamingBitrate))
-				src.Bitrate = maxStreamingBitrate
 			}
 			if src.DefaultAudioStreamIndex != nil {
 				values.Set("AudioStreamIndex", strconv.Itoa(*src.DefaultAudioStreamIndex))
@@ -243,10 +257,18 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 }
 
 // evaluateDeviceProfile 根据客户端上报的 DirectPlayProfiles 判断当前媒体源是否可直放 / 可容器封装直通。
-// 严格在同一个 DirectPlayProfile 条目内校验编码组合，避免跨条目误累加（例如 MP4/HEVC/AAC 与 MKV/H264/DTS 误判 HEVC+DTS）。
-func evaluateDeviceProfile(profile *DeviceProfileRequest, src *MediaSourceInfo, canRemuxToMP4 bool) (canDirectPlay, canDirectStream bool, directStreamContainer string) {
+// 严格在同一个 DirectPlayProfile 条目内校验容器、视频编码与“实际输出音频编码”：
+//   - DirectPlay：容器、视频、输入音频均匹配同一条目；
+//   - DirectStream（MP4 Remux）：同一条目接受 MP4 封装与视频编码，且实际输出的音频编码
+//     （原生复制或 ManagedRemux 转 AAC）同样被该条目接受，绝不输出客户端未声明支持的音频编码。
+func evaluateDeviceProfile(
+	profile *DeviceProfileRequest,
+	src *MediaSourceInfo,
+	canRemuxToMP4 bool,
+	hasManagedRuntime bool,
+) (canDirectPlay, canDirectStream bool, directStreamContainer string, remuxAudioCopy bool) {
 	if profile == nil || len(profile.DirectPlayProfiles) == 0 || src == nil {
-		return true, true, ""
+		return true, true, "", false
 	}
 
 	videoCodec := ""
@@ -273,6 +295,7 @@ func evaluateDeviceProfile(profile *DeviceProfileRequest, src *MediaSourceInfo, 
 
 	hasVideoProfile := false
 	remuxToMP4Accepted := false
+	needAudioCopy := false
 
 	for _, dp := range profile.DirectPlayProfiles {
 		if dp.Type != "" && !strings.EqualFold(dp.Type, "Video") {
@@ -281,29 +304,65 @@ func evaluateDeviceProfile(profile *DeviceProfileRequest, src *MediaSourceInfo, 
 		hasVideoProfile = true
 
 		vMatch := videoCodec == "" || matchCodecList(dp.VideoCodec, videoCodec, normalizeCodecName)
-		aMatch := audioCodec == "" || matchCodecList(dp.AudioCodec, audioCodec, normalizeCodecName)
-		if !vMatch || !aMatch {
+		if !vMatch {
 			continue
 		}
 
+		// 1. 尝试 DirectPlay（原容器 + 原视频 + 原音频全部匹配同一条目）
+		aMatchOrig := audioCodec == "" || matchCodecList(dp.AudioCodec, audioCodec, normalizeCodecName)
 		cMatch := container == "" || matchCodecList(dp.Container, container, normalizeContainerName)
-		if cMatch {
-			return true, true, ""
+		if cMatch && aMatchOrig {
+			return true, true, "", false
 		}
 
-		// 同一条目同时接受视频与音频编码，且接受 MP4 封装，且服务端具备 MP4 Remux 能力时允许 DirectStream
-		if canRemuxToMP4 && matchCodecList(dp.Container, "mp4", normalizeContainerName) {
+		// 2. 尝试 MP4 Remux（同一条目必须接受 MP4 封装且接受实际输出音频编码）
+		if !canRemuxToMP4 || !matchCodecList(dp.Container, "mp4", normalizeContainerName) {
+			continue
+		}
+		if audioCodec == "" {
 			remuxToMP4Accepted = true
+			continue
+		}
+		switch audioCodec {
+		case "aac", "mp3":
+			// 两条路径均直接复制 aac/mp3
+			if aMatchOrig {
+				remuxToMP4Accepted = true
+				needAudioCopy = false
+			}
+		case "ac3", "eac3":
+			if hasManagedRuntime {
+				// ManagedRemux 默认转 AAC；若客户端支持 AAC 则走默认转码，否则客户端仅支持 AC-3/EAC-3 时开启 audioCopy 直拷
+				if matchCodecList(dp.AudioCodec, "aac", normalizeCodecName) {
+					remuxToMP4Accepted = true
+					needAudioCopy = false
+				} else if aMatchOrig {
+					remuxToMP4Accepted = true
+					needAudioCopy = true
+				}
+			} else {
+				// 备用 RemuxStream 直接复制音频流，因此输出仍为原 AC-3/EAC-3
+				if aMatchOrig {
+					remuxToMP4Accepted = true
+					needAudioCopy = true
+				}
+			}
+		default:
+			// DTS / TrueHD / FLAC / Opus 等仅受管路径可转码为 AAC；要求客户端同一条目明确支持 AAC
+			if hasManagedRuntime && matchCodecList(dp.AudioCodec, "aac", normalizeCodecName) {
+				remuxToMP4Accepted = true
+				needAudioCopy = false
+			}
 		}
 	}
 
 	if !hasVideoProfile {
-		return true, true, ""
+		return true, true, "", false
 	}
 	if remuxToMP4Accepted {
-		return false, true, "mp4"
+		return false, true, "mp4", needAudioCopy
 	}
-	return false, false, ""
+	return false, false, "", false
 }
 
 func matchCodecList(rawList, target string, norm func(string) string) bool {

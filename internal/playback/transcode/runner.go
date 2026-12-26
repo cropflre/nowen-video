@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -410,20 +411,31 @@ func (r *Runner) buildArgs(runtimeView playbacksession.GenerationRuntime, reques
 	if gopSize < 1 {
 		gopSize = r.cfg.SegmentDuration * 25
 	}
-	videoFilter := request.VideoFilter
-	if videoFilter == "" && backend == ffmpeg.HWAccelNone {
-		videoFilter = fitScaleFilter(profile.Width, profile.Height)
-	}
 	qsvGlobalQuality := 0
 	if backend == ffmpeg.HWAccelQSV {
 		qsvGlobalQuality = 23
+	}
+	ffProfile := ffmpeg.Profile{
+		Width:        profile.Width,
+		Height:       profile.Height,
+		VideoBitrate: profile.VideoBitrate,
+		AudioBitrate: profile.AudioBitrate,
+	}
+	if maxTotalBps := runtimeView.Snapshot.MaxBitrate; maxTotalBps > 0 {
+		ffProfile = applyMaxBitrateBudget(ffProfile, maxTotalBps)
+		// 显式限速时 QSV 切回码率模式，确保硬件编码同样遵守上限
+		qsvGlobalQuality = 0
+	}
+	videoFilter := request.VideoFilter
+	if videoFilter == "" && backend == ffmpeg.HWAccelNone {
+		videoFilter = fitScaleFilter(ffProfile.Width, ffProfile.Height)
 	}
 	args := ffmpeg.BuildRollingHLSArgs(ffmpeg.BuildOptions{
 		InputPath:             request.InputPath,
 		OutputDir:             runtimeView.OutputDir,
 		ExtraInput:            request.ExtraInput,
 		HWAccel:               backend,
-		Profile:               ffmpeg.Profile{Width: profile.Width, Height: profile.Height, VideoBitrate: profile.VideoBitrate, AudioBitrate: profile.AudioBitrate},
+		Profile:               ffProfile,
 		VAAPIDevice:           r.cfg.VAAPIDevice,
 		X264Preset:            r.cfg.X264Preset,
 		QSVPreset:             r.cfg.QSVPreset,
@@ -448,6 +460,102 @@ func (r *Runner) buildArgs(runtimeView playbacksession.GenerationRuntime, reques
 		AudioTrack:      runtimeView.Snapshot.AudioTrack,
 	})
 	return withMachineProgress(args), nil
+}
+
+// applyMaxBitrateBudget 按请求的总码率上限（bps）为完整 MPEG-TS 分片（视频 + 音频 + TS 封装开销）
+// 分配严格受控的编码预算，并在极低带宽档位自动下调分辨率与 VBV 缓冲区大小，
+// 确保短片（10s）与长片（30s+）的完整 TS 平均码率均严格不超过目标上限。
+func applyMaxBitrateBudget(base ffmpeg.Profile, maxTotalBps int) ffmpeg.Profile {
+	if maxTotalBps <= 0 {
+		return base
+	}
+	audioBps := parseBitrateString(base.AudioBitrate)
+	if audioBps <= 0 {
+		audioBps = 128_000
+	}
+	switch {
+	case maxTotalBps <= 192_000 && audioBps > 32_000:
+		audioBps = 32_000
+	case maxTotalBps <= 350_000 && audioBps > 48_000:
+		audioBps = 48_000
+	case maxTotalBps <= 600_000 && audioBps > 64_000:
+		audioBps = 64_000
+	case maxTotalBps <= 1_000_000 && audioBps > 96_000:
+		audioBps = 96_000
+	}
+
+	// MPEG-TS 封装 + PCR/PAT/PMT/PES 固定开销 + 短窗 VBV 余量：
+	// 高码率预留 ~16%，中低码率预留 ~18%-26%（低码率至少预留 68 kbps 覆盖 TS 封包底噪）
+	overheadRatio := 0.16
+	minOverhead := 56_000
+	switch {
+	case maxTotalBps <= 350_000:
+		overheadRatio = 0.26
+		minOverhead = 68_000
+	case maxTotalBps <= 600_000:
+		overheadRatio = 0.22
+	case maxTotalBps <= 1_600_000:
+		overheadRatio = 0.18
+	}
+	overheadBps := int(float64(maxTotalBps) * overheadRatio)
+	if overheadBps < minOverhead && maxTotalBps > 160_000 {
+		overheadBps = minOverhead
+	}
+
+	videoBps := maxTotalBps - audioBps - overheadBps
+	if videoBps < 64_000 {
+		videoBps = 64_000
+	}
+	videoK := videoBps / 1000
+	// 使用 1x 缓冲区（约 1s VBV 窗口），防止短片初期因大 VBV 预充导致平均码率越过上限
+	bufK := videoK
+	if maxTotalBps > 4_000_000 {
+		bufK = videoK * 2
+	}
+	audioK := audioBps / 1000
+
+	out := base
+	// 低码率档位同步下调最大目标分辨率，避免高分辨率下 x264 撞到 QP=51 下限导致码率压不住
+	switch {
+	case maxTotalBps <= 350_000:
+		if out.Width > 320 || out.Height > 180 {
+			out.Width, out.Height = 320, 180
+		}
+	case maxTotalBps <= 700_000:
+		if out.Width > 640 || out.Height > 360 {
+			out.Width, out.Height = 640, 360
+		}
+	case maxTotalBps <= 1_200_000:
+		if out.Width > 854 || out.Height > 480 {
+			out.Width, out.Height = 854, 480
+		}
+	}
+	out.VideoBitrate = fmt.Sprintf("%dk", videoK)
+	out.MaxBitrate = fmt.Sprintf("%dk", videoK)
+	out.BufSize = fmt.Sprintf("%dk", bufK)
+	out.AudioBitrate = fmt.Sprintf("%dk", audioK)
+	return out
+}
+
+func parseBitrateString(raw string) int {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return 0
+	}
+	mul := 1
+	switch {
+	case strings.HasSuffix(s, "k"):
+		mul = 1000
+		s = strings.TrimSuffix(s, "k")
+	case strings.HasSuffix(s, "m"):
+		mul = 1_000_000
+		s = strings.TrimSuffix(s, "m")
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n * mul
 }
 
 func (r *Runner) waitForFirstSegment(ctx context.Context, outputDir string) error {

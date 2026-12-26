@@ -35,20 +35,29 @@ var managedRemuxVideoCodecs = map[string]bool{
 	"hevc": true,
 }
 
-// MP4 audio copy is deliberately conservative. Everything else is converted to
-// AAC-LC while video remains bit-for-bit copied, covering DTS/TrueHD/FLAC/Opus
-// sources without the startup cost of full video transcoding.
+// MP4 audio copy is deliberately conservative for Web browsers. Everything else
+// is converted to AAC-LC while video remains bit-for-bit copied. When a native
+// Emby client explicitly negotiates AC-3/EAC-3 passthrough in MP4 (audioCopy=1),
+// ISOBMFF supports copying AC-3/EAC-3 directly without transcoding to AAC.
 var mp4CopyAudioCodecs = map[string]bool{
 	"":    true,
 	"aac": true,
 	"mp3": true,
 }
 
-func managedRemuxMode(media *model.Media) (ManagedRemuxMode, bool) {
-	return managedRemuxModeForAudioCodec(media, "")
+var mp4ClientAudioCopyCodecs = map[string]bool{
+	"":     true,
+	"aac":  true,
+	"mp3":  true,
+	"ac3":  true,
+	"eac3": true,
 }
 
-func managedRemuxModeForAudioCodec(media *model.Media, overrideAudioCodec string) (ManagedRemuxMode, bool) {
+func managedRemuxMode(media *model.Media) (ManagedRemuxMode, bool) {
+	return managedRemuxModeForAudioCodec(media, "", false)
+}
+
+func managedRemuxModeForAudioCodec(media *model.Media, overrideAudioCodec string, allowClientAudioCopy bool) (ManagedRemuxMode, bool) {
 	if media == nil || media.StreamURL != "" {
 		return "", false
 	}
@@ -63,7 +72,35 @@ func managedRemuxModeForAudioCodec(media *model.Media, overrideAudioCodec string
 	if mp4CopyAudioCodecs[audioCodec] {
 		return ManagedRemuxCopyAudio, true
 	}
+	if allowClientAudioCopy && mp4ClientAudioCopyCodecs[audioCodec] {
+		return ManagedRemuxCopyAudio, true
+	}
 	return ManagedRemuxTranscodeAudio, true
+}
+
+// HasManagedRemuxRuntime 报告当前 StreamService 是否已挂载受管执行 Runtime。
+func (s *StreamService) HasManagedRemuxRuntime() bool {
+	return s != nil && s.execution != nil && s.execution.ExecutionRuntime() != nil
+}
+
+// ProbeMedia 获取指纹校验有效的媒体探测记录（缓存失效时按需单飞重探并落库）。
+func (s *StreamService) ProbeMedia(ctx context.Context, media *model.Media) *model.MediaProbeRecord {
+	if s == nil || s.execution == nil || media == nil {
+		return nil
+	}
+	if cached := s.execution.GetCachedMediaProbe(media); cached != nil {
+		return cached
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	record, err := s.execution.ProbeMedia(probeCtx, media)
+	if err != nil {
+		return nil
+	}
+	return record
 }
 
 // CanManagedRemuxByID reports whether video can be copied into fragmented MP4.
@@ -255,15 +292,27 @@ func (s *StreamService) ManagedRemuxStream(mediaID string, w http.ResponseWriter
 	}
 
 	selectedAudioCodec := ""
-	if s.execution != nil {
-		if probe := s.execution.GetCachedMediaProbe(media); probe != nil {
-			if audios := probe.AudioStreams(); audioTrack >= 0 && audioTrack < len(audios) {
-				selectedAudioCodec = audios[audioTrack].Codec
-			}
+	probeFound := false
+	if probe := s.ProbeMedia(r.Context(), media); probe != nil {
+		if audios := probe.AudioStreams(); audioTrack >= 0 && audioTrack < len(audios) {
+			selectedAudioCodec = audios[audioTrack].Codec
+			probeFound = true
 		}
 	}
 
-	mode, ok := managedRemuxModeForAudioCodec(media, selectedAudioCodec)
+	allowClientAudioCopy := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("audioCopy")), "1") ||
+		strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("audioCopy")), "true")
+
+	var mode ManagedRemuxMode
+	var ok bool
+	if audioTrack > 0 && !probeFound && !allowClientAudioCopy {
+		// 非默认音轨且无法确认其真实编码时，绝不借用第 0 轨编码盲目直拷，安全降级为转码 AAC
+		if _, canVideoCopy := managedRemuxModeForAudioCodec(media, "", false); canVideoCopy {
+			mode, ok = ManagedRemuxTranscodeAudio, true
+		}
+	} else {
+		mode, ok = managedRemuxModeForAudioCodec(media, selectedAudioCodec, allowClientAudioCopy)
+	}
 	if !ok {
 		return fmt.Errorf("媒体视频编码不适合 Remux: %s", media.VideoCodec)
 	}

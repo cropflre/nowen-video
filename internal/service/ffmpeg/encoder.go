@@ -273,6 +273,13 @@ func buildVideoArgs(opts BuildOptions, gopStr string) []string {
 				crf = 23
 			}
 			args = append(args, "-crf", strconv.Itoa(crf))
+			// 当会话指定了 MaxBitrate 时启用 VBV Capped-CRF，确保软件编码实际输出不超过带宽上限。
+			if opts.Profile.MaxBitrate != "" {
+				args = append(args,
+					"-maxrate", maxRate,
+					"-bufsize", bufSize,
+				)
+			}
 		} else {
 			args = append(args,
 				"-b:v", p.VideoBitrate,

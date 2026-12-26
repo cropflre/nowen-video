@@ -104,11 +104,18 @@ func (h *Handler) serveVideoStream(c *gin.Context, forceOriginal bool) {
 
 		if wantRemux || legacyRemux || managedRemux {
 			remuxReq := c.Request
-			if audioTrack, hasAudio, _, _ := parseEmbyPlaybackTracks(c, 2); hasAudio {
+			audioTrack, hasAudio, _, _ := parseEmbyPlaybackTracks(c, 2)
+			audioCopy := boolQuery(c, "AudioCopy")
+			if hasAudio || audioCopy {
 				cloned := c.Request.Clone(c.Request.Context())
 				uCopy := *c.Request.URL
 				q := uCopy.Query()
-				q.Set("audioTrack", itoa(audioTrack))
+				if hasAudio {
+					q.Set("audioTrack", itoa(audioTrack))
+				}
+				if audioCopy {
+					q.Set("audioCopy", "1")
+				}
 				uCopy.RawQuery = q.Encode()
 				cloned.URL = &uCopy
 				remuxReq = cloned

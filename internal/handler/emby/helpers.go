@@ -1,6 +1,7 @@
 package emby
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
@@ -91,17 +92,27 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 	width := parseResolutionWidth(m.Resolution)
 	height := parseResolutionHeight(m.Resolution)
 
-	// 优先读取真实 ffprobe 探测缓存，补全分辨率、码率、HDR、帧率与多音轨。
+	// 优先通过指纹校验的 ProbeMedia 获取最新探测记录（与执行阶段保持一致），
+	// 未挂载 StreamService 时再回退读取持久化 MediaProbeRepo。
 	var probe *model.MediaProbeRecord
-	if h.mediaProbeRepo != nil {
+	if h.stream != nil {
+		var reqCtx context.Context
+		if c != nil && c.Request != nil {
+			reqCtx = c.Request.Context()
+		}
+		probe = h.stream.ProbeMedia(reqCtx, m)
+	}
+	if probe == nil && h.mediaProbeRepo != nil {
 		if p, err := h.mediaProbeRepo.FindByMediaID(m.ID); err == nil && p != nil {
 			probe = p
-			if p.Width > 0 {
-				width = p.Width
-			}
-			if p.Height > 0 {
-				height = p.Height
-			}
+		}
+	}
+	if probe != nil {
+		if probe.Width > 0 {
+			width = probe.Width
+		}
+		if probe.Height > 0 {
+			height = probe.Height
 		}
 	}
 
