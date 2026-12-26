@@ -121,12 +121,13 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 		maxStreamingBitrate = activeProfile.MaxStreamingBitrate
 	}
 
-	sources := scoped.buildMediaSources(m, c)
+	sources, probeUnavail := scoped.buildMediaSourcesWithProbeStatus(m, c)
 	if requestedSourceID != "" && len(sources) > 1 {
 		for i := range sources {
 			if sources[i].Id == requestedSourceID || scoped.resolveID(requestedSourceID) == scoped.resolveID(sources[i].Id) {
 				if i > 0 {
 					sources[0], sources[i] = sources[i], sources[0]
+					probeUnavail[0], probeUnavail[i] = probeUnavail[i], probeUnavail[0]
 				}
 				break
 			}
@@ -138,9 +139,10 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 
 	for i := range sources {
 		src := &sources[i]
+		unverifiedProbe := i < len(probeUnavail) && probeUnavail[i]
 
 		// 1. 应用客户端显式指定的音轨/字幕轨
-		if audioStreamIdx != nil && hasStreamOfType(src.MediaStreams, "Audio", *audioStreamIdx) {
+		if audioStreamIdx != nil && (hasStreamOfType(src.MediaStreams, "Audio", *audioStreamIdx) || (unverifiedProbe && *audioStreamIdx >= 1)) {
 			idx := *audioStreamIdx
 			src.DefaultAudioStreamIndex = &idx
 		}
@@ -163,7 +165,7 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 					hasManagedRuntime = h.stream.HasManagedRemuxRuntime()
 				}
 			}
-			canDirectPlay, canDirectStream, directStreamContainer, remuxAudioCopy := evaluateDeviceProfile(activeProfile, src, canRemuxToMP4, hasManagedRuntime)
+			canDirectPlay, canDirectStream, directStreamContainer, remuxAudioCopy := evaluateDeviceProfile(activeProfile, src, canRemuxToMP4, hasManagedRuntime, !unverifiedProbe)
 			if !canDirectPlay {
 				src.SupportsDirectPlay = false
 			}
@@ -177,6 +179,7 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 				remuxURL := fmt.Sprintf("/Videos/%s/stream.%s", src.Id, directStreamContainer)
 				remuxParams := url.Values{}
 				remuxParams.Set("Static", "false")
+				remuxParams.Set("SourceTag", src.ETag)
 				if src.DefaultAudioStreamIndex != nil {
 					remuxParams.Set("AudioStreamIndex", strconv.Itoa(*src.DefaultAudioStreamIndex))
 				}
@@ -199,12 +202,12 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 			src.DirectStreamUrl = ""
 		}
 
-		// 4. 源码率超出客户端 MaxStreamingBitrate 时，直放与视频 copy 转封装均会超限：
+		// 4. 源码率超出客户端 MaxStreamingBitrate（或探测失败无法确认码率）时，
+		//    直放与视频 copy 转封装均无法保证遵守上限：
 		//    必须取消 DirectPlay / DirectStream 并清空 DirectStreamUrl，同时保留真实源 Bitrate，
 		//    仅通过 TranscodingUrl 传递目标 maxBitrate。
-		sourceBitrate := src.Bitrate
-		overBitrateBudget := maxStreamingBitrate > 0 && sourceBitrate > 0 && maxStreamingBitrate < sourceBitrate
-		if overBitrateBudget {
+		unknownLocalRate := !src.IsRemote && (unverifiedProbe || src.Bitrate <= 0)
+		if maxStreamingBitrate > 0 && (unknownLocalRate || src.Bitrate > maxStreamingBitrate) {
 			src.SupportsDirectPlay = false
 			src.SupportsDirectStream = false
 			src.DirectStreamUrl = ""
@@ -266,6 +269,7 @@ func evaluateDeviceProfile(
 	src *MediaSourceInfo,
 	canRemuxToMP4 bool,
 	hasManagedRuntime bool,
+	probeVerified bool,
 ) (canDirectPlay, canDirectStream bool, directStreamContainer string, remuxAudioCopy bool) {
 	if profile == nil || len(profile.DirectPlayProfiles) == 0 || src == nil {
 		return true, true, "", false
@@ -302,6 +306,22 @@ func evaluateDeviceProfile(
 			continue
 		}
 		hasVideoProfile = true
+
+		// 当本地媒体探测失败（probeVerified=false）时，磁盘文件的真实视频/音频编码无法验证：
+		// 仅当客户端未限制对应编码（通配或留空）时才允许放行，绝不输出未验证的直拷流（AudioCopy=1）。
+		if !probeVerified {
+			wildcardContainer := isWildcardCodecList(dp.Container)
+			wildcardVideo := isWildcardCodecList(dp.VideoCodec)
+			wildcardAudio := isWildcardCodecList(dp.AudioCodec)
+			if wildcardContainer && wildcardVideo && wildcardAudio {
+				return true, true, "", false
+			}
+			if canRemuxToMP4 && hasManagedRuntime && wildcardVideo && matchCodecList(dp.Container, "mp4", normalizeContainerName) && matchCodecList(dp.AudioCodec, "aac", normalizeCodecName) {
+				remuxToMP4Accepted = true
+				needAudioCopy = false
+			}
+			continue
+		}
 
 		vMatch := videoCodec == "" || matchCodecList(dp.VideoCodec, videoCodec, normalizeCodecName)
 		if !vMatch {
@@ -363,6 +383,11 @@ func evaluateDeviceProfile(
 		return false, true, "mp4", needAudioCopy
 	}
 	return false, false, "", false
+}
+
+func isWildcardCodecList(rawList string) bool {
+	trimmed := strings.TrimSpace(rawList)
+	return trimmed == "" || trimmed == "*"
 }
 
 func matchCodecList(rawList, target string, norm func(string) string) bool {

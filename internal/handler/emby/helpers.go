@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -42,11 +43,17 @@ func atoiSafe(s string) int {
 // 第一个元素始终是当前请求的媒体本身，随后附加当前用户可见范围内的其他版本，
 // 防止受限账号通过多版本分组看到无权限媒体库中的文件。
 func (h *Handler) buildMediaSources(m *model.Media, c *gin.Context) []MediaSourceInfo {
+	sources, _ := h.buildMediaSourcesWithProbeStatus(m, c)
+	return sources
+}
+
+func (h *Handler) buildMediaSourcesWithProbeStatus(m *model.Media, c *gin.Context) ([]MediaSourceInfo, []bool) {
 	scoped := h.browse(c)
-	primary := scoped.buildMediaSource(m, c)
+	primary, primaryUnavail := scoped.buildMediaSourceWithProbeStatus(m, c)
 	out := []MediaSourceInfo{primary}
+	unavail := []bool{primaryUnavail}
 	if m == nil || scoped.mediaRepo == nil {
-		return out
+		return out, unavail
 	}
 	seen := map[string]bool{m.ID: true}
 	appendVersions := func(list []model.Media) {
@@ -56,7 +63,9 @@ func (h *Handler) buildMediaSources(m *model.Media, c *gin.Context) []MediaSourc
 				continue
 			}
 			seen[v.ID] = true
-			out = append(out, scoped.buildMediaSource(v, c))
+			src, probeUnavail := scoped.buildMediaSourceWithProbeStatus(v, c)
+			out = append(out, src)
+			unavail = append(unavail, probeUnavail)
 		}
 	}
 	if m.DuplicateOf != "" || m.DuplicateGroup != "" {
@@ -70,11 +79,58 @@ func (h *Handler) buildMediaSources(m *model.Media, c *gin.Context) []MediaSourc
 			appendVersions(grouped)
 		}
 	}
-	return out
+	return out, unavail
+}
+
+// resolveMediaProbe 获取当前媒体的有效探测记录，并报告受管本地文件是否发生探测不可用。
+// 当受管执行 Runtime 已挂载时，ProbeMedia 负责指纹校验与按需重探；一旦返回 nil，
+// 说明文件已变更且无法重探，绝不回退读取过期的 media_probe_cache 记录。
+func (h *Handler) resolveMediaProbe(m *model.Media, c *gin.Context, isRemote bool) (probe *model.MediaProbeRecord, probeUnavailable bool) {
+	if m == nil {
+		return nil, false
+	}
+	hasManagedRuntime := h.stream != nil && h.stream.HasManagedRemuxRuntime()
+	if h.stream != nil {
+		var reqCtx context.Context
+		if c != nil && c.Request != nil {
+			reqCtx = c.Request.Context()
+		}
+		probe = h.stream.ProbeMedia(reqCtx, m)
+	}
+	if probe != nil {
+		return probe, false
+	}
+	if hasManagedRuntime && !isRemote {
+		return nil, true
+	}
+	if h.mediaProbeRepo != nil {
+		if p, err := h.mediaProbeRepo.FindByMediaID(m.ID); err == nil && p != nil {
+			if !isRemote && m.FilePath != "" && p.SourceSize > 0 {
+				if fi, err := os.Stat(m.FilePath); err == nil && !fi.IsDir() {
+					if fi.Size() != p.SourceSize || (p.SourceModTimeNS != 0 && fi.ModTime().UnixNano() != p.SourceModTimeNS) {
+						return nil, true
+					}
+				}
+			}
+			return p, false
+		}
+	}
+	return nil, false
 }
 
 // buildMediaSource 将 nowen 的 Media 转成 Emby `MediaSourceInfo`。
 func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceInfo {
+	src, _ := h.buildMediaSourceWithProbeStatus(m, c)
+	return src
+}
+
+// mediaSourceTag 与本地探测缓存使用相同的文件属性，区分同一路径下的不同版本。
+func mediaSourceTag(m *model.Media, size, modTimeNS int64) string {
+	return shortTag(fmt.Sprintf("%s|%s|%d|%d", m.ID, m.FilePath, size, modTimeNS))
+}
+
+// buildMediaSourceWithProbeStatus 构造 Emby MediaSourceInfo 并返回探测是否不可用。
+func (h *Handler) buildMediaSourceWithProbeStatus(m *model.Media, c *gin.Context) (MediaSourceInfo, bool) {
 	embyID := h.idMap.ToEmbyID(m.ID)
 	container := containerFromPath(m.FilePath)
 	isRemote := strings.TrimSpace(m.StreamURL) != ""
@@ -92,21 +148,7 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 	width := parseResolutionWidth(m.Resolution)
 	height := parseResolutionHeight(m.Resolution)
 
-	// 优先通过指纹校验的 ProbeMedia 获取最新探测记录（与执行阶段保持一致），
-	// 未挂载 StreamService 时再回退读取持久化 MediaProbeRepo。
-	var probe *model.MediaProbeRecord
-	if h.stream != nil {
-		var reqCtx context.Context
-		if c != nil && c.Request != nil {
-			reqCtx = c.Request.Context()
-		}
-		probe = h.stream.ProbeMedia(reqCtx, m)
-	}
-	if probe == nil && h.mediaProbeRepo != nil {
-		if p, err := h.mediaProbeRepo.FindByMediaID(m.ID); err == nil && p != nil {
-			probe = p
-		}
-	}
+	probe, probeUnavailable := h.resolveMediaProbe(m, c, isRemote)
 	if probe != nil {
 		if probe.Width > 0 {
 			width = probe.Width
@@ -134,9 +176,31 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 		name = fmt.Sprintf("%s [%s]", m.Title, m.Resolution)
 	}
 
+	// 优先使用指纹校验有效的最新探测元数据计算大小、时长与真实码率，
+	// 避免同路径替换影片或媒体表时长缺失导致 MaxStreamingBitrate 限速被绕过。
+	fileSize := m.FileSize
+	var modTimeNS int64
+	if probe != nil && probe.SourceSize > 0 && (isRemote || probe.SourceModTimeNS != 0) {
+		fileSize, modTimeNS = probe.SourceSize, probe.SourceModTimeNS
+	} else if !isRemote && m.FilePath != "" {
+		if fi, err := os.Stat(m.FilePath); err == nil && !fi.IsDir() && fi.Size() > 0 {
+			fileSize, modTimeNS = fi.Size(), fi.ModTime().UnixNano()
+		}
+	}
+
+	durationSec := m.Duration
+	// 文件已变更或重探失败时，旧时长与当前大小不属于同一份可信记录。
+	if probeUnavailable || (!isRemote && fileSize != m.FileSize && (probe == nil || probe.DurationMS <= 0)) {
+		durationSec = 0
+	} else if probe != nil && probe.DurationMS > 0 {
+		durationSec = float64(probe.DurationMS) / 1000.0
+	} else if durationSec <= 0 && m.Runtime > 0 {
+		durationSec = float64(m.Runtime) * 60.0
+	}
+
 	var bitrate int
-	if m.FileSize > 0 && m.Duration > 0 {
-		bitrate = int(float64(m.FileSize*8) / m.Duration)
+	if fileSize > 0 && durationSec > 0 {
+		bitrate = int(float64(fileSize*8) / durationSec)
 	}
 
 	var defaultAudioIdx *int
@@ -169,10 +233,10 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 		Path:                       m.FilePath,
 		Type:                       "Default",
 		Container:                  container,
-		Size:                       m.FileSize,
+		Size:                       fileSize,
 		Name:                       name,
 		IsRemote:                   isRemote,
-		RunTimeTicks:               secondsToTicks(m.Duration),
+		RunTimeTicks:               secondsToTicks(durationSec),
 		SupportsDirectStream:       true,
 		SupportsDirectPlay:         !isRemote,
 		SupportsProbing:            true,
@@ -182,7 +246,7 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 		DirectStreamUrl:            streamPath,
 		DefaultAudioStreamIndex:    defaultAudioIdx,
 		DefaultSubtitleStreamIndex: defaultSubIdx,
-		ETag:                       shortTag(m.ID + "|" + m.FilePath + "|" + strconv.FormatInt(m.FileSize, 10)),
+		ETag:                       mediaSourceTag(m, fileSize, modTimeNS),
 	}
 
 	if canRemux {
@@ -195,11 +259,8 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 		src.Protocol = "Http"
 		src.Path = m.StreamURL
 	}
-	if src.RunTimeTicks == 0 && m.Runtime > 0 {
-		src.RunTimeTicks = minutesToTicks(m.Runtime)
-	}
 
-	return src
+	return src, probeUnavailable
 }
 
 // externalSubtitleStartIndex 返回该媒体外挂字幕在 MediaStreams 中的起始 Index，

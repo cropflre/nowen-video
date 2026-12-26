@@ -2,6 +2,7 @@ package emby
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-video/nowen-video/internal/service"
 )
 
 // ==================== Video 流接口 ====================
@@ -106,6 +108,16 @@ func (h *Handler) serveVideoStream(c *gin.Context, forceOriginal bool) {
 			remuxReq := c.Request
 			audioTrack, hasAudio, _, _ := parseEmbyPlaybackTracks(c, 2)
 			audioCopy := boolQuery(c, "AudioCopy")
+			// 同路径换片后不能沿用旧协商结果，尤其不能将新音轨按旧 AudioCopy 约定直拷。
+			// 在两条转封装路径写响应前统一检查，旧客户端未带版本的请求仍走原路径。
+			if tag := queryInsensitive(c, "SourceTag"); tag != "" && tag != mediaSourceTag(media, fileInfo.Size(), fileInfo.ModTime().UnixNano()) {
+				if audioCopy && h.stream.HasManagedRemuxRuntime() && h.stream.ProbeMedia(c.Request.Context(), media) == nil {
+					c.JSON(http.StatusBadGateway, gin.H{"Error": "Unable to verify audio codec for requested remux"})
+					return
+				}
+				c.JSON(http.StatusConflict, gin.H{"Error": "Media source changed, request PlaybackInfo again"})
+				return
+			}
 			if hasAudio || audioCopy {
 				cloned := c.Request.Clone(c.Request.Context())
 				uCopy := *c.Request.URL
@@ -124,6 +136,11 @@ func (h *Handler) serveVideoStream(c *gin.Context, forceOriginal bool) {
 				return
 			} else if c.Writer.Written() {
 				h.logger.Warnf("[emby] managed remux failed after writing headers media=%s err=%v", uuid, err)
+				return
+			} else if errors.Is(err, service.ErrManagedRemuxAudioUnverified) {
+				// 明确要求音频直拷但无法验证目标音轨编码时，绝不回退到盲拷 RemuxStream
+				h.logger.Warnf("[emby] managed remux rejected unverified audio copy media=%s err=%v", uuid, err)
+				c.JSON(http.StatusBadGateway, gin.H{"Error": "Unable to verify audio codec for requested remux"})
 				return
 			} else {
 				// ManagedRemuxStream 不可用时（例如未注入执行 Runtime），退回 RemuxStream 输出 fMP4

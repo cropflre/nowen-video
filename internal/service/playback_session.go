@@ -306,10 +306,24 @@ func (s *PlaybackSessionService) startGeneration(
 	if unresolvedRemoteInput(inputPath) {
 		return nil, fmt.Errorf("remote media input is unavailable for transcoding")
 	}
-	fps := 25.0
-	if probe := s.execution.GetCachedMediaProbe(media); probe != nil {
-		if value := probe.FrameRate(); value > 0 {
-			fps = value
+	var fps float64 // 0 表示未知，由编码器根据输入帧率决定是否限帧。
+	if s.execution != nil {
+		probe := s.execution.GetCachedMediaProbe(media)
+		if probe == nil {
+			probeBase := ctx
+			if probeBase == nil {
+				probeBase = context.Background()
+			}
+			probeCtx, cancel := context.WithTimeout(probeBase, 5*time.Second)
+			if fresh, err := s.execution.ProbeMedia(probeCtx, media); err == nil {
+				probe = fresh
+			}
+			cancel()
+		}
+		if probe != nil {
+			if value := probe.FrameRate(); value > 0 {
+				fps = value
+			}
 		}
 	}
 	return s.runner.Start(ctx, playbacktranscode.StartRequest{

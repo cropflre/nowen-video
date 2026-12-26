@@ -407,10 +407,6 @@ func (r *Runner) buildArgs(runtimeView playbacksession.GenerationRuntime, reques
 	if fps <= 0 {
 		fps = 25
 	}
-	gopSize := int(math.Round(fps * float64(r.cfg.SegmentDuration)))
-	if gopSize < 1 {
-		gopSize = r.cfg.SegmentDuration * 25
-	}
 	qsvGlobalQuality := 0
 	if backend == ffmpeg.HWAccelQSV {
 		qsvGlobalQuality = 23
@@ -421,14 +417,40 @@ func (r *Runner) buildArgs(runtimeView playbacksession.GenerationRuntime, reques
 		VideoBitrate: profile.VideoBitrate,
 		AudioBitrate: profile.AudioBitrate,
 	}
-	if maxTotalBps := runtimeView.Snapshot.MaxBitrate; maxTotalBps > 0 {
+	maxTotalBps := runtimeView.Snapshot.MaxBitrate
+	var fpsFilter string
+	if maxTotalBps > 0 {
 		ffProfile = applyMaxBitrateBudget(ffProfile, maxTotalBps)
 		// 显式限速时 QSV 切回码率模式，确保硬件编码同样遵守上限
 		qsvGlobalQuality = 0
+		// 极低码率档位（<= 500 kbps）将高帧率源（如 60fps）收敛到 30fps，
+		// 避免高频帧头与 MPEG-TS PES 封装开销导致 10s/30s 平均码率轻微越界，同时提升单帧画质。
+		if maxTotalBps <= 500_000 && backend == ffmpeg.HWAccelNone {
+			switch {
+			case request.FPS <= 0:
+				// FFprobe 不可用时让 FFmpeg 读取实际输入帧率，避免将 24/25 fps 素材升帧。
+				// GOP 取上界，低帧率由按分片时间强制关键帧的规则对齐。
+				fps = 30
+				fpsFilter = "fps='if(gt(source_fps,0),min(source_fps,30),30)'"
+			case fps > 30.5:
+				fps = 30
+				fpsFilter = "fps=30"
+			}
+		}
+	}
+	gopSize := int(math.Round(fps * float64(r.cfg.SegmentDuration)))
+	if gopSize < 1 {
+		gopSize = r.cfg.SegmentDuration * 25
 	}
 	videoFilter := request.VideoFilter
 	if videoFilter == "" && backend == ffmpeg.HWAccelNone {
 		videoFilter = fitScaleFilter(ffProfile.Width, ffProfile.Height)
+	}
+	if fpsFilter != "" {
+		if videoFilter != "" {
+			videoFilter += ","
+		}
+		videoFilter += fpsFilter
 	}
 	args := ffmpeg.BuildRollingHLSArgs(ffmpeg.BuildOptions{
 		InputPath:             request.InputPath,

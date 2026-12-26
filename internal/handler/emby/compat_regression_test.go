@@ -611,3 +611,257 @@ func TestRegressionHLSBitrateAndMP4AudioCodecFidelity(t *testing.T) {
 		t.Fatalf("stale-probe AAC-only client received undeclared codec %s", got)
 	}
 }
+
+func TestRegressionRound6MetadataFreshnessProbeSafetyAndHighFPS(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg unavailable")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe unavailable")
+	}
+
+	e := setupThirdPartyTestEnv(t)
+	e.cfg.Cache.CacheDir = filepath.Join(e.tempDir, "r6-cache")
+	e.cfg.App.FFmpegPath = "ffmpeg"
+	e.cfg.App.FFprobePath = "ffprobe"
+
+	// 1. 生成 60fps 6s 高码率 720p 双音轨 MKV（轨 1 AAC，轨 2 AC-3），但数据库刻意保留过期/缺失元数据
+	samplePath := filepath.Join(e.tempDir, "r6_highfps_dual.mkv")
+	cmd := exec.Command(
+		"ffmpeg", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=60",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+		"-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000",
+		"-t", "6", "-g", "60",
+		"-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0",
+		"-c:v", "libx264", "-preset", "ultrafast",
+		"-c:a:0", "aac", "-c:a:1", "ac3",
+		samplePath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg sample failed: %v %s", err, string(out))
+	}
+	fi, err := os.Stat(samplePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 数据库故意写入极小旧文件大小（模拟同路径替换高码率影片）
+	if err := e.db.Model(&model.Media{}).Where("id = ?", e.movie1ID).Updates(map[string]any{
+		"file_path":   samplePath,
+		"file_size":   int64(40000),
+		"duration":    6.0,
+		"video_codec": "h264",
+		"audio_codec": "aac",
+		"resolution":  "720p",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	execution, err := service.NewMediaExecutionService(e.db, e.cfg, e.h.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h.stream = service.NewStreamService(e.repos.Media, e.repos.Series, execution, e.cfg, e.h.logger)
+	sessions, err := service.NewPlaybackSessionServiceWithExecution(e.repos.Media, execution, e.cfg, e.h.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embyPlaybackRuntimes.Store(e.h, &embyPlaybackRuntime{
+		sessions: sessions,
+		entries:  make(map[string]*embyPlaybackMapping),
+	})
+	t.Cleanup(func() {
+		embyPlaybackRuntimes.Delete(e.h)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = sessions.Shutdown(ctx)
+	})
+
+	// 1a. 同路径替换后，数据库旧 FileSize 不得绕过 MaxStreamingBitrate（含 EnableTranscoding=false）
+	replacedSrc := postPlaybackPrimarySource(t, e, `{"MaxStreamingBitrate":1500000,"EnableTranscoding":false,"AudioStreamIndex":1,"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mp4","VideoCodec":"h264","AudioCodec":"aac"}]}}`)
+	if replacedSrc.Size != fi.Size() || replacedSrc.Bitrate <= 1500000 {
+		t.Fatalf("expected fresh probe size/bitrate, got size=%d (want %d) bitrate=%d", replacedSrc.Size, fi.Size(), replacedSrc.Bitrate)
+	}
+	if replacedSrc.SupportsDirectPlay || replacedSrc.SupportsDirectStream || replacedSrc.DirectStreamUrl != "" || replacedSrc.SupportsTranscoding {
+		t.Fatalf("replaced high-bitrate file must suppress direct paths: %+v", replacedSrc)
+	}
+
+	// 1b. 数据库 Duration=0 时，仍须通过最新探测时长拦截超限直放/转封装并启用转码
+	if err := e.db.Model(&model.Media{}).Where("id = ?", e.movie1ID).Updates(map[string]any{
+		"file_size": fi.Size(),
+		"duration":  0.0,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	missingDurSrc := postPlaybackPrimarySource(t, e, `{"MaxStreamingBitrate":1500000,"AudioStreamIndex":1,"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mp4","VideoCodec":"h264","AudioCodec":"aac"}]}}`)
+	if missingDurSrc.Bitrate <= 1500000 || missingDurSrc.SupportsDirectPlay || missingDurSrc.SupportsDirectStream || missingDurSrc.DirectStreamUrl != "" || !missingDurSrc.SupportsTranscoding || !strings.Contains(missingDurSrc.TranscodingUrl, "maxBitrate=1500000") {
+		t.Fatalf("missing DB duration must still enforce MaxStreamingBitrate: %+v", missingDurSrc)
+	}
+
+	// 2. 60fps @ 256kbps（含 mtime 变更使探测缓存失效后）完整 TS 总平均码率严格 <= 256kbps
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(samplePath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	embyID := e.h.idMap.ToEmbyID(e.movie1ID)
+	checkLowBitrateHLS(t, e, "r6fps60", "30/1")
+
+	// 在替换文件前获取真实协商地址，覆盖之后成功和失败的两条重探路径。
+	const ac3Request = `{"AudioStreamIndex":2,"DeviceProfile":{"DirectPlayProfiles":[{"Type":"Video","Container":"mp4","VideoCodec":"h264","AudioCodec":"ac3"}]}}`
+	before := postPlaybackPrimarySource(t, e, ac3Request)
+	if !strings.Contains(before.DirectStreamUrl, "AudioCopy=1") || !strings.Contains(before.DirectStreamUrl, "SourceTag=") {
+		t.Fatal("missing versioned audio copy URL")
+	}
+	oldURL := "/emby" + before.DirectStreamUrl
+	if w := e.do(http.MethodGet, oldURL, "", e.authHeaders()); w.Code != http.StatusOK {
+		t.Fatalf("initial remux status %d", w.Code)
+	}
+
+	// 3. 替换第 2 轨 AC-3 -> AAC 且 ffprobe 不可用时：
+	//    (a) PlaybackInfo 拒绝为仅支持 AC-3 的客户端提供未验证的 MP4 直通，安全回退转码；
+	//    (b) 直接访问旧 AudioCopy=1 URL 必须返回 502，不得盲目输出 AAC。
+	replacedAudio := filepath.Join(e.tempDir, "r6_aac_track2.mkv")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-i", samplePath, "-map", "0", "-c", "copy", "-c:a:1", "aac", replacedAudio).CombinedOutput(); err != nil {
+		t.Fatalf("replace track2 failed: %v %s", err, string(out))
+	}
+	if err := os.Rename(replacedAudio, samplePath); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.App.FFprobePath = filepath.Join(e.tempDir, "missing-ffprobe")
+	brokenExec, err := service.NewMediaExecutionService(e.db, e.cfg, e.h.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h.stream = service.NewStreamService(e.repos.Media, e.repos.Series, brokenExec, e.cfg, e.h.logger)
+
+	ac3Src := postPlaybackPrimarySource(t, e, ac3Request)
+	if ac3Src.SupportsDirectStream || ac3Src.DirectStreamUrl != "" || !ac3Src.SupportsTranscoding || ac3Src.TranscodingUrl == "" {
+		t.Fatalf("probe failure must not offer unverified AC-3 direct stream: %+v", ac3Src)
+	}
+	directCopyResp := e.do(http.MethodGet, fmt.Sprintf("/emby/Videos/%s/stream.mp4?Static=false&AudioStreamIndex=2&AudioCopy=1", embyID), "", e.authHeaders())
+	if directCopyResp.Code != http.StatusBadGateway {
+		t.Fatalf("unverified AudioCopy=1 request must return 502, got %d", directCopyResp.Code)
+	}
+
+	if w := e.do(http.MethodGet, oldURL, "", e.authHeaders()); w.Code != http.StatusBadGateway {
+		t.Fatalf("unverified negotiated URL status %d", w.Code)
+	}
+
+	// 未能重探时不能将新大小与旧片时长或刮削器给出的分钟数混用。
+	if err := e.db.Model(&model.Media{}).Where("id = ?", e.movie1ID).Updates(map[string]any{"duration": 600, "runtime": 10}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, allow := range []bool{false, true} {
+		src := postPlaybackPrimarySource(t, e, fmt.Sprintf(`{"MaxStreamingBitrate":2000000,"EnableTranscoding":%t}`, allow))
+		if src.RunTimeTicks != 0 || src.Bitrate != 0 || src.SupportsDirectPlay || src.SupportsDirectStream || src.DirectStreamUrl != "" {
+			t.Fatalf("unverified duration used for playback: ticks=%d bitrate=%d", src.RunTimeTicks, src.Bitrate)
+		}
+		if src.SupportsTranscoding != allow || (src.TranscodingUrl != "") != allow || (allow && !strings.Contains(src.TranscodingUrl, "maxBitrate=2000000")) {
+			t.Fatalf("wrong transcode fallback for EnableTranscoding=%v", allow)
+		}
+	}
+
+	// HLS 服务也禁用探测，检查真实输出限帧和低帧率保留。
+	brokenSessions, err := service.NewPlaybackSessionServiceWithExecution(e.repos.Media, brokenExec, e.cfg, e.h.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embyPlaybackRuntimes.Store(e.h, &embyPlaybackRuntime{sessions: brokenSessions, entries: make(map[string]*embyPlaybackMapping)})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := brokenSessions.Shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	checkLowBitrateHLS(t, e, "unknown60", "30/1")
+
+	e.h.stream = service.NewStreamService(e.repos.Media, e.repos.Series, execution, e.cfg, e.h.logger)
+	if w := e.do(http.MethodGet, oldURL, "", e.authHeaders()); w.Code != http.StatusConflict {
+		t.Fatalf("replaced source must require new PlaybackInfo, got %d", w.Code)
+	}
+	after := postPlaybackPrimarySource(t, e, ac3Request)
+	if after.ETag == before.ETag || after.SupportsDirectStream || after.DirectStreamUrl != "" {
+		t.Fatal("replacement AAC stream still offered to AC-3 client")
+	}
+
+	slow := filepath.Join(e.tempDir, "slow.mkv")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "6", "-c:v", "libx264", "-c:a", "aac", slow).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	if err := os.Rename(slow, samplePath); err != nil {
+		t.Fatal(err)
+	}
+	checkLowBitrateHLS(t, e, "unknown25", "25/1")
+}
+
+func checkLowBitrateHLS(t *testing.T, e *thirdPartyTestEnv, sessionID, wantFPS string) {
+	t.Helper()
+	embyID := e.h.idMap.ToEmbyID(e.movie1ID)
+	master := e.do(http.MethodGet, fmt.Sprintf("/emby/Videos/%s/master.m3u8?PlaySessionId=%s&maxBitrate=256000", embyID, sessionID), "", e.authHeaders())
+	if master.Code != http.StatusOK {
+		t.Fatalf("master.m3u8 failed: %d %s", master.Code, master.Body.String())
+	}
+	var mediaURL string
+	for _, line := range strings.Split(master.Body.String(), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") {
+			mediaURL = line
+			break
+		}
+	}
+	if mediaURL == "" {
+		t.Fatalf("missing media playlist URL: %s", master.Body.String())
+	}
+	var playlist string
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		w := e.do(http.MethodGet, mediaURL, "", e.authHeaders())
+		if w.Code != http.StatusOK {
+			t.Fatalf("playlist failed: %d", w.Code)
+		}
+		playlist = w.Body.String()
+		if strings.Contains(playlist, "#EXT-X-ENDLIST") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("low-bitrate HLS playlist did not finish in time")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	var tsBytes int
+	var secs float64
+	for _, line := range strings.Split(playlist, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#EXTINF:") {
+			if d, err := strconv.ParseFloat(strings.Split(strings.TrimPrefix(line, "#EXTINF:"), ",")[0], 64); err == nil {
+				secs += d
+			}
+			continue
+		}
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		seg := e.do(http.MethodGet, line, "", e.authHeaders())
+		if seg.Code != http.StatusOK {
+			t.Fatalf("segment failed: %d", seg.Code)
+		}
+		if tsBytes == 0 {
+			cmd := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "default=nw=1:nk=1", "pipe:0")
+			cmd.Stdin = bytes.NewReader(seg.Body.Bytes())
+			out, err := cmd.Output()
+			rates := strings.Fields(string(out))
+			if err != nil || len(rates) == 0 || rates[0] != wantFPS {
+				t.Fatalf("first segment frame rate = %q, want %s, err=%v", out, wantFPS, err)
+			}
+		}
+		tsBytes += seg.Body.Len()
+	}
+	if tsBytes == 0 || math.Abs(secs-6) > 0.1 {
+		t.Fatalf("incomplete HLS: %d bytes in %.3f seconds", tsBytes, secs)
+	}
+	if tsBps := float64(tsBytes*8) / secs; tsBps > 256000 {
+		t.Fatalf("low-bitrate HLS TS average exceeded 256kbps: %.0f bps", tsBps)
+	}
+}

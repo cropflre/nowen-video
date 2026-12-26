@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -23,6 +24,10 @@ const (
 	ManagedRemuxCopyAudio      ManagedRemuxMode = "remux"
 	ManagedRemuxTranscodeAudio ManagedRemuxMode = "smart_remux"
 )
+
+// ErrManagedRemuxAudioUnverified 在客户端显式要求直拷音频（audioCopy=1）
+// 但无法通过有效探测确认目标音轨编码时返回，避免静默输出未声明编码。
+var ErrManagedRemuxAudioUnverified = errors.New("unable to verify audio codec for remux audio copy")
 
 // managedRemuxVideoCodecs are safe to copy into fragmented MP4 for the broad
 // Web/desktop/mobile playback contract. HEVC remains capability-gated by the
@@ -276,6 +281,9 @@ func (s *StreamService) ResolveRemuxSeekAnchor(ctx context.Context, mediaID stri
 // selects either zero-copy audio or AAC audio conversion while always copying
 // compatible video.
 func (s *StreamService) ManagedRemuxStream(mediaID string, w http.ResponseWriter, r *http.Request) error {
+	if s.execution == nil || s.execution.ExecutionRuntime() == nil {
+		return fmt.Errorf("媒体执行 Runtime 不可用")
+	}
 	media, err := s.mediaRepo.FindByID(mediaID)
 	if err != nil {
 		return ErrMediaNotFound
@@ -305,8 +313,13 @@ func (s *StreamService) ManagedRemuxStream(mediaID string, w http.ResponseWriter
 
 	var mode ManagedRemuxMode
 	var ok bool
-	if audioTrack > 0 && !probeFound && !allowClientAudioCopy {
-		// 非默认音轨且无法确认其真实编码时，绝不借用第 0 轨编码盲目直拷，安全降级为转码 AAC
+	if !probeFound {
+		if allowClientAudioCopy {
+			// 客户端明确要求音频直拷（如仅支持 AC-3/EAC-3），但当前文件无法通过有效探测验证音轨编码：
+			// 绝不借用可能已过期的数据库记录盲目直拷，直接拒绝。
+			return fmt.Errorf("%w: media=%s audioTrack=%d", ErrManagedRemuxAudioUnverified, mediaID, audioTrack)
+		}
+		// 无法通过有效探测确认目标音轨真实编码时，绝不盲目直拷音频，安全降级为转码 AAC
 		if _, canVideoCopy := managedRemuxModeForAudioCodec(media, "", false); canVideoCopy {
 			mode, ok = ManagedRemuxTranscodeAudio, true
 		}
@@ -315,9 +328,6 @@ func (s *StreamService) ManagedRemuxStream(mediaID string, w http.ResponseWriter
 	}
 	if !ok {
 		return fmt.Errorf("媒体视频编码不适合 Remux: %s", media.VideoCodec)
-	}
-	if s.execution == nil || s.execution.ExecutionRuntime() == nil {
-		return fmt.Errorf("媒体执行 Runtime 不可用")
 	}
 
 	inputPath := media.FilePath
