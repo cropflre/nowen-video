@@ -18,7 +18,13 @@ import {
   saveDanmakuLayout,
   type DanmakuLayoutPreferences,
 } from '@/utils/danmakuEngine'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import {
+  DANMAKU_STYLE_STORAGE_KEY,
+  DEFAULT_DANMAKU_APPEARANCE,
+  hexToRgba,
+  loadCaptionAppearance,
+} from '@/utils/playerCaptionStyle'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   AudioLines,
   Check,
@@ -90,10 +96,21 @@ const EMPTY_MEDIA_INFO: PlayerMediaInfo = {
   current_chapter: -1,
 }
 
+const DANMAKU_ENABLED_KEY = 'nowen-desktop-danmaku-enabled'
+
+function loadDanmakuEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(DANMAKU_ENABLED_KEY)
+    return raw === null ? true : raw !== '0'
+  } catch {
+    return true
+  }
+}
+
 const CONTROL_CLASS =
   'flex h-9 w-9 items-center justify-center rounded-full border border-transparent bg-[var(--nv-player-surface-subtle)] text-[var(--nv-player-text-primary)] transition-[background-color,border-color,color,transform] hover:bg-[var(--nv-player-surface-hover)] active:scale-[0.98]'
 const PICKER_PANEL_CLASS =
-  'absolute bottom-[4.75rem] right-4 z-30 max-h-[min(62vh,32rem)] w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-[var(--nv-radius-lg)] border border-[var(--nv-player-border)] bg-[color-mix(in_srgb,var(--nv-player-canvas)_92%,transparent)] shadow-[var(--nv-shadow-elevated)] backdrop-blur-xl'
+  'absolute bottom-[5.75rem] right-4 z-30 max-h-[min(62vh,32rem)] w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-[var(--nv-radius-lg)] border border-[var(--nv-player-border)] bg-[color-mix(in_srgb,var(--nv-player-canvas)_92%,transparent)] shadow-[var(--nv-shadow-elevated)] backdrop-blur-xl'
 
 function DesktopPlayerInner(
   {
@@ -162,10 +179,30 @@ function DesktopPlayerInner(
   const [danmakuBinding, setDanmakuBinding] = useState<DanmakuBinding | null>(null)
   const [danmakuBaseOffset, setDanmakuBaseOffset] = useState(0)
   const [danmakuOffset, setDanmakuOffset] = useState(0)
-  const [danmakuEnabled, setDanmakuEnabled] = useState(true)
+  const [danmakuEnabled, setDanmakuEnabledState] = useState<boolean>(() => loadDanmakuEnabled())
   const [danmakuLayout, setDanmakuLayout] = useState<DanmakuLayoutPreferences>(() => loadDanmakuLayout())
+  const [danmakuAppearance] = useState(() => loadCaptionAppearance(DANMAKU_STYLE_STORAGE_KEY, DEFAULT_DANMAKU_APPEARANCE))
   const [danmakuDraft, setDanmakuDraft] = useState('')
   const [danmakuSending, setDanmakuSending] = useState(false)
+  const [danmakuSyncEpoch, setDanmakuSyncEpoch] = useState(0)
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 1280, height: 720 })
+  const danmakuMountedDelayRef = useRef<Map<string, number>>(new Map())
+  const danmakuLastPosRef = useRef<number | null>(null)
+  const danmakuFloorTimeRef = useRef<number | null>(null)
+
+  const setDanmakuEnabled = useCallback((enabled: boolean) => {
+    setDanmakuEnabledState(enabled)
+    try {
+      localStorage.setItem(DANMAKU_ENABLED_KEY, enabled ? '1' : '0')
+    } catch {
+      // ignore
+    }
+    if (enabled) {
+      danmakuMountedDelayRef.current.clear()
+      danmakuFloorTimeRef.current = null
+      setDanmakuSyncEpoch((v) => v + 1)
+    }
+  }, [])
 
   const showOsd = useCallback((text: string) => {
     setOsdHint(text)
@@ -296,14 +333,46 @@ function DesktopPlayerInner(
   }, [danmakuBaseOffset, danmakuEnabled, danmakuLayout.areaRatio, danmakuLayout.speedScale, danmakuOffset, filteredDanmaku])
 
   const currentDanmakuTime = seeking && seekPreview !== null ? seekPreview : videoInfo?.position || 0
+
+  // 首帧定位与拖动跳点防突发：只让当前时间点之后自然到达的新弹幕从右侧平滑飘入，
+  // 避免刚打开续播或 seek 后瞬间在屏幕中央闪现一大批历史弹幕。
+  useEffect(() => {
+    if (!ready || !danmakuEnabled) return
+    if (seeking) {
+      danmakuMountedDelayRef.current.clear()
+      danmakuFloorTimeRef.current = currentDanmakuTime - 0.15
+      danmakuLastPosRef.current = currentDanmakuTime
+      return
+    }
+    const last = danmakuLastPosRef.current
+    if (last === null) {
+      if (currentDanmakuTime > 0) {
+        danmakuFloorTimeRef.current = currentDanmakuTime - 0.15
+        danmakuLastPosRef.current = currentDanmakuTime
+      }
+      return
+    }
+    if (Math.abs(currentDanmakuTime - last) > 1.8) {
+      danmakuMountedDelayRef.current.clear()
+      danmakuFloorTimeRef.current = currentDanmakuTime - 0.15
+      setDanmakuSyncEpoch((v) => v + 1)
+    }
+    danmakuLastPosRef.current = currentDanmakuTime
+  }, [currentDanmakuTime, danmakuEnabled, ready, seeking])
+
   const activeDanmaku = useMemo(() => {
-    if (!danmakuEnabled || preparedDanmaku.length === 0) return []
-    return queryActiveDanmaku(preparedDanmaku, currentDanmakuTime, danmakuLayout.maxVisible)
-  }, [currentDanmakuTime, danmakuEnabled, danmakuLayout.maxVisible, preparedDanmaku])
+    if (!danmakuEnabled || seeking || preparedDanmaku.length === 0) return []
+    const queried = queryActiveDanmaku(preparedDanmaku, currentDanmakuTime, danmakuLayout.maxVisible)
+    const floor = danmakuFloorTimeRef.current
+    if (floor === null) return queried
+    return queried.filter((entry) => entry.effectivePos >= floor)
+  }, [currentDanmakuTime, danmakuEnabled, danmakuLayout.maxVisible, preparedDanmaku, seeking])
 
   const handleDanmakuOffsetChange = useCallback(
     (nextOffset: number) => {
       setDanmakuOffset(nextOffset)
+      danmakuMountedDelayRef.current.clear()
+      setDanmakuSyncEpoch((v) => v + 1)
       if (!mediaId) return
       void mediaApi.updateDanmakuOffset(mediaId, nextOffset).catch(() => {})
     },
@@ -355,11 +424,12 @@ function DesktopPlayerInner(
     (filePath: string): string | null => {
       if (!mediaId) return null
       const rel = subtitleApi.getExternalUrl(mediaId, filePath)
-      if (/^https?:\/\//i.test(rel)) return rel
+      const withRaw = rel.includes('format=') ? rel : `${rel}${rel.includes('?') ? '&' : '?'}format=raw`
+      if (/^https?:\/\//i.test(withRaw)) return withRaw
       try {
-        return new URL(rel, streamUrl).toString()
+        return new URL(withRaw, streamUrl).toString()
       } catch {
-        return rel
+        return withRaw
       }
     },
     [mediaId, streamUrl],
@@ -416,6 +486,8 @@ function DesktopPlayerInner(
     async (rate: number) => {
       const clamped = Math.max(0.25, Math.min(8, Math.round(rate * 100) / 100))
       setSpeed(clamped)
+      danmakuMountedDelayRef.current.clear()
+      setDanmakuSyncEpoch((v) => v + 1)
       await setProperty('speed', String(clamped))
       showOsd(`${clamped}× 倍速`)
       resetHideTimer()
@@ -691,6 +763,13 @@ function DesktopPlayerInner(
     const sync = () => {
       const rect = element.getBoundingClientRect()
       const dpr = window.devicePixelRatio || 1
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize((prev) =>
+          Math.abs(prev.width - rect.width) > 1 || Math.abs(prev.height - rect.height) > 1
+            ? { width: Math.round(rect.width), height: Math.round(rect.height) }
+            : prev,
+        )
+      }
       desktop
         .playerSyncSurface({
           x: Math.round(rect.left * dpr),
@@ -958,17 +1037,54 @@ function DesktopPlayerInner(
 
   const selectExternalSidecar = useCallback(
     async (sidecar: ExternalSubtitle) => {
-      const url = resolveExternalSubtitleUrl(sidecar.path)
-      if (!url) return
       manualSubtitleRef.current = true
       setManualSubtitle(true)
-      await command('sub-add', [url, 'select', sidecar.filename, sidecar.language])
+      // 若 mpv 已加载过该外挂字幕，直接切到对应 sid，避免重复 sub-add 产生重复轨道
+      const existing = subtitleTracks.find(
+        (track) => track.external && track.title === sidecar.filename,
+      )
+      if (existing) {
+        const ok = await setProperty('sid', String(existing.id))
+        if (!ok) {
+          showOsd(`切换字幕失败：${sidecar.filename}`)
+          return
+        }
+        scheduleMediaInfoRefresh()
+        setPicker(null)
+        showOsd(`已切换字幕：${sidecar.filename}`)
+        resetHideTimer()
+        return
+      }
+
+      const url = resolveExternalSubtitleUrl(sidecar.path)
+      if (!url) {
+        showOsd('无法解析外挂字幕地址')
+        return
+      }
+      const args = sidecar.language
+        ? [url, 'select', sidecar.filename, sidecar.language]
+        : [url, 'select', sidecar.filename]
+      const ok = await command('sub-add', args)
+      if (!ok) {
+        showOsd(`加载字幕失败：${sidecar.filename}`)
+        return
+      }
       scheduleMediaInfoRefresh()
+      window.setTimeout(() => void refreshMediaInfo(), 350)
       setPicker(null)
       showOsd(`已加载字幕：${sidecar.filename}`)
       resetHideTimer()
     },
-    [command, resetHideTimer, resolveExternalSubtitleUrl, scheduleMediaInfoRefresh, showOsd],
+    [
+      command,
+      refreshMediaInfo,
+      resetHideTimer,
+      resolveExternalSubtitleUrl,
+      scheduleMediaInfoRefresh,
+      setProperty,
+      showOsd,
+      subtitleTracks,
+    ],
   )
 
   const shiftSubtitleDelay = useCallback(
@@ -1043,7 +1159,27 @@ function DesktopPlayerInner(
 
   const currentPosition = seeking && seekPreview !== null ? seekPreview : videoInfo?.position || 0
   const progressPercent = videoInfo && videoInfo.duration > 0 ? Math.min(100, Math.max(0, (currentPosition / videoInfo.duration) * 100)) : 0
-  const scrollLaneCount = Math.max(4, Math.round(12 * danmakuLayout.areaRatio))
+
+  // 计算弹幕安全舞台：对齐真实视频画面区域，避开顶部黑边与标题栏，防止突兀压字
+  const danmakuStage = useMemo(() => {
+    const sw = Math.max(320, stageSize.width)
+    const sh = Math.max(200, stageSize.height)
+    let frameTop = 0
+    let frameHeight = sh
+    if (fitMode === 'fit' && videoInfo && videoInfo.width > 0 && videoInfo.height > 0) {
+      const videoAspect = videoInfo.width / videoInfo.height
+      const stageAspect = sw / sh
+      if (videoAspect > stageAspect) {
+        frameHeight = sw / videoAspect
+        frameTop = Math.max(0, (sh - frameHeight) / 2)
+      }
+    }
+    const safeTop = Math.max(Math.round(frameTop) + 10, 54)
+    const overlayHeight = Math.max(120, Math.round(Math.min(frameHeight, sh - safeTop - 72) * danmakuLayout.areaRatio))
+    const fontPx = Math.round(Math.max(16, Math.min(26, sw * 0.0155)) * danmakuLayout.fontScale)
+    const lanePx = Math.round(fontPx * 1.48)
+    return { width: sw, top: safeTop, height: overlayHeight, fontPx, lanePx }
+  }, [danmakuLayout.areaRatio, danmakuLayout.fontScale, fitMode, stageSize.height, stageSize.width, videoInfo])
 
   return (
     <div
@@ -1067,54 +1203,86 @@ function DesktopPlayerInner(
       {/* Windows & macOS 统一使用底层 App-Owned Render Surface，视频永远铺满整个区域且零画面跳动 */}
       <div ref={surfaceRef} className="absolute inset-0 bg-transparent" data-desktop-player-surface />
 
-      {/* 透明弹幕渲染层：自然叠在底层原生视频上方 */}
-      {ready && danmakuEnabled && activeDanmaku.length > 0 && (
-        <div
-          className="pointer-events-none absolute inset-0 z-10 overflow-hidden select-none"
-          style={{ opacity: danmakuLayout.opacity }}
-          aria-hidden="true"
-        >
-          {activeDanmaku.map((entry) => {
-            const fontSize = Math.round(20 * danmakuLayout.fontScale)
-            const color = entry.item.color || '#ffffff'
-            if (entry.mode === 'scroll') {
-              const progress = Math.min(1, Math.max(0, entry.elapsed / entry.duration))
-              const topPercent = 4 + (entry.lane / scrollLaneCount) * (danmakuLayout.areaRatio * 84)
-              const translateX = 100 - progress * 220
+      {/* 透明弹幕渲染层：使用 GPU 关键帧动画从右侧淡入平滑飘过，避开标题栏与黑边 */}
+      {ready && danmakuEnabled && activeDanmaku.length > 0 && (() => {
+        const mounted = danmakuMountedDelayRef.current
+        const activeIds = new Set(activeDanmaku.map((e) => e.item.id))
+        if (mounted.size > activeIds.size + 40) {
+          for (const key of mounted.keys()) {
+            if (!activeIds.has(key)) mounted.delete(key)
+          }
+        }
+        const safeRate = Math.max(0.25, speed || 1)
+        const hasBg = danmakuAppearance.bgOpacity > 0.01
+        const stageStyle = {
+          top: `${danmakuStage.top}px`,
+          height: `${danmakuStage.height}px`,
+          opacity: danmakuLayout.opacity,
+          '--nv-dm-stage-w': `${danmakuStage.width}px`,
+        } as CSSProperties
+
+        return (
+          <div
+            className="pointer-events-none absolute left-0 right-0 z-10 overflow-hidden select-none"
+            style={stageStyle}
+            aria-hidden="true"
+          >
+            {activeDanmaku.map((entry) => {
+              const { item, lane, mode: dmMode, elapsed, duration: dmDuration } = entry
+              if (!mounted.has(item.id)) {
+                mounted.set(item.id, elapsed)
+              }
+              const initialElapsed = mounted.get(item.id) ?? elapsed
+              const animDuration = dmDuration / safeRate
+              const animDelay = -(initialElapsed / safeRate)
+              const resolvedTextColor =
+                danmakuAppearance.textColor === 'auto'
+                  ? item.color || '#ffffff'
+                  : danmakuAppearance.textColor
+
+              if (dmMode === 'top' || dmMode === 'bottom') {
+                return (
+                  <div
+                    key={`${danmakuSyncEpoch}:${item.id}`}
+                    className={`danmaku-fixed absolute whitespace-nowrap font-semibold ${hasBg ? 'rounded-md px-2.5 py-0.5' : 'danmaku-stroke'}`}
+                    style={{
+                      ...(dmMode === 'top'
+                        ? { top: `${lane * danmakuStage.lanePx}px` }
+                        : { bottom: `${lane * danmakuStage.lanePx}px` }),
+                      fontSize: `${danmakuStage.fontPx}px`,
+                      color: resolvedTextColor,
+                      background: hasBg ? hexToRgba(danmakuAppearance.bgColor, danmakuAppearance.bgOpacity) : 'transparent',
+                      animationDuration: `${animDuration.toFixed(2)}s`,
+                      animationDelay: `${animDelay.toFixed(2)}s`,
+                      animationPlayState: paused ? 'paused' : 'running',
+                    }}
+                  >
+                    {item.content}
+                  </div>
+                )
+              }
+
               return (
                 <div
-                  key={`${entry.item.id}-${entry.effectivePos}`}
-                  className="absolute left-0 whitespace-nowrap font-medium"
+                  key={`${danmakuSyncEpoch}:${item.id}`}
+                  className={`danmaku-item absolute left-full whitespace-nowrap font-semibold ${hasBg ? 'rounded-md px-2.5 py-0.5' : 'danmaku-stroke'}`}
                   style={{
-                    top: `${topPercent}%`,
-                    transform: `translate3d(${translateX}vw, 0, 0)`,
-                    fontSize: `${fontSize}px`,
-                    color,
-                    textShadow: '0 1px 3px rgba(0,0,0,0.88), 0 0 2px rgba(0,0,0,0.9)',
+                    top: `${lane * danmakuStage.lanePx}px`,
+                    fontSize: `${danmakuStage.fontPx}px`,
+                    color: resolvedTextColor,
+                    background: hasBg ? hexToRgba(danmakuAppearance.bgColor, danmakuAppearance.bgOpacity) : 'transparent',
+                    animationDuration: `${animDuration.toFixed(2)}s`,
+                    animationDelay: `${animDelay.toFixed(2)}s`,
+                    animationPlayState: paused ? 'paused' : 'running',
                   }}
                 >
-                  {entry.item.content}
+                  {item.content}
                 </div>
               )
-            }
-            const topPercent = entry.mode === 'top' ? 6 + entry.lane * 5.5 : 82 - entry.lane * 5.5
-            return (
-              <div
-                key={`${entry.item.id}-${entry.effectivePos}`}
-                className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap font-semibold"
-                style={{
-                  top: `${topPercent}%`,
-                  fontSize: `${fontSize}px`,
-                  color,
-                  textShadow: '0 1px 3px rgba(0,0,0,0.88), 0 0 2px rgba(0,0,0,0.9)',
-                }}
-              >
-                {entry.item.content}
-              </div>
-            )
-          })}
-        </div>
-      )}
+            })}
+          </div>
+        )
+      })()}
 
       {/* 快捷键 / 操作 OSD 提示 */}
       {ready && osdHint && (
@@ -1201,7 +1369,7 @@ function DesktopPlayerInner(
       {/* 浮层选择器：音轨 / 字幕 / 章节 / 倍速 / 弹幕 */}
       {ready && picker === 'speed' && (
         <div
-          className="absolute bottom-[4.75rem] right-4 z-30"
+          className="absolute bottom-[5.75rem] right-4 z-30"
           onDoubleClick={(event) => event.stopPropagation()}
         >
           <div className="relative">
@@ -1699,15 +1867,20 @@ function PlayerPicker({
                 <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--nv-player-text-faint)]">
                   服务端外挂字幕
                 </div>
-                {localSidecars.map((sidecar) => (
-                  <PickerOption
-                    key={`sidecar-${sidecar.path}`}
-                    selected={false}
-                    title={sidecar.filename}
-                    subtitle={formatLanguage(sidecar.language) || '外挂字幕'}
-                    onClick={() => onExternalSubtitle(sidecar)}
-                  />
-                ))}
+                {localSidecars.map((sidecar) => {
+                  const matchedTrack = subtitleTracks.find(
+                    (track) => track.external && track.title === sidecar.filename,
+                  )
+                  return (
+                    <PickerOption
+                      key={`sidecar-${sidecar.path}`}
+                      selected={Boolean(matchedTrack?.selected)}
+                      title={sidecar.filename}
+                      subtitle={formatLanguage(sidecar.language) || '外挂字幕'}
+                      onClick={() => onExternalSubtitle(sidecar)}
+                    />
+                  )
+                })}
               </div>
             )}
 

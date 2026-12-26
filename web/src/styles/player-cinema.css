@@ -387,13 +387,19 @@
 /* Keep the speedometer above subtitles and temporary playback feedback. */
 .group\/player .player-controls > .nv-player-dock:has(.nv-player-speed) { z-index: 21; }
 
-.group\/player .player-controls .nv-player-speed {
+.group\/player .nv-player-speed {
   box-sizing: border-box;
-  width: min(17.5rem, calc(100vw - 24px));
+  width: min(18rem, calc(100vw - 24px));
   min-width: 0;
   max-height: min(60dvh, 26rem);
   overflow: auto;
-  padding: 8px;
+  padding: 10px;
+  border-color: var(--nv-player-border);
+  border-radius: var(--nv-player-radius-panel);
+  background: color-mix(in srgb, var(--nv-player-canvas) 92%, transparent);
+  box-shadow: var(--nv-player-shadow);
+  backdrop-filter: blur(20px) saturate(120%);
+  -webkit-backdrop-filter: blur(20px) saturate(120%);
   animation: nv-speed-pop var(--nv-motion-normal) cubic-bezier(.2,.8,.3,1.13) both;
 }
 
@@ -529,7 +535,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .group\/player .player-controls .nv-player-speed,
+  .group\/player .nv-player-speed,
   .nv-speed-needle { animation: none !important; }
   .nv-speed-option,
   .nv-speed-disclosure,

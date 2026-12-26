@@ -487,10 +487,14 @@ mod native {
 
         pub fn command(&self, command: &str, args: &[String]) -> Result<()> {
             let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            map_err(
+            let res = map_err(
                 self.mpv.command(command, &refs),
                 format!("执行播放器命令 {} 失败", command),
-            )
+            );
+            if let Err(err) = &res {
+                log::warn!("player command {} {:?} 失败: {}", command, args, err);
+            }
+            res
         }
 
         pub fn set_property(&self, name: &str, value: &str) -> Result<()> {

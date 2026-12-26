@@ -44,6 +44,9 @@ func TestBuildManagedRemuxFFmpegArgs_SyncFlags(t *testing.T) {
 	if !containsSubstr(joined0, "frag_keyframe+delay_moov+default_base_moof") {
 		t.Fatalf("expected delay_moov for edit-list A/V sync, got: %s", joined0)
 	}
+	if !containsSubstr(joined0, "-frag_duration 1000000") || !containsSubstr(joined0, "-map_chapters -1") {
+		t.Fatalf("expected 1s frag_duration and chapter stripping, got: %s", joined0)
+	}
 	if containsSubstr(joined0, "empty_moov") || containsSubstr(joined0, "faststart") {
 		t.Fatalf("unexpected empty_moov or faststart on pipe fMP4: %s", joined0)
 	}
@@ -58,6 +61,31 @@ func TestBuildManagedRemuxFFmpegArgs_SyncFlags(t *testing.T) {
 	}
 	if !containsSubstr(joinedSeek, "-noaccurate_seek -ss 94.603 -i /tmp/demo.mkv") {
 		t.Fatalf("expected -noaccurate_seek before -ss for A/V keyframe sync, got: %s", joinedSeek)
+	}
+}
+
+func TestParseFramehashFirstVideoAnchor(t *testing.T) {
+	sample := `#format: frame checksums
+#version: 2
+#tb 0: 1/1000
+#media_type 0: video
+#stream#, dts, pts, duration, size, hash
+0, 2672128, 2672211, 41, 100991, abcdef
+`
+	anchor, ok := parseFramehashFirstVideoAnchor(sample)
+	if !ok {
+		t.Fatal("expected anchor to parse")
+	}
+	if anchor < 2672.127 || anchor > 2672.129 {
+		t.Fatalf("expected dts anchor ~2672.128, got %.6f", anchor)
+	}
+
+	noptsSample := `#tb 0: 1/1000
+0, NOPTS, 2649021, 41, 100991, abcdef
+`
+	anchor2, ok2 := parseFramehashFirstVideoAnchor(noptsSample)
+	if !ok2 || anchor2 < 2649.020 || anchor2 > 2649.022 {
+		t.Fatalf("expected pts fallback ~2649.021, got %.6f (ok=%v)", anchor2, ok2)
 	}
 }
 

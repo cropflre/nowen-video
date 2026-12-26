@@ -754,7 +754,7 @@ export default function VideoPlayer({
           let seekStart = startPosition
           try {
             const ctrl = new AbortController()
-            const timer = window.setTimeout(() => ctrl.abort(), 500)
+            const timer = window.setTimeout(() => ctrl.abort(), 1500)
             const resp = await fetch(`${baseUrl}${separator}probe_anchor=1&start=${startPosition.toFixed(3)}`, {
               signal: ctrl.signal,
             }).finally(() => clearTimeout(timer))
@@ -762,7 +762,7 @@ export default function VideoPlayer({
               const payload = await resp.json() as { actual_start?: number; seek_start?: number }
               if (typeof payload.actual_start === 'number' && payload.actual_start >= 0) {
                 actualStart = payload.actual_start
-                seekStart = typeof payload.seek_start === 'number' ? payload.seek_start : actualStart
+                seekStart = typeof payload.seek_start === 'number' ? payload.seek_start : startPosition
               }
             }
           } catch {
@@ -1056,7 +1056,7 @@ export default function VideoPlayer({
     if (actualStart > 0) {
       try {
         const ctrl = new AbortController()
-        const timer = window.setTimeout(() => ctrl.abort(), 500)
+        const timer = window.setTimeout(() => ctrl.abort(), 1500)
         const resp = await fetch(`${baseUrl}${separator}probe_anchor=1&start=${actualStart.toFixed(3)}`, {
           signal: ctrl.signal,
         }).finally(() => clearTimeout(timer))
@@ -1064,7 +1064,7 @@ export default function VideoPlayer({
           const payload = await resp.json() as { actual_start?: number; seek_start?: number }
           if (typeof payload.actual_start === 'number' && payload.actual_start >= 0) {
             actualStart = payload.actual_start
-            seekStart = typeof payload.seek_start === 'number' ? payload.seek_start : actualStart
+            seekStart = typeof payload.seek_start === 'number' ? payload.seek_start : targetTime
           }
         }
       } catch {

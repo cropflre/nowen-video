@@ -70,13 +70,16 @@ func (s *StreamService) CanManagedRemuxByID(mediaID string) (ManagedRemuxMode, b
 	return mode, ok, nil
 }
 
-// buildManagedRemuxFFmpegArgs 构造保证音画 0ms 对齐的 fMP4 Smart Remux 参数：
-//  1. 使用 delay_moov 替代 empty_moov，让 FFmpeg 写入正确的 MP4 elst Edit List，
-//     彻底消除 H.264 B 帧解码延迟与 AAC 编码首帧延迟导致的“画面慢半拍”。
-//  2. 在 start > 0 时使用 -noaccurate_seek，让转码音频与 copy 视频严格从同一关键帧起播，
+// buildManagedRemuxFFmpegArgs 构造保证音画 0ms 对齐且低首屏缓冲的 fMP4 Smart Remux 参数：
+//  1. 使用 delay_moov 替代 empty_moov，写入正确的首帧音频/视频偏移，消除 H.264 B 帧解码重排与
+//     AAC 编码 priming 导致的“画面慢半拍”。
+//  2. 使用 -frag_duration 1000000 配合 frag_keyframe，把单个 8~10 秒（10~14MB）的长 GOP 拆成
+//     约 1 秒（~1.5MB）的小分片，防止首个音频包被拖到整段 GOP 末尾导致起播卡顿。
+//  3. 使用 -map_chapters -1 丢弃 MKV 章节轨，避免 fMP4 生成多余的 bin_data 轨道干扰播放器时钟。
+//  4. 在 start > 0 时使用 -noaccurate_seek，让转码音频与 copy 视频严格从同一关键帧起播，
 //     避免视频回退到上一个关键帧而音频从精确秒数开始造成的数秒音画错位。
 func buildManagedRemuxFFmpegArgs(inputPath, start string, mode ManagedRemuxMode) []string {
-	args := make([]string, 0, 32)
+	args := make([]string, 0, 36)
 	start = strings.TrimSpace(start)
 	if start != "" && start != "0" {
 		if parsed, err := strconv.ParseFloat(start, 64); err == nil && parsed > 0 {
@@ -87,6 +90,7 @@ func buildManagedRemuxFFmpegArgs(inputPath, start string, mode ManagedRemuxMode)
 		"-i", inputPath,
 		"-map", "0:v:0",
 		"-map", "0:a:0?",
+		"-map_chapters", "-1",
 		"-c:v", "copy",
 	)
 	if mode == ManagedRemuxTranscodeAudio {
@@ -103,6 +107,7 @@ func buildManagedRemuxFFmpegArgs(inputPath, start string, mode ManagedRemuxMode)
 		"-sn",
 		"-dn",
 		"-movflags", "frag_keyframe+delay_moov+default_base_moof",
+		"-frag_duration", "1000000",
 		"-avoid_negative_ts", "make_zero",
 		"-f", "mp4",
 		"pipe:1",
@@ -110,8 +115,61 @@ func buildManagedRemuxFFmpegArgs(inputPath, start string, mode ManagedRemuxMode)
 	return args
 }
 
-// ResolveRemuxSeekAnchor 探测目标时间之前最近的视频关键帧时间戳，供前端同步字幕/弹幕偏移，
-// 使视频、音频、字幕、弹幕四条时间轴在拖动进度条与续播时严格对齐到同一关键帧。
+// parseFramehashFirstVideoAnchor 解析 `ffmpeg -copyts -frames:v 1 -f framehash -` 输出，
+// 返回首帧在源文件中的 DTS/PTS 时间锚点（用于与 -avoid_negative_ts make_zero 后的
+// video.currentTime 精确相加得到源时间轴，误差在毫秒级）。
+func parseFramehashFirstVideoAnchor(output string) (float64, bool) {
+	tbNum := 1.0
+	tbDen := 1000.0
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#tb 0:") {
+			tbSpec := strings.TrimSpace(strings.TrimPrefix(line, "#tb 0:"))
+			parts := strings.Split(tbSpec, "/")
+			if len(parts) == 2 {
+				num, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+				den, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+				if err1 == nil && err2 == nil && num > 0 && den > 0 {
+					tbNum, tbDen = num, den
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, ",")
+		if len(parts) < 3 {
+			continue
+		}
+		scale := tbNum / tbDen
+		dtsStr := strings.TrimSpace(parts[1])
+		ptsStr := strings.TrimSpace(parts[2])
+		ptsVal, ptsErr := strconv.ParseFloat(ptsStr, 64)
+		if ptsErr != nil || math.IsNaN(ptsVal) {
+			continue
+		}
+		ptsSec := ptsVal * scale
+		if dtsVal, dtsErr := strconv.ParseFloat(dtsStr, 64); dtsErr == nil && !math.IsNaN(dtsVal) {
+			dtsSec := dtsVal * scale
+			// make_zero 会把首帧 DTS 归零（PTS 变为 ptsSec - dtsSec），因此
+			// actualMediaTime = dtsSec + video.currentTime 能精确抵消 B 帧初始 CTS 偏移。
+			if dtsSec >= 0 && ptsSec-dtsSec >= 0 && ptsSec-dtsSec <= 0.5 {
+				return dtsSec, true
+			}
+		}
+		if ptsSec >= 0 {
+			return ptsSec, true
+		}
+	}
+	return 0, false
+}
+
+// ResolveRemuxSeekAnchor 使用与 ManagedRemuxStream 完全一致的 `ffmpeg -noaccurate_seek -ss`
+// 探测实际落点的第一帧时间戳，保证 MKV Cues 跳转后视频、音频、字幕、弹幕四条时间轴严格对齐。
 func (s *StreamService) ResolveRemuxSeekAnchor(ctx context.Context, mediaID string, targetSec float64) (actualStart float64, seekStart float64, probed bool) {
 	if targetSec <= 0 || math.IsNaN(targetSec) || math.IsInf(targetSec, 0) {
 		return 0, 0, false
@@ -123,57 +181,43 @@ func (s *StreamService) ResolveRemuxSeekAnchor(ctx context.Context, mediaID stri
 	if _, err := os.Stat(media.FilePath); err != nil {
 		return targetSec, targetSec, false
 	}
-	ffprobePath := "ffprobe"
-	if s.cfg != nil && strings.TrimSpace(s.cfg.App.FFprobePath) != "" {
-		ffprobePath = s.cfg.App.FFprobePath
+	ffmpegPath := "ffmpeg"
+	if s.cfg != nil && strings.TrimSpace(s.cfg.App.FFmpegPath) != "" {
+		ffmpegPath = s.cfg.App.FFmpegPath
 	}
 
-	probeCtx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 
-	windowStart := math.Max(0, targetSec-14.0)
-	windowEnd := targetSec + 0.5
-	interval := fmt.Sprintf("%.3f%%%.3f", windowStart, windowEnd)
+	// 保持与前端 URL `start=xxx.xxx` 相同的三位小数字符串，确保本次探测与后续
+	// ManagedRemuxStream 传入 -ss 的参数完全一致，命中同一个 MKV Cluster Cue。
+	seekStr := fmt.Sprintf("%.3f", targetSec)
+	normalizedSeek, _ := strconv.ParseFloat(seekStr, 64)
 
 	cmd := exec.CommandContext(
 		probeCtx,
-		ffprobePath,
+		ffmpegPath,
 		"-v", "error",
-		"-select_streams", "v:0",
-		"-read_intervals", interval,
-		"-show_entries", "packet=pts_time,flags",
-		"-print_format", "csv=p=0",
-		media.FilePath,
+		"-noaccurate_seek", "-ss", seekStr,
+		"-copyts",
+		"-i", media.FilePath,
+		"-map", "0:v:0",
+		"-c:v", "copy",
+		"-frames:v", "1",
+		"-f", "framehash",
+		"-",
 	)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
-		return targetSec, targetSec, false
+		return normalizedSeek, normalizedSeek, false
 	}
 
-	bestKF := -1.0
-	for _, line := range strings.Split(out.String(), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		parts := strings.Split(line, ",")
-		if len(parts) < 2 || !strings.Contains(parts[1], "K") {
-			continue
-		}
-		pts, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-		if err != nil || math.IsNaN(pts) {
-			continue
-		}
-		if pts <= targetSec+0.02 && pts > bestKF {
-			bestKF = pts
-		}
+	anchor, ok := parseFramehashFirstVideoAnchor(out.String())
+	if !ok {
+		return normalizedSeek, normalizedSeek, false
 	}
-	if bestKF < 0 {
-		return targetSec, targetSec, false
-	}
-	// +0.05s 确保 FFmpeg -noaccurate_seek -ss 稳定落在 bestKF 关键帧上，不回退到更早的 GOP
-	return bestKF, bestKF + 0.05, true
+	return anchor, normalizedSeek, true
 }
 
 // ManagedRemuxStream is the production remux path used by all first-party

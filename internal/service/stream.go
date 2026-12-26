@@ -1038,11 +1038,13 @@ func (s *StreamService) RemuxStream(mediaID string, w http.ResponseWriter, r *ht
 		"-i", media.FilePath,
 		"-map", "0:v:0", // 仅映射第一个视频流
 		"-map", "0:a?", // 映射所有音频流（如无则跳过）
+		"-map_chapters", "-1", // 避免在 fMP4 中生成冗余 bin_data 章节轨
 		"-c:v", "copy", // 视频直接复制
 		"-c:a", "copy", // 音频直接复制
 		"-sn", // 忽略字幕流（避免 ASS/SSA 等不兼容 MP4 的字幕导致失败）
 		"-dn", // 忽略数据流
 		"-movflags", "frag_keyframe+delay_moov+default_base_moof",
+		"-frag_duration", "1000000",
 		"-avoid_negative_ts", "make_zero",
 		"-f", "mp4",
 		"-y",
