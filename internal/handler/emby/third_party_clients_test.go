@@ -2,12 +2,14 @@ package emby
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,9 +19,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/gorilla/websocket"
 	"github.com/nowen-video/nowen-video/internal/config"
 	"github.com/nowen-video/nowen-video/internal/middleware"
 	"github.com/nowen-video/nowen-video/internal/model"
+	playbacksession "github.com/nowen-video/nowen-video/internal/playback/session"
 	"github.com/nowen-video/nowen-video/internal/repository"
 	"github.com/nowen-video/nowen-video/internal/service"
 	"go.uber.org/zap"
@@ -746,5 +750,188 @@ func TestThirdPartySubtitleVTTToSRTAndStartOffset(t *testing.T) {
 	body := shiftedResp.Body.String()
 	if shiftedResp.Code != http.StatusOK || strings.Contains(body, "Early line") || !strings.Contains(body, "00:00:05.000 --> 00:00:10.500") {
 		t.Fatalf("startPositionTicks offset failed: %d %s", shiftedResp.Code, body)
+	}
+}
+
+type stubPlaybackSessionBackend struct {
+	creates  []service.PlaybackSessionCreateRequest
+	restarts []service.PlaybackSessionRestartRequest
+	genSeq   uint64
+}
+
+func (s *stubPlaybackSessionBackend) Create(_ context.Context, _ string, req service.PlaybackSessionCreateRequest) (service.PlaybackSessionResult, error) {
+	s.creates = append(s.creates, req)
+	s.genSeq++
+	return service.PlaybackSessionResult{
+		FirstSegmentReady: true,
+		PlaylistURL:       "/stream.m3u8",
+		Session: playbacksession.SessionSnapshot{
+			ID:                  "internal-sess-1",
+			CurrentGenerationID: s.genSeq,
+		},
+	}, nil
+}
+
+func (s *stubPlaybackSessionBackend) Restart(_ context.Context, _, _ string, req service.PlaybackSessionRestartRequest) (service.PlaybackSessionResult, error) {
+	s.restarts = append(s.restarts, req)
+	s.genSeq++
+	return service.PlaybackSessionResult{
+		FirstSegmentReady: true,
+		PlaylistURL:       "/stream.m3u8",
+		Session: playbacksession.SessionSnapshot{
+			ID:                  "internal-sess-1",
+			CurrentGenerationID: s.genSeq,
+		},
+	}, nil
+}
+
+func (s *stubPlaybackSessionBackend) Status(_, _ string) (service.PlaybackSessionResult, error) {
+	return service.PlaybackSessionResult{
+		FirstSegmentReady: true,
+		PlaylistURL:       "/stream.m3u8",
+		Session: playbacksession.SessionSnapshot{
+			ID:                  "internal-sess-1",
+			CurrentGenerationID: s.genSeq,
+		},
+	}, nil
+}
+
+func (s *stubPlaybackSessionBackend) Heartbeat(_, _ string, _ service.PlaybackSessionHeartbeatRequest) (service.PlaybackSessionResult, error) {
+	return service.PlaybackSessionResult{}, nil
+}
+
+func (s *stubPlaybackSessionBackend) Close(_ context.Context, _, _, _ string) error { return nil }
+
+func (s *stubPlaybackSessionBackend) OpenPlaylist(_, _ string, _ uint64) (*service.PlaybackSessionFile, error) {
+	return nil, os.ErrNotExist
+}
+
+func (s *stubPlaybackSessionBackend) OpenSegment(_, _ string, _ uint64, _ string) (*service.PlaybackSessionFile, error) {
+	return nil, os.ErrNotExist
+}
+
+// TestThirdPartyHLSTrackSelectionAndSwitch 验证 HLS 会话创建、复用及切音轨/切字幕时正确传递 AudioTrack 与 SubtitleTrack。
+func TestThirdPartyHLSTrackSelectionAndSwitch(t *testing.T) {
+	env := setupThirdPartyTestEnv(t)
+	backend := &stubPlaybackSessionBackend{}
+	embyPlaybackRuntimes.Store(env.h, &embyPlaybackRuntime{
+		sessions: backend,
+		entries:  make(map[string]*embyPlaybackMapping),
+	})
+	t.Cleanup(func() { embyPlaybackRuntimes.Delete(env.h) })
+
+	movieEmbyID := env.h.idMap.ToEmbyID(env.movie1ID)
+	// movie1 有 2 条音轨（Emby index 1 和 2），外挂字幕从 index 3 开始：
+	// AudioStreamIndex=2 → 内部 AudioTrack=1；SubtitleStreamIndex=3 → 内部 SubtitleTrack=0
+	w := env.do(http.MethodGet, "/emby/Videos/"+movieEmbyID+"/master.m3u8?PlaySessionId=ps-track&AudioStreamIndex=2&SubtitleStreamIndex=3", "", env.authHeaders())
+	if w.Code != http.StatusOK || len(backend.creates) != 1 {
+		t.Fatalf("HLS create failed: status=%d creates=%d body=%s", w.Code, len(backend.creates), w.Body.String())
+	}
+	if backend.creates[0].AudioTrack != 1 || backend.creates[0].SubtitleTrack != 0 {
+		t.Fatalf("expected Create(AudioTrack=1, SubtitleTrack=0), got %+v", backend.creates[0])
+	}
+
+	// 同轨道复用不应触发重启
+	w = env.do(http.MethodGet, "/emby/Videos/"+movieEmbyID+"/master.m3u8?PlaySessionId=ps-track&AudioStreamIndex=2&SubtitleStreamIndex=3", "", env.authHeaders())
+	if w.Code != http.StatusOK || len(backend.restarts) != 0 {
+		t.Fatalf("same-track reuse should not restart: status=%d restarts=%d", w.Code, len(backend.restarts))
+	}
+
+	// 切换音轨到 1（AudioTrack=0）并关闭字幕（SubtitleStreamIndex=-1 → SubtitleTrack=-1）应触发 Restart
+	w = env.do(http.MethodGet, "/emby/Videos/"+movieEmbyID+"/master.m3u8?PlaySessionId=ps-track&AudioStreamIndex=1&SubtitleStreamIndex=-1", "", env.authHeaders())
+	if w.Code != http.StatusOK || len(backend.restarts) != 1 {
+		t.Fatalf("track switch should trigger restart: status=%d restarts=%d", w.Code, len(backend.restarts))
+	}
+	if backend.restarts[0].AudioTrack != 0 || backend.restarts[0].SubtitleTrack != -1 || backend.restarts[0].Reason != "emby_track_switch" {
+		t.Fatalf("unexpected restart request: %+v", backend.restarts[0])
+	}
+}
+
+// TestThirdPartyWebSocketLibraryChangedScoped 验证主服务 EventLibraryUpdated 事件实时转发到 Emby WebSocket 且遵守分库隔离。
+func TestThirdPartyWebSocketLibraryChangedScoped(t *testing.T) {
+	env := setupThirdPartyTestEnv(t)
+
+	// 创建仅能看 movieLibID 的受限用户，看不到 tvLibID
+	restrictedUserID := "user-ws-restricted"
+	for _, row := range []any{
+		&model.User{ID: restrictedUserID, Username: "ws-bob", Password: "unused", Role: "user"},
+		&model.UserPermission{UserID: restrictedUserID, AllowedLibraries: env.movieLibID},
+	} {
+		if err := env.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	bobToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, middleware.Claims{
+		UserID: restrictedUserID, Username: "ws-bob", Role: "user",
+		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+	}).SignedString([]byte(env.cfg.Secrets.JWTSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	appHub := service.NewWSHub(zap.NewNop().Sugar())
+	unsub := env.h.AttachLibraryEvents(appHub)
+	defer unsub()
+
+	srv := httptest.NewServer(env.r)
+	defer srv.Close()
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	dialAndSkipKeepAlive := func(tok string) *websocket.Conn {
+		conn, _, err := websocket.DefaultDialer.Dial(wsBase+"/emby/socket?api_key="+url.QueryEscape(tok), nil)
+		if err != nil {
+			t.Fatalf("ws dial failed: %v", err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		var hb struct{ MessageType string }
+		if err := conn.ReadJSON(&hb); err != nil || hb.MessageType != "ForceKeepAlive" {
+			t.Fatalf("expected ForceKeepAlive, got %+v err=%v", hb, err)
+		}
+		return conn
+	}
+
+	adminConn := dialAndSkipKeepAlive(env.token)
+	defer adminConn.Close()
+	bobConn := dialAndSkipKeepAlive(bobToken)
+	defer bobConn.Close()
+
+	// 1. 广播 tvLibID 更新：admin 必须收到，bob（仅授权 movieLibID）不得收到
+	appHub.BroadcastEvent(service.EventLibraryUpdated, &service.LibraryChangedData{
+		LibraryID: env.tvLibID,
+		Action:    "updated",
+	})
+	_ = adminConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var adminEvt struct {
+		MessageType string
+		Data        struct {
+			ItemsUpdated []string
+		}
+	}
+	if err := adminConn.ReadJSON(&adminEvt); err != nil || adminEvt.MessageType != "LibraryChanged" {
+		t.Fatalf("admin did not receive LibraryChanged: %+v err=%v", adminEvt, err)
+	}
+	tvEmbyID := env.h.idMap.ToEmbyID(env.tvLibID)
+	if len(adminEvt.Data.ItemsUpdated) != 1 || adminEvt.Data.ItemsUpdated[0] != tvEmbyID {
+		t.Fatalf("unexpected admin LibraryChanged payload: %+v", adminEvt.Data)
+	}
+
+	// 2. 再广播 movieLibID 更新：bob 应该只收到 movieLibID（而未收到 tvLibID）
+	appHub.BroadcastEvent(service.EventLibraryUpdated, &service.LibraryChangedData{
+		LibraryID: env.movieLibID,
+		Action:    "updated",
+	})
+	_ = bobConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var bobEvt struct {
+		MessageType string
+		Data        struct {
+			ItemsUpdated []string
+		}
+	}
+	if err := bobConn.ReadJSON(&bobEvt); err != nil || bobEvt.MessageType != "LibraryChanged" {
+		t.Fatalf("bob did not receive allowed LibraryChanged: %+v err=%v", bobEvt, err)
+	}
+	movieLibEmbyID := env.h.idMap.ToEmbyID(env.movieLibID)
+	if len(bobEvt.Data.ItemsUpdated) != 1 || bobEvt.Data.ItemsUpdated[0] != movieLibEmbyID {
+		t.Fatalf("bob received unexpected library event (possible leak): %+v", bobEvt.Data)
 	}
 }

@@ -458,7 +458,7 @@ func (h *Handler) listGlobalItems(c *gin.Context, userID string, q itemsQuery) {
 			}
 		}
 		if want.boxSet && h.collectionRepo != nil {
-			if colls, err := h.collectionRepo.Search(q.searchTerm, 500); err == nil {
+			if colls, err := h.collectionRepo.Search(q.searchTerm, 0); err == nil {
 				for i := range colls {
 					dto := h.mapCollectionToItem(&colls[i])
 					if h.matchesPostFilters(dto, colls[i].ID, q) {

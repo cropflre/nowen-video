@@ -40,6 +40,7 @@ func RegisterRoutes(r *gin.Engine, h *Handler, jwtSecret string) {
 	var wsHub *WSHub
 	if h.cfg.Emby.EnableWebSocket {
 		wsHub = NewWSHub(h.logger)
+		wsHub.SetLibraryVisibilityChecker(h.canUserViewLibrary)
 		h.wsHub = wsHub
 	}
 
@@ -144,7 +145,21 @@ func mountBothPrefixes(
 		registerEmbyPublic(grp, h, lowercase)
 		registerEmbyImages(grp, h, imageAuthMW, imageAccessMW, lowercase)
 
-		secured := grp.Group("", authMW, h.libraryAccess)
+		// 公开用户列表的混写大小写变体（如 /emby/Users/public、/Users/PUBLIC）会被动态路由
+		// /Users/:userId 匹配，必须在 authMW 之前放行，避免匿名访问返回 401。
+		publicUserCaseGuard := func(c *gin.Context) {
+			if c.Request.Method == http.MethodGet && strings.EqualFold(c.Param("userId"), "public") {
+				fp := strings.ToLower(c.FullPath())
+				if fp == "/users/:userid" || fp == "/emby/users/:userid" {
+					h.PublicUsersHandler(c)
+					c.Abort()
+					return
+				}
+			}
+			c.Next()
+		}
+
+		secured := grp.Group("", publicUserCaseGuard, authMW, h.libraryAccess)
 		registerEmbyAuthedWithOptions(secured, h, lowercase, prefix != "")
 
 		if wsHub != nil {

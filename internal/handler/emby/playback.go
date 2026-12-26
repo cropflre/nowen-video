@@ -59,7 +59,7 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 	}
 
 	var req PlaybackInfoRequest
-	if c.Request.Method == http.MethodPost && c.Request.ContentLength > 0 {
+	if c.Request.Method == http.MethodPost && c.Request.Body != nil && c.Request.ContentLength != 0 {
 		_ = c.ShouldBindJSON(&req)
 	}
 
@@ -153,17 +153,36 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 			}
 		}
 
-		// 2. 基于 DeviceProfile 评估直放（DirectPlay）与直通（DirectStream）能力
+		// 2. 基于 DeviceProfile 评估直放（DirectPlay）与直通封装（DirectStream）能力
 		if activeProfile != nil && len(activeProfile.DirectPlayProfiles) > 0 {
-			canDirectPlay, canDirectStream := evaluateDeviceProfile(activeProfile, src)
+			canRemuxToMP4 := false
+			if !src.IsRemote && h.stream != nil {
+				if _, ok, err := h.stream.CanManagedRemuxByID(scoped.resolveID(src.Id)); err == nil && ok {
+					canRemuxToMP4 = true
+				}
+			}
+			canDirectPlay, canDirectStream, directStreamContainer := evaluateDeviceProfile(activeProfile, src, canRemuxToMP4)
 			if !canDirectPlay {
 				src.SupportsDirectPlay = false
-				src.SupportsTranscoding = true
 			}
 			if !canDirectStream {
 				src.SupportsDirectStream = false
 				src.DirectStreamUrl = ""
 				src.SupportsTranscoding = true
+			} else if !canDirectPlay && directStreamContainer != "" {
+				// 客户端不支持原封装但同一 Profile 支持视频+音频编码且服务端可转封装为目标容器（MP4）：
+				// 必须将 DirectStreamUrl 指向目标容器、显式标记 Static=false 并透传所选音轨，
+				// 确保 Remux 实际输出目标封装与目标音轨而非原文件或默认第 1 轨。
+				remuxURL := fmt.Sprintf("/Videos/%s/stream.%s", src.Id, directStreamContainer)
+				remuxParams := url.Values{}
+				remuxParams.Set("Static", "false")
+				if src.DefaultAudioStreamIndex != nil {
+					remuxParams.Set("AudioStreamIndex", strconv.Itoa(*src.DefaultAudioStreamIndex))
+				}
+				if token != "" {
+					remuxParams.Set("api_key", token)
+				}
+				src.DirectStreamUrl = appendPlaybackQuery(remuxURL, remuxParams)
 			}
 		}
 
@@ -204,7 +223,10 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 			if src.DefaultAudioStreamIndex != nil {
 				values.Set("AudioStreamIndex", strconv.Itoa(*src.DefaultAudioStreamIndex))
 			}
-			if src.DefaultSubtitleStreamIndex != nil {
+			if subtitleStreamIdx != nil && *subtitleStreamIdx < 0 {
+				// 显式关闭字幕时保留 SubtitleStreamIndex=-1，避免复用 HLS 会话残留旧字幕轨
+				values.Set("SubtitleStreamIndex", "-1")
+			} else if src.DefaultSubtitleStreamIndex != nil {
 				values.Set("SubtitleStreamIndex", strconv.Itoa(*src.DefaultSubtitleStreamIndex))
 			}
 			if token != "" {
@@ -221,9 +243,10 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 }
 
 // evaluateDeviceProfile 根据客户端上报的 DirectPlayProfiles 判断当前媒体源是否可直放 / 可容器封装直通。
-func evaluateDeviceProfile(profile *DeviceProfileRequest, src *MediaSourceInfo) (canDirectPlay, canDirectStream bool) {
+// 严格在同一个 DirectPlayProfile 条目内校验编码组合，避免跨条目误累加（例如 MP4/HEVC/AAC 与 MKV/H264/DTS 误判 HEVC+DTS）。
+func evaluateDeviceProfile(profile *DeviceProfileRequest, src *MediaSourceInfo, canRemuxToMP4 bool) (canDirectPlay, canDirectStream bool, directStreamContainer string) {
 	if profile == nil || len(profile.DirectPlayProfiles) == 0 || src == nil {
-		return true, true
+		return true, true, ""
 	}
 
 	videoCodec := ""
@@ -249,8 +272,7 @@ func evaluateDeviceProfile(profile *DeviceProfileRequest, src *MediaSourceInfo) 
 	container := normalizeContainerName(src.Container)
 
 	hasVideoProfile := false
-	videoCodecSupported := false
-	audioCodecSupported := audioCodec == ""
+	remuxToMP4Accepted := false
 
 	for _, dp := range profile.DirectPlayProfiles {
 		if dp.Type != "" && !strings.EqualFold(dp.Type, "Video") {
@@ -258,26 +280,30 @@ func evaluateDeviceProfile(profile *DeviceProfileRequest, src *MediaSourceInfo) 
 		}
 		hasVideoProfile = true
 
-		cMatch := container == "" || matchCodecList(dp.Container, container, normalizeContainerName)
 		vMatch := videoCodec == "" || matchCodecList(dp.VideoCodec, videoCodec, normalizeCodecName)
 		aMatch := audioCodec == "" || matchCodecList(dp.AudioCodec, audioCodec, normalizeCodecName)
+		if !vMatch || !aMatch {
+			continue
+		}
 
-		if vMatch {
-			videoCodecSupported = true
+		cMatch := container == "" || matchCodecList(dp.Container, container, normalizeContainerName)
+		if cMatch {
+			return true, true, ""
 		}
-		if aMatch {
-			audioCodecSupported = true
-		}
-		if cMatch && vMatch && aMatch {
-			return true, true
+
+		// 同一条目同时接受视频与音频编码，且接受 MP4 封装，且服务端具备 MP4 Remux 能力时允许 DirectStream
+		if canRemuxToMP4 && matchCodecList(dp.Container, "mp4", normalizeContainerName) {
+			remuxToMP4Accepted = true
 		}
 	}
 
 	if !hasVideoProfile {
-		return true, true
+		return true, true, ""
 	}
-	// 容器不匹配但视频和音频编码均受客户端支持时，允许走 DirectStream（remux）
-	return false, videoCodecSupported && audioCodecSupported
+	if remuxToMP4Accepted {
+		return false, true, "mp4"
+	}
+	return false, false, ""
 }
 
 func matchCodecList(rawList, target string, norm func(string) string) bool {

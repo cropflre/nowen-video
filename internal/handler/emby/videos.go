@@ -92,23 +92,46 @@ func (h *Handler) serveVideoStream(c *gin.Context, forceOriginal bool) {
 	explicitStaticTrue := forceOriginal || (hasStatic && (staticFlag == "true" || staticFlag == "1"))
 	explicitStaticFalse := hasStatic && (staticFlag == "false" || staticFlag == "0")
 	reqExt := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(c.Param("container")), "."))
+	containerRemuxRequested := !explicitStaticTrue && (explicitStaticFalse || (reqExt != "" && container != "" && reqExt != container))
 	matchesOriginalContainer := reqExt != "" && container != "" && reqExt == container && !explicitStaticFalse
 
 	directStatic := explicitStaticTrue || matchesOriginalContainer
 	if !directStatic && h.stream != nil {
 		userAgent := c.Request.Header.Get("User-Agent")
-		wantRemux := explicitStaticFalse || strings.EqualFold(c.Query("TranscodingProtocol"), "hls")
+		wantRemux := containerRemuxRequested || strings.EqualFold(c.Query("TranscodingProtocol"), "hls")
 		legacyRemux := h.stream.ShouldRemux(media, userAgent)
 		_, managedRemux, _ := h.stream.CanManagedRemuxByID(uuid)
 
 		if wantRemux || legacyRemux || managedRemux {
-			if err := h.stream.ManagedRemuxStream(uuid, c.Writer, c.Request); err != nil {
-				h.logger.Warnf("[emby] managed remux failed media=%s err=%v, fallback to direct serve", uuid, err)
-				if c.Writer.Written() {
-					return
-				}
-			} else {
+			remuxReq := c.Request
+			if audioTrack, hasAudio, _, _ := parseEmbyPlaybackTracks(c, 2); hasAudio {
+				cloned := c.Request.Clone(c.Request.Context())
+				uCopy := *c.Request.URL
+				q := uCopy.Query()
+				q.Set("audioTrack", itoa(audioTrack))
+				uCopy.RawQuery = q.Encode()
+				cloned.URL = &uCopy
+				remuxReq = cloned
+			}
+			if err := h.stream.ManagedRemuxStream(uuid, c.Writer, remuxReq); err == nil {
 				return
+			} else if c.Writer.Written() {
+				h.logger.Warnf("[emby] managed remux failed after writing headers media=%s err=%v", uuid, err)
+				return
+			} else {
+				// ManagedRemuxStream 不可用时（例如未注入执行 Runtime），退回 RemuxStream 输出 fMP4
+				if remuxErr := h.stream.RemuxStream(uuid, c.Writer, remuxReq); remuxErr == nil {
+					return
+				} else if c.Writer.Written() {
+					return
+				} else if containerRemuxRequested {
+					// 客户端明确要求目标封装（如 MP4）且转封装失败时，绝不能静默返回原 MKV 文件
+					h.logger.Warnf("[emby] remux failed media=%s managed=%v fallback=%v", uuid, err, remuxErr)
+					c.JSON(http.StatusBadGateway, gin.H{"Error": "Remux to requested container failed"})
+					return
+				} else {
+					h.logger.Warnf("[emby] remux failed media=%s err=%v, fallback to direct serve", uuid, remuxErr)
+				}
 			}
 		}
 	}
@@ -127,8 +150,9 @@ func (h *Handler) serveVideoStream(c *gin.Context, forceOriginal bool) {
 }
 
 func (h *Handler) HLSMasterHandler(c *gin.Context) {
+	scoped := h.browse(c)
 	embyID := c.Param("id")
-	uuid := h.resolveID(embyID)
+	uuid := scoped.resolveID(embyID)
 	if uuid == "" {
 		c.JSON(http.StatusNotFound, gin.H{"Error": "Item not found"})
 		return
@@ -144,7 +168,12 @@ func (h *Handler) HLSMasterHandler(c *gin.Context) {
 		return
 	}
 
+	subStartIdx := 2
+	if media, err := scoped.mediaRepo.FindByID(uuid); err == nil && media != nil {
+		subStartIdx = scoped.externalSubtitleStartIndex(media)
+	}
 	externalID, startPositionMS, hasStart, maxBitrate := parseEmbyPlaybackRequest(c)
+	audioTrack, hasAudio, subtitleTrack, hasSub := parseEmbyPlaybackTracks(c, subStartIdx)
 	mapping, err := runtime.ensure(
 		c.Request.Context(),
 		c.GetString("user_id"),
@@ -153,6 +182,10 @@ func (h *Handler) HLSMasterHandler(c *gin.Context) {
 		startPositionMS,
 		hasStart,
 		maxBitrate,
+		audioTrack,
+		hasAudio,
+		subtitleTrack,
+		hasSub,
 	)
 	if err != nil {
 		h.logger.Warnf("[emby] playback session start failed media=%s err=%v", uuid, err)

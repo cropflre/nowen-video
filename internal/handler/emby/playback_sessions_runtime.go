@@ -46,6 +46,16 @@ func currentPlaybackSessionService() *service.PlaybackSessionService {
 	return defaultPlaybackSessions
 }
 
+type embyPlaybackSessionBackend interface {
+	Create(ctx context.Context, userID string, req service.PlaybackSessionCreateRequest) (service.PlaybackSessionResult, error)
+	Restart(ctx context.Context, userID, sessionID string, req service.PlaybackSessionRestartRequest) (service.PlaybackSessionResult, error)
+	Status(userID, sessionID string) (service.PlaybackSessionResult, error)
+	Heartbeat(userID, sessionID string, req service.PlaybackSessionHeartbeatRequest) (service.PlaybackSessionResult, error)
+	Close(ctx context.Context, userID, sessionID, reason string) error
+	OpenPlaylist(userID, sessionID string, generationID uint64) (*service.PlaybackSessionFile, error)
+	OpenSegment(userID, sessionID string, generationID uint64, name string) (*service.PlaybackSessionFile, error)
+}
+
 type embyPlaybackMapping struct {
 	ExternalID    string
 	InternalID    string
@@ -55,12 +65,14 @@ type embyPlaybackMapping struct {
 	GenerationPos int64
 	ProfileID     string
 	MaxBitrate    int
+	AudioTrack    int
+	SubtitleTrack int
 	LastPosition  int64
 	UpdatedAt     time.Time
 }
 
 type embyPlaybackRuntime struct {
-	sessions *service.PlaybackSessionService
+	sessions embyPlaybackSessionBackend
 	mu       sync.RWMutex
 	entries  map[string]*embyPlaybackMapping
 	stripes  [32]sync.Mutex
@@ -161,12 +173,22 @@ func (r *embyPlaybackRuntime) ensure(
 	startPositionMS int64,
 	hasStartPosition bool,
 	maxBitrate int,
+	audioTrack int,
+	hasAudioTrack bool,
+	subtitleTrack int,
+	hasSubtitleTrack bool,
 ) (*embyPlaybackMapping, error) {
 	if r == nil || r.sessions == nil {
 		return nil, errors.New("playback session runtime is unavailable")
 	}
 	if externalID == "" {
 		externalID = newSessionID(userID, mediaID)
+	}
+	if !hasSubtitleTrack {
+		subtitleTrack = -1
+	}
+	if audioTrack < 0 {
+		audioTrack = 0
 	}
 	key := embyPlaybackKey(userID, externalID)
 	unlock := r.lockKey(key)
@@ -177,8 +199,31 @@ func (r *embyPlaybackRuntime) ensure(
 			r.closeLocked(ctx, existing, "emby_session_reused")
 			r.delete(userID, externalID)
 		} else if _, err := r.sessions.Status(userID, existing.InternalID); err == nil {
-			if hasStartPosition && absInt64(startPositionMS-existing.GenerationPos) > 1500 {
-				return r.restartLocked(ctx, existing, startPositionMS, "emby_master_seek")
+			trackChanged := (hasAudioTrack && audioTrack != existing.AudioTrack) ||
+				(hasSubtitleTrack && subtitleTrack != existing.SubtitleTrack)
+			seekChanged := hasStartPosition && absInt64(startPositionMS-existing.GenerationPos) > 1500
+			bitrateChanged := maxBitrate > 0 && maxBitrate != existing.MaxBitrate
+			if trackChanged || seekChanged || bitrateChanged {
+				if hasAudioTrack {
+					existing.AudioTrack = audioTrack
+				}
+				if hasSubtitleTrack {
+					existing.SubtitleTrack = subtitleTrack
+				}
+				if maxBitrate > 0 {
+					existing.MaxBitrate = maxBitrate
+				}
+				restartPos := existing.LastPosition
+				if hasStartPosition {
+					restartPos = startPositionMS
+				}
+				reason := "emby_master_seek"
+				if trackChanged {
+					reason = "emby_track_switch"
+				} else if bitrateChanged {
+					reason = "emby_bitrate_change"
+				}
+				return r.restartLocked(ctx, existing, restartPos, reason)
 			}
 			return existing, nil
 		} else {
@@ -190,7 +235,8 @@ func (r *embyPlaybackRuntime) ensure(
 		MediaID:         mediaID,
 		ProfileID:       "auto",
 		StartPositionMS: startPositionMS,
-		SubtitleTrack:   -1,
+		AudioTrack:      audioTrack,
+		SubtitleTrack:   subtitleTrack,
 		MaxBitrate:      maxBitrate,
 	})
 	if err != nil {
@@ -212,6 +258,8 @@ func (r *embyPlaybackRuntime) ensure(
 		GenerationPos: startPositionMS,
 		ProfileID:     generationProfile(ready, "auto"),
 		MaxBitrate:    maxBitrate,
+		AudioTrack:    audioTrack,
+		SubtitleTrack: subtitleTrack,
 		LastPosition:  startPositionMS,
 		UpdatedAt:     time.Now(),
 	}
@@ -228,7 +276,8 @@ func (r *embyPlaybackRuntime) restartLocked(
 	result, err := r.sessions.Restart(ctx, mapping.UserID, mapping.InternalID, service.PlaybackSessionRestartRequest{
 		ProfileID:       mapping.ProfileID,
 		StartPositionMS: positionMS,
-		SubtitleTrack:   -1,
+		AudioTrack:      mapping.AudioTrack,
+		SubtitleTrack:   mapping.SubtitleTrack,
 		MaxBitrate:      mapping.MaxBitrate,
 		Reason:          reason,
 	})
@@ -378,6 +427,38 @@ func parseEmbyPlaybackRequest(c *gin.Context) (externalID string, startPositionM
 	}
 	if raw := firstQuery(c, "maxBitrate", "MaxStreamingBitrate", "maxStreamingBitrate"); raw != "" {
 		maxBitrate = atoiSafe(raw)
+	}
+	return
+}
+
+// parseEmbyPlaybackTracks 将 Emby URL 中的 AudioStreamIndex / SubtitleStreamIndex
+// 转换为内部 0-based FFmpeg 音轨号（Emby index 1..N → 0..N-1）与外挂字幕轨号（Emby index startIdx.. → 0..，负值或未传为 -1）。
+func parseEmbyPlaybackTracks(c *gin.Context, subtitleStartIdx int) (audioTrack int, hasAudio bool, subtitleTrack int, hasSub bool) {
+	subtitleTrack = -1
+	if subtitleStartIdx < 2 {
+		subtitleStartIdx = 2
+	}
+	if rawAudio := strings.TrimSpace(queryInsensitive(c, "AudioStreamIndex")); rawAudio != "" {
+		if idx, err := strconv.Atoi(rawAudio); err == nil {
+			hasAudio = true
+			if idx > 0 {
+				audioTrack = idx - 1
+			} else {
+				audioTrack = 0
+			}
+		}
+	}
+	if rawSub := strings.TrimSpace(queryInsensitive(c, "SubtitleStreamIndex")); rawSub != "" {
+		if idx, err := strconv.Atoi(rawSub); err == nil {
+			hasSub = true
+			if idx < 0 {
+				subtitleTrack = -1
+			} else if idx >= subtitleStartIdx {
+				subtitleTrack = idx - subtitleStartIdx
+			} else {
+				subtitleTrack = idx
+			}
+		}
 	}
 	return
 }

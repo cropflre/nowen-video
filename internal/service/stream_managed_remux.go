@@ -45,6 +45,10 @@ var mp4CopyAudioCodecs = map[string]bool{
 }
 
 func managedRemuxMode(media *model.Media) (ManagedRemuxMode, bool) {
+	return managedRemuxModeForAudioCodec(media, "")
+}
+
+func managedRemuxModeForAudioCodec(media *model.Media, overrideAudioCodec string) (ManagedRemuxMode, bool) {
 	if media == nil || media.StreamURL != "" {
 		return "", false
 	}
@@ -52,7 +56,10 @@ func managedRemuxMode(media *model.Media) (ManagedRemuxMode, bool) {
 	if !managedRemuxVideoCodecs[videoCodec] {
 		return "", false
 	}
-	audioCodec := strings.ToLower(strings.TrimSpace(media.AudioCodec))
+	audioCodec := strings.ToLower(strings.TrimSpace(overrideAudioCodec))
+	if audioCodec == "" {
+		audioCodec = strings.ToLower(strings.TrimSpace(media.AudioCodec))
+	}
 	if mp4CopyAudioCodecs[audioCodec] {
 		return ManagedRemuxCopyAudio, true
 	}
@@ -79,6 +86,13 @@ func (s *StreamService) CanManagedRemuxByID(mediaID string) (ManagedRemuxMode, b
 //  4. 在 start > 0 时使用 -noaccurate_seek，让转码音频与 copy 视频严格从同一关键帧起播，
 //     避免视频回退到上一个关键帧而音频从精确秒数开始造成的数秒音画错位。
 func buildManagedRemuxFFmpegArgs(inputPath, start string, mode ManagedRemuxMode) []string {
+	return buildManagedRemuxFFmpegArgsWithAudio(inputPath, start, mode, 0)
+}
+
+func buildManagedRemuxFFmpegArgsWithAudio(inputPath, start string, mode ManagedRemuxMode, audioTrack int) []string {
+	if audioTrack < 0 {
+		audioTrack = 0
+	}
 	args := make([]string, 0, 36)
 	start = strings.TrimSpace(start)
 	if start != "" && start != "0" {
@@ -89,7 +103,7 @@ func buildManagedRemuxFFmpegArgs(inputPath, start string, mode ManagedRemuxMode)
 	args = append(args,
 		"-i", inputPath,
 		"-map", "0:v:0",
-		"-map", "0:a:0?",
+		"-map", fmt.Sprintf("0:a:%d?", audioTrack),
 		"-map_chapters", "-1",
 		"-c:v", "copy",
 	)
@@ -229,7 +243,27 @@ func (s *StreamService) ManagedRemuxStream(mediaID string, w http.ResponseWriter
 	if err != nil {
 		return ErrMediaNotFound
 	}
-	mode, ok := managedRemuxMode(media)
+	audioTrack := 0
+	if rawTrack := strings.TrimSpace(r.URL.Query().Get("audioTrack")); rawTrack != "" {
+		if parsed, err := strconv.Atoi(rawTrack); err == nil && parsed >= 0 {
+			audioTrack = parsed
+		}
+	} else if rawTrack := strings.TrimSpace(r.URL.Query().Get("audio_track")); rawTrack != "" {
+		if parsed, err := strconv.Atoi(rawTrack); err == nil && parsed >= 0 {
+			audioTrack = parsed
+		}
+	}
+
+	selectedAudioCodec := ""
+	if s.execution != nil {
+		if probe := s.execution.GetCachedMediaProbe(media); probe != nil {
+			if audios := probe.AudioStreams(); audioTrack >= 0 && audioTrack < len(audios) {
+				selectedAudioCodec = audios[audioTrack].Codec
+			}
+		}
+	}
+
+	mode, ok := managedRemuxModeForAudioCodec(media, selectedAudioCodec)
 	if !ok {
 		return fmt.Errorf("媒体视频编码不适合 Remux: %s", media.VideoCodec)
 	}
@@ -244,7 +278,7 @@ func (s *StreamService) ManagedRemuxStream(mediaID string, w http.ResponseWriter
 		return fmt.Errorf("媒体文件不可访问: %w", err)
 	}
 
-	args := buildManagedRemuxFFmpegArgs(inputPath, r.URL.Query().Get("start"), mode)
+	args := buildManagedRemuxFFmpegArgsWithAudio(inputPath, r.URL.Query().Get("start"), mode, audioTrack)
 
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Accept-Ranges", "none")

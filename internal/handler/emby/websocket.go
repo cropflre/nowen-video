@@ -36,20 +36,31 @@ var embyWSUpgrader = websocket.Upgrader{
 
 // wsClient 一个已连接的 WebSocket 客户端。
 type wsClient struct {
-	conn      *websocket.Conn
-	userID    string
-	deviceID  string
-	authorize func() bool
-	sendMu    sync.Mutex
+	conn           *websocket.Conn
+	userID         string
+	deviceID       string
+	authorize      func() bool
+	canViewLibrary func(libraryID string) bool
+	sendMu         sync.Mutex
 }
 
 // WSHub 管理所有活跃的 Emby WebSocket 连接。
-// 目前只做心跳保活；后续可在 Hub 上挂播放状态 / 远程控制路由。
 type WSHub struct {
 	logger *zap.SugaredLogger
 
-	mu      sync.RWMutex
-	clients map[*wsClient]struct{}
+	mu             sync.RWMutex
+	clients        map[*wsClient]struct{}
+	libraryChecker func(userID, libraryID string) bool
+}
+
+// SetLibraryVisibilityChecker 注入用户媒体库可见性校验函数，使 LibraryChanged 事件按用户分库范围投递。
+func (h *WSHub) SetLibraryVisibilityChecker(fn func(userID, libraryID string) bool) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.libraryChecker = fn
+	h.mu.Unlock()
 }
 
 // NewWSHub 构造 WebSocket 集线器。
@@ -112,6 +123,15 @@ func (h *WSHub) HandlerWithValidator(jwtSecret string, validator middleware.Toke
 			conn:     conn,
 			userID:   claims.UserID,
 			deviceID: c.Query("deviceId"),
+		}
+		h.mu.RLock()
+		libChecker := h.libraryChecker
+		h.mu.RUnlock()
+		if libChecker != nil {
+			uid := claims.UserID
+			client.canViewLibrary = func(libraryID string) bool {
+				return libChecker(uid, libraryID)
+			}
 		}
 		client.authorize = func() bool {
 			if claims.ExpiresAt != nil && !time.Now().Before(claims.ExpiresAt.Time) {
@@ -257,18 +277,47 @@ func (h *WSHub) BroadcastUserDataChanged(userID, embyUserID, embyItemID string, 
 
 // BroadcastLibraryChanged 向所有活跃 Emby WebSocket 客户端广播媒体库增删改事件。
 func (h *WSHub) BroadcastLibraryChanged(added, updated, removed []string) {
+	h.BroadcastLibraryChangedForLibrary("", added, updated, removed)
+}
+
+// BroadcastLibraryChangedForLibrary 按媒体库可见性向有权限的 Emby WebSocket 客户端推送 LibraryChanged。
+func (h *WSHub) BroadcastLibraryChangedForLibrary(libraryUUID string, added, updated, removed []string) {
 	if h == nil {
 		return
+	}
+	if added == nil {
+		added = []string{}
+	}
+	if updated == nil {
+		updated = []string{}
+	}
+	if removed == nil {
+		removed = []string{}
 	}
 	payload := gin.H{
 		"MessageType": "LibraryChanged",
 		"Data": gin.H{
-			"ItemsAdded":   added,
-			"ItemsUpdated": updated,
-			"ItemsRemoved": removed,
+			"FoldersAddedTo":     []string{},
+			"FoldersRemovedFrom": []string{},
+			"ItemsAdded":         added,
+			"ItemsUpdated":       updated,
+			"ItemsRemoved":       removed,
 		},
 	}
-	h.broadcastToUser("", payload)
+
+	h.mu.RLock()
+	targets := make([]*wsClient, 0, len(h.clients))
+	for c := range h.clients {
+		if libraryUUID != "" && c.canViewLibrary != nil && !c.canViewLibrary(libraryUUID) {
+			continue
+		}
+		targets = append(targets, c)
+	}
+	h.mu.RUnlock()
+
+	for _, c := range targets {
+		_ = c.writeJSON(payload)
+	}
 }
 
 func (h *WSHub) broadcastToUser(userID string, payload interface{}) {

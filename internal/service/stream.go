@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1034,10 +1035,21 @@ func (s *StreamService) RemuxStream(mediaID string, w http.ResponseWriter, r *ht
 		args = append(args, "-noaccurate_seek", "-ss", startTime)
 	}
 
+	audioMap := "0:a?"
+	if rawTrack := strings.TrimSpace(r.URL.Query().Get("audioTrack")); rawTrack != "" {
+		if parsed, err := strconv.Atoi(rawTrack); err == nil && parsed >= 0 {
+			audioMap = fmt.Sprintf("0:a:%d?", parsed)
+		}
+	} else if rawTrack := strings.TrimSpace(r.URL.Query().Get("audio_track")); rawTrack != "" {
+		if parsed, err := strconv.Atoi(rawTrack); err == nil && parsed >= 0 {
+			audioMap = fmt.Sprintf("0:a:%d?", parsed)
+		}
+	}
+
 	args = append(args,
 		"-i", media.FilePath,
 		"-map", "0:v:0", // 仅映射第一个视频流
-		"-map", "0:a?", // 映射所有音频流（如无则跳过）
+		"-map", audioMap, // 按选轨映射音频流（未指定时保留所有音频流）
 		"-map_chapters", "-1", // 避免在 fMP4 中生成冗余 bin_data 章节轨
 		"-c:v", "copy", // 视频直接复制
 		"-c:a", "copy", // 音频直接复制
@@ -1051,9 +1063,13 @@ func (s *StreamService) RemuxStream(mediaID string, w http.ResponseWriter, r *ht
 		"pipe:1",
 	)
 
-	s.logger.Debugf("Remux 命令: %s %s", s.cfg.App.FFmpegPath, strings.Join(args, " "))
+	ffmpegPath := strings.TrimSpace(s.cfg.App.FFmpegPath)
+	if ffmpegPath == "" {
+		ffmpegPath = "ffmpeg"
+	}
+	s.logger.Debugf("Remux 命令: %s %s", ffmpegPath, strings.Join(args, " "))
 
-	cmd := exec.CommandContext(ctx, s.cfg.App.FFmpegPath, args...)
+	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
 
 	// 获取 stdout 管道
 	stdout, err := cmd.StdoutPipe()

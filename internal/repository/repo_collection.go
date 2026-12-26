@@ -454,13 +454,15 @@ func (r *MovieCollectionRepo) ListMoviesWithoutCollection() ([]model.Media, erro
 	return media, err
 }
 
-// Search 搜索合集（排除空壳合集）
+// Search 搜索合集（排除空壳合集；limit <= 0 时不截断）
 func (r *MovieCollectionRepo) Search(keyword string, limit int) ([]model.MovieCollection, error) {
 	var colls []model.MovieCollection
-	err := r.collectionQuery().Where("name LIKE ? AND media_count > 0", "%"+keyword+"%").Where(metadataThresholdSQL).
-		Order("media_count DESC").
-		Limit(limit).
-		Find(&colls).Error
+	q := r.collectionQuery().Where("name LIKE ? AND media_count > 0", "%"+keyword+"%").Where(metadataThresholdSQL).
+		Order("media_count DESC")
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	err := q.Find(&colls).Error
 	return colls, err
 }
 

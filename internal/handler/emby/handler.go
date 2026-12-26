@@ -3,6 +3,7 @@ package emby
 import (
 	"crypto/sha1"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -243,6 +244,121 @@ func DeriveServerID(cfg *config.Config) string { return deriveServerID(cfg) }
 
 // IDMapper 提供给其他包使用的映射器（例如路由层需要反向解析）。
 func (h *Handler) IDMapper() *IDMapper { return h.idMap }
+
+// canUserViewLibrary 检查用户是否有权查看指定媒体库（供 WebSocket LibraryChanged 分库隔离使用）。
+func (h *Handler) canUserViewLibrary(userID, libraryID string) bool {
+	if userID == "" || libraryID == "" || h.userRepo == nil || h.userRepo.DB() == nil {
+		return false
+	}
+	policy, err := service.NewChildCatalog(h.userRepo.DB()).Policy(userID)
+	if err != nil || policy.ChildMode {
+		return false
+	}
+	if policy.Libraries == nil {
+		return true
+	}
+	return slices.Contains(policy.Libraries, libraryID)
+}
+
+// AttachLibraryEvents 订阅主服务 WSHub 的媒体库变更与扫描完成事件
+// （EventLibraryUpdated / EventLibraryDeleted / EventScanCompleted），
+// 按用户分库权限转发为 Emby 协议的 LibraryChanged WebSocket 推送，并节流刷新 IDMapper。
+func (h *Handler) AttachLibraryEvents(appHub *service.WSHub) func() {
+	if h == nil || appHub == nil {
+		return func() {}
+	}
+	var dedupMu sync.Mutex
+	lastNotified := make(map[string]time.Time)
+	shouldEmit := func(key string) bool {
+		dedupMu.Lock()
+		defer dedupMu.Unlock()
+		now := time.Now()
+		if prev, ok := lastNotified[key]; ok && now.Sub(prev) < 200*time.Millisecond {
+			return false
+		}
+		lastNotified[key] = now
+		return true
+	}
+	triggerWarmupThrottled := func() {
+		if h.warmupMu == nil || h.lastWarmup == nil {
+			go h.WarmupAllFromDB()
+			return
+		}
+		h.warmupMu.Lock()
+		need := time.Since(*h.lastWarmup) > 5*time.Second
+		h.warmupMu.Unlock()
+		if need {
+			go h.WarmupAllFromDB()
+		}
+	}
+
+	handleLibraryEvent := func(evt service.WSEvent) {
+		var data service.LibraryChangedData
+		switch v := evt.Data.(type) {
+		case *service.LibraryChangedData:
+			if v != nil {
+				data = *v
+			}
+		case service.LibraryChangedData:
+			data = v
+		}
+		if data.LibraryID == "" {
+			return
+		}
+		embyLibID := h.idMap.ToEmbyID(data.LibraryID)
+		if evt.Type == service.EventLibraryDeleted || strings.EqualFold(data.Action, "deleted") {
+			if shouldEmit("del|" + data.LibraryID) {
+				if h.wsHub != nil {
+					h.wsHub.BroadcastLibraryChangedForLibrary(data.LibraryID, nil, nil, []string{embyLibID})
+				}
+			}
+			return
+		}
+		triggerWarmupThrottled()
+		if !shouldEmit("upd|" + data.LibraryID) {
+			return
+		}
+		if h.wsHub != nil {
+			if strings.EqualFold(data.Action, "added") || strings.EqualFold(data.Action, "created") {
+				h.wsHub.BroadcastLibraryChangedForLibrary(data.LibraryID, []string{embyLibID}, nil, nil)
+			} else {
+				h.wsHub.BroadcastLibraryChangedForLibrary(data.LibraryID, nil, []string{embyLibID}, nil)
+			}
+		}
+	}
+
+	handleScanCompleted := func(evt service.WSEvent) {
+		var data service.ScanProgressData
+		switch v := evt.Data.(type) {
+		case *service.ScanProgressData:
+			if v != nil {
+				data = *v
+			}
+		case service.ScanProgressData:
+			data = v
+		}
+		if data.LibraryID == "" {
+			return
+		}
+		triggerWarmupThrottled()
+		if !shouldEmit("upd|" + data.LibraryID) {
+			return
+		}
+		embyLibID := h.idMap.ToEmbyID(data.LibraryID)
+		if h.wsHub != nil {
+			h.wsHub.BroadcastLibraryChangedForLibrary(data.LibraryID, nil, []string{embyLibID}, nil)
+		}
+	}
+
+	unsubUpdated := appHub.SubscribeInternal(service.EventLibraryUpdated, handleLibraryEvent)
+	unsubDeleted := appHub.SubscribeInternal(service.EventLibraryDeleted, handleLibraryEvent)
+	unsubScan := appHub.SubscribeInternal(service.EventScanCompleted, handleScanCompleted)
+	return func() {
+		unsubUpdated()
+		unsubDeleted()
+		unsubScan()
+	}
+}
 
 // deriveServerID 基于 JWTSecret 派生一个 40 位 hex 字符串作为 ServerId。
 // 不直接暴露 secret。

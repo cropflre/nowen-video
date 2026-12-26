@@ -1025,6 +1025,7 @@ func main() {
 	// 复用现有的 AuthService / StreamService / Repositories，不做侵入式改动。
 	embyHandler := embyh.NewHandler(cfg, sugar, services.Auth, services.Stream, repos)
 	embyh.RegisterRoutes(r, embyHandler, cfg.Secrets.JWTSecret)
+	embyHandler.AttachLibraryEvents(services.WSHub)
 	sugar.Info("Emby 兼容层已启用：/emby/* 与根路径 Emby 端点（供 Infuse 等客户端使用）")
 
 	// 预热全量 Emby ID 映射（Library / Media / Series / Season / User / Person / Collection / Playlist），
