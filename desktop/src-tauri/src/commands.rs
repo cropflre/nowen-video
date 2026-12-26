@@ -2,7 +2,11 @@
 //!
 //! 对前端只暴露产品能力命名，不再暴露外部 mpv、播放内核决策、wid/hwnd 等实现细节。
 
-use crate::player::{self, PlayOptions, PlayerVideoInfo};
+use crate::player::{
+    self,
+    surface::SurfaceMode,
+    AudioDeviceInfo, EnhancementPatch, PlayOptions, PlayerVideoInfo,
+};
 use crate::runtime::PendingLaunchEvents;
 use crate::settings::{ServerMode, Settings};
 use crate::sidecar::SidecarStatus;
@@ -49,6 +53,30 @@ pub fn player_available() -> Result<bool, String> {
     Ok(cfg!(feature = "embed-mpv"))
 }
 
+async fn ensure_surface_for_mode(
+    app: &AppHandle,
+    mode: SurfaceMode,
+) -> Result<player::surface::PlayerSurface, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let app_for_surface = app.clone();
+    app.run_on_main_thread(move || {
+        let res = player::surface::ensure_with_mode(&app_for_surface, mode)
+            .map_err(|error| error.to_string());
+        let _ = tx.send(res);
+    })
+    .map_err(|error| error.to_string())?;
+    rx.await
+        .map_err(|_| "创建 Player Surface 被取消".to_string())?
+}
+
+fn resolve_candidate_modes(configured: &str) -> Vec<SurfaceMode> {
+    match configured.trim().to_ascii_lowercase().as_str() {
+        "opengl" | "compat" => vec![SurfaceMode::CompatOpenGL],
+        "gpu-next" | "gpunext" => vec![SurfaceMode::GpuNext, SurfaceMode::CompatOpenGL],
+        _ => vec![SurfaceMode::GpuNext, SurfaceMode::CompatOpenGL],
+    }
+}
+
 #[tauri::command]
 pub async fn player_start(
     app: AppHandle,
@@ -56,34 +84,122 @@ pub async fn player_start(
     url: String,
     options: Option<PlayOptions>,
 ) -> Result<PlayerStartResult, String> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let app_for_surface = app.clone();
-    app.run_on_main_thread(move || {
-        let res = player::surface::ensure(&app_for_surface).map_err(|error| error.to_string());
-        let _ = tx.send(res);
-    })
-    .map_err(|error| error.to_string())?;
-    let surface = rx
+    let configured_backend = app
+        .state::<AppState>()
+        .settings
+        .lock()
+        .map(|s| s.player.render_backend.clone())
+        .unwrap_or_else(|_| "auto".to_string());
+    let modes = resolve_candidate_modes(&configured_backend);
+    let opts = options.unwrap_or_default();
+    let mut last_error = String::from("播放器初始化失败");
+
+    for (index, mode) in modes.iter().copied().enumerate() {
+        let surface = match ensure_surface_for_mode(&app, mode).await {
+            Ok(surface) => surface,
+            Err(err) => {
+                log::warn!("初始化 {:?} Player Surface 失败: {}", mode, err);
+                last_error = err;
+                continue;
+            }
+        };
+
+        let app_clone = app.clone();
+        let sid = session_id.clone();
+        let url_clone = url.clone();
+        let opts_clone = opts.clone();
+        let start_res = tokio::task::spawn_blocking(move || {
+            let state = app_clone.state::<AppState>();
+            let mut player = state.player.lock().map_err(|error| error.to_string())?;
+            player
+                .start(&app_clone, &sid, &url_clone, surface, opts_clone)
+                .map_err(|error| error.to_string())
+        })
         .await
-        .map_err(|_| "创建 Player Surface 被取消".to_string())??;
+        .map_err(|error| error.to_string())?;
 
-    let sid = session_id.clone();
-    tokio::task::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let mut player = state.player.lock().map_err(|error| error.to_string())?;
-        player
-            .start(&app, &sid, &url, surface, options.unwrap_or_default())
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+        match start_res {
+            Ok(render_backend) => {
+                return Ok(PlayerStartResult {
+                    session_id,
+                    render_backend,
+                });
+            }
+            Err(err) => {
+                log::warn!("使用 {:?} 启动 Player Core 失败: {}", mode, err);
+                last_error = err;
+                if index + 1 < modes.len() {
+                    log::info!("自动回退至兼容渲染后端 {:?} 重试...", modes[index + 1]);
+                }
+            }
+        }
+    }
 
-    Ok(PlayerStartResult { session_id })
+    Err(last_error)
 }
 
 #[derive(Serialize)]
 pub struct PlayerStartResult {
     pub session_id: String,
+    pub render_backend: String,
+}
+
+#[tauri::command]
+pub async fn player_apply_enhancements(
+    app: AppHandle,
+    session_id: String,
+    patch: EnhancementPatch,
+) -> Result<(), String> {
+    // 同步持久化到 settings.json，使下次起播记住用户的画质与音效偏好
+    {
+        let state = app.state::<AppState>();
+        let updated = {
+            let mut cfg = state.settings.lock().map_err(|e| e.to_string())?;
+            if let Some(level) = &patch.deband_level {
+                cfg.player.deband_level = level.clone();
+            }
+            if let Some(level) = &patch.sharpen_level {
+                cfg.player.sharpen_level = level.clone();
+            }
+            if let Some(night) = patch.night_mode {
+                cfg.player.night_mode = night;
+            }
+            if let Some(dev) = &patch.audio_device {
+                cfg.player.audio_device = dev.clone();
+            }
+            let _ = cfg.save();
+            cfg.clone()
+        };
+        if let Ok(mut mgr) = state.player.lock() {
+            mgr.update_settings(updated);
+        };
+    }
+
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let player = state.player.lock().map_err(|error| error.to_string())?;
+        player
+            .apply_enhancements(&session_id, &patch)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn player_audio_devices(
+    app: AppHandle,
+    session_id: String,
+) -> Result<Vec<AudioDeviceInfo>, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let player = state.player.lock().map_err(|error| error.to_string())?;
+        player
+            .audio_devices(&session_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

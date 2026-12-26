@@ -44,12 +44,15 @@ import {
   Search,
   Send,
   SkipForward,
+  Sparkles,
   Subtitles,
   Volume2,
   VolumeX,
 } from 'lucide-react'
 import {
   desktop,
+  type AudioDeviceInfo,
+  type EnhancementPatch,
   type PlayOptions,
   type PlayerMediaInfo,
   type PlayerTrack,
@@ -88,7 +91,37 @@ export interface DesktopPlayerHandle {
   loadFile(url: string): Promise<void>
 }
 
-type PickerKind = 'audio' | 'subtitle' | 'chapter' | 'speed' | 'danmaku'
+type PickerKind = 'audio' | 'subtitle' | 'chapter' | 'speed' | 'danmaku' | 'enhance'
+type EnhanceLevel = 'off' | 'low' | 'medium' | 'high'
+
+const DEBAND_OPTIONS: Array<{ value: EnhanceLevel; label: string }> = [
+  { value: 'off', label: '关闭' },
+  { value: 'low', label: '柔和' },
+  { value: 'medium', label: '标准' },
+  { value: 'high', label: '强力' },
+]
+
+const SHARPEN_OPTIONS: Array<{ value: EnhanceLevel; label: string }> = [
+  { value: 'off', label: '关闭' },
+  { value: 'low', label: '柔和' },
+  { value: 'medium', label: '标准' },
+  { value: 'high', label: '锐利' },
+]
+
+function normalizeEnhanceLevel(value?: string): EnhanceLevel {
+  if (value === 'low' || value === 'medium' || value === 'high') return value
+  return 'off'
+}
+
+function formatHwdecLabel(hwdec?: string): string {
+  const raw = (hwdec || '').trim().toLowerCase()
+  if (!raw || raw === 'no') return 'CPU 软解'
+  if (raw.includes('videotoolbox')) return raw.includes('copy') ? 'VideoToolbox (Copy)' : 'VideoToolbox 硬解'
+  if (raw.includes('d3d11va')) return raw.includes('copy') ? 'D3D11VA (Copy)' : 'D3D11VA 零拷贝'
+  if (raw.includes('vaapi')) return 'VAAPI 硬解'
+  if (raw.includes('nvdec')) return 'NVDEC 硬解'
+  return `${raw.toUpperCase()} 硬解`
+}
 
 const EMPTY_MEDIA_INFO: PlayerMediaInfo = {
   tracks: [],
@@ -174,6 +207,16 @@ function DesktopPlayerInner(
   const [autoNextPending, setAutoNextPending] = useState(false)
   const [retrySeed, setRetrySeed] = useState(0)
 
+  // 画质与音效增强实时状态
+  const [renderBackend, setRenderBackend] = useState<string>('')
+  const [debandLevel, setDebandLevel] = useState<EnhanceLevel>('off')
+  const [sharpenLevel, setSharpenLevel] = useState<EnhanceLevel>('off')
+  const [nightMode, setNightMode] = useState(false)
+  const [audioPassthrough, setAudioPassthrough] = useState(false)
+  const [audioExclusive, setAudioExclusive] = useState(false)
+  const [audioDevice, setAudioDevice] = useState('auto')
+  const [audioDevices, setAudioDevices] = useState<AudioDeviceInfo[]>([])
+
   // 弹幕状态
   const [danmakuItems, setDanmakuItems] = useState<DanmakuComment[]>([])
   const [danmakuBinding, setDanmakuBinding] = useState<DanmakuBinding | null>(null)
@@ -224,6 +267,9 @@ function DesktopPlayerInner(
     setPaused(info.paused)
     setMuted(info.mute)
     setVolume(info.volume)
+    if (info.render_backend) {
+      setRenderBackend(info.render_backend)
+    }
     if (typeof info.speed === 'number' && Number.isFinite(info.speed) && info.speed > 0) {
       setSpeed(info.speed)
     }
@@ -648,6 +694,9 @@ function DesktopPlayerInner(
         return
       }
 
+      if (result.render_backend) {
+        setRenderBackend(result.render_backend)
+      }
       await setProperty('volume', String(initialVolume))
       setReady(true)
       usePlayerStore.getState().setPlaying(true)
@@ -719,10 +768,54 @@ function DesktopPlayerInner(
     void desktop.windowIsFullscreen().then((fs) => {
       if (active) setIsFullscreen(fs)
     })
+    void desktop.getSettings().then((cfg) => {
+      if (!active || !cfg) return
+      setDebandLevel(normalizeEnhanceLevel(cfg.player.deband_level))
+      setSharpenLevel(normalizeEnhanceLevel(cfg.player.sharpen_level))
+      setNightMode(Boolean(cfg.player.night_mode))
+      setAudioPassthrough(Boolean(cfg.player.audio_passthrough))
+      setAudioExclusive(Boolean(cfg.player.audio_exclusive))
+      setAudioDevice(cfg.player.audio_device || 'auto')
+    })
     return () => {
       active = false
     }
   }, [])
+
+  const refreshAudioDevices = useCallback(async () => {
+    if (!ready) return
+    const list = await desktop.playerAudioDevices(sessionId)
+    if (list.length > 0) {
+      setAudioDevices(list)
+    }
+  }, [ready, sessionId])
+
+  useEffect(() => {
+    if (ready && picker === 'enhance') {
+      void refreshAudioDevices()
+    }
+  }, [picker, ready, refreshAudioDevices])
+
+  const applyEnhancement = useCallback(
+    async (patch: EnhancementPatch, osdText: string) => {
+      if (patch.deband_level !== undefined) {
+        setDebandLevel(normalizeEnhanceLevel(patch.deband_level))
+      }
+      if (patch.sharpen_level !== undefined) {
+        setSharpenLevel(normalizeEnhanceLevel(patch.sharpen_level))
+      }
+      if (patch.night_mode !== undefined) {
+        setNightMode(patch.night_mode)
+      }
+      if (patch.audio_device !== undefined) {
+        setAudioDevice(patch.audio_device)
+      }
+      const ok = await desktop.playerApplyEnhancements({ sessionId, patch })
+      showOsd(ok ? osdText : '画质/音效调节失败')
+      resetHideTimer()
+    },
+    [resetHideTimer, sessionId, showOsd],
+  )
 
   useEffect(() => {
     if (!desktop.isDesktop || !prefs.mpvFullscreen) return
@@ -1351,6 +1444,12 @@ function DesktopPlayerInner(
               {videoInfo.hdr && videoInfo.hdr !== 'SDR' && (
                 <span className="rounded-full border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] px-2 py-0.5 text-xs text-[var(--nv-player-accent)]">
                   {videoInfo.hdr}
+                  {videoInfo.hdr_passthrough ? ' · 原色' : ''}
+                </span>
+              )}
+              {(videoInfo.render_backend || renderBackend) && (
+                <span className="hidden rounded-full border border-[var(--nv-player-border)] bg-[var(--nv-player-surface-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--nv-player-text-tertiary)] sm:inline-flex">
+                  {(videoInfo.render_backend || renderBackend).startsWith('gpu-next') ? 'gpu-next' : 'OpenGL'}
                 </span>
               )}
               {speed !== 1 && (
@@ -1406,6 +1505,174 @@ function DesktopPlayerInner(
           }}
           onChapter={(index) => void selectChapter(index)}
         />
+      )}
+
+      {ready && picker === 'enhance' && (
+        <div
+          className={PICKER_PANEL_CLASS}
+          role="dialog"
+          aria-label="画质与音效增强"
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          <div className="flex items-center justify-between border-b border-[var(--nv-player-border)] px-4 py-3">
+            <div className="flex items-center gap-2 text-sm font-medium text-[var(--nv-player-text-primary)]">
+              <Sparkles className="h-4 w-4 text-[var(--nv-player-accent)]" aria-hidden="true" />
+              <span>画质与音效</span>
+            </div>
+            <span className="rounded-full border border-[var(--nv-player-border)] bg-[var(--nv-player-surface-soft)] px-2 py-0.5 font-mono text-[11px] text-[var(--nv-player-text-secondary)]">
+              {videoInfo?.render_backend || renderBackend || 'libmpv'}
+            </span>
+          </div>
+
+          <div className="max-h-[min(52vh,26rem)] space-y-3 overflow-y-auto p-3 text-xs">
+            {/* 实时管线遥测 */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--nv-player-border-subtle)] bg-[var(--nv-player-surface-soft)] p-2.5">
+              <div>
+                <div className="text-[10px] text-[var(--nv-player-text-faint)]">解码管线</div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--nv-player-text-primary)]">
+                  {formatHwdecLabel(videoInfo?.hwdec_current)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[var(--nv-player-text-faint)]">动态范围</div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--nv-player-text-primary)]">
+                  {videoInfo?.hdr && videoInfo.hdr !== 'SDR'
+                    ? `${videoInfo.hdr}${videoInfo.hdr_passthrough ? ' · 10-bit 原色' : ' · 色调映射'}`
+                    : 'SDR · 精准色彩'}
+                </div>
+              </div>
+            </div>
+
+            {/* 暗部去色带 */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-[var(--nv-player-text-primary)]">暗部去色带 (Deband)</span>
+                <span className="text-[11px] text-[var(--nv-player-text-tertiary)]">消除暗场断层与色块</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1 rounded-lg border border-[var(--nv-player-border-subtle)] bg-[var(--nv-player-surface-soft)] p-1">
+                {DEBAND_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() =>
+                      void applyEnhancement(
+                        { deband_level: opt.value },
+                        opt.value === 'off' ? '暗部去色带：已关闭' : `暗部去色带：${opt.label}`,
+                      )
+                    }
+                    className={`rounded-md py-1 text-[11px] font-medium transition-colors ${
+                      debandLevel === opt.value
+                        ? 'bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-accent)]'
+                        : 'text-[var(--nv-player-text-secondary)] hover:bg-[var(--nv-player-surface-hover)] hover:text-[var(--nv-player-text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 实时清晰度增强 */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-[var(--nv-player-text-primary)]">实时清晰度增强</span>
+                <span className="text-[11px] text-[var(--nv-player-text-tertiary)]">EWA Lanczos + 边缘锐化</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1 rounded-lg border border-[var(--nv-player-border-subtle)] bg-[var(--nv-player-surface-soft)] p-1">
+                {SHARPEN_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() =>
+                      void applyEnhancement(
+                        { sharpen_level: opt.value },
+                        opt.value === 'off' ? '清晰度增强：已关闭' : `清晰度增强：${opt.label}`,
+                      )
+                    }
+                    className={`rounded-md py-1 text-[11px] font-medium transition-colors ${
+                      sharpenLevel === opt.value
+                        ? 'bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-accent)]'
+                        : 'text-[var(--nv-player-text-secondary)] hover:bg-[var(--nv-player-surface-hover)] hover:text-[var(--nv-player-text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 夜间人声增强 */}
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--nv-player-border-subtle)] bg-[var(--nv-player-surface-soft)] px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="font-medium text-[var(--nv-player-text-primary)]">夜间人声增强</div>
+                <div className="mt-0.5 text-[11px] text-[var(--nv-player-text-tertiary)]">
+                  {audioPassthrough
+                    ? '音频源码直通开启时将自动跳过滤镜'
+                    : '抑制大动态爆炸轰鸣，温和提亮中频对白'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={nightMode}
+                aria-label="夜间人声增强"
+                onClick={() =>
+                  void applyEnhancement(
+                    { night_mode: !nightMode },
+                    !nightMode ? '夜间人声增强：已开启' : '夜间人声增强：已关闭',
+                  )
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                  nightMode
+                    ? 'border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent)]'
+                    : 'border-[var(--nv-player-border)] bg-[var(--nv-player-surface-subtle)]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+                    nightMode ? 'translate-x-5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* 音频输出设备 */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-[var(--nv-player-text-primary)]">音频输出设备</span>
+                {(audioPassthrough || audioExclusive) && (
+                  <span className="rounded-full border border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--nv-player-accent)]">
+                    {audioExclusive ? 'WASAPI 独占' : '源码直通'}
+                  </span>
+                )}
+              </div>
+              <select
+                aria-label="音频输出设备"
+                value={audioDevice}
+                onChange={(e) => {
+                  const nextDev = e.target.value
+                  const label =
+                    audioDevices.find((item) => item.name === nextDev)?.description ||
+                    (nextDev === 'auto' ? '系统默认' : nextDev)
+                  void applyEnhancement({ audio_device: nextDev }, `音频设备：${label}`)
+                }}
+                className="w-full rounded-lg border border-[var(--nv-player-border)] bg-[var(--nv-player-surface-soft)] px-2.5 py-1.5 text-xs text-[var(--nv-player-text-primary)] focus:border-[var(--nv-player-accent)] focus:outline-none"
+              >
+                {audioDevices.length > 0 ? (
+                  audioDevices.map((dev) => (
+                    <option key={dev.name} value={dev.name} className="bg-[var(--nv-player-canvas)] text-[var(--nv-player-text-primary)]">
+                      {dev.description || dev.name}
+                    </option>
+                  ))
+                ) : (
+                  <option value="auto" className="bg-[var(--nv-player-canvas)] text-[var(--nv-player-text-primary)]">
+                    自动选择系统默认设备
+                  </option>
+                )}
+              </select>
+            </div>
+          </div>
+        </div>
       )}
 
       {ready && picker === 'danmaku' && mediaId && (
@@ -1732,6 +1999,21 @@ function DesktopPlayerInner(
                 <ListVideo className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => togglePicker('enhance')}
+              className={`${CONTROL_CLASS} ${
+                picker === 'enhance' || debandLevel !== 'off' || sharpenLevel !== 'off' || nightMode
+                  ? 'border-[var(--nv-player-accent-border)] bg-[var(--nv-player-accent-soft)] text-[var(--nv-player-accent)]'
+                  : ''
+              }`}
+              title="画质与音效增强"
+              aria-label="画质与音效增强"
+              aria-expanded={picker === 'enhance'}
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+            </button>
 
             <button
               type="button"

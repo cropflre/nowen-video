@@ -1,23 +1,33 @@
 //! Nowen Video Desktop 2.0 Player Core。
 //!
-//! Desktop 正式运行时只有一个原生播放内核：libmpv。Web 播放能力属于浏览器平台，
-//! 不进入 Rust Player Core，也不存在运行时引擎决策。
+//! Desktop 正式运行时只有一个原生播放内核：libmpv。
+//! 支持双渲染后端自动调度：
+//! - 优先 `SurfaceMode::GpuNext`（`vo=gpu-next` / libplacebo，支持 Windows D3D11 10-bit HDR +
+//!   零拷贝 `d3d11va`、macOS `macvk`/Metal EDR XDR HDR + `videotoolbox`）；
+//! - 保留 `SurfaceMode::CompatOpenGL`（`vo=libmpv` + OpenGL Render API）作为自动/手动兼容兜底。
 //!
-//! Player Core 的控制 handle 与状态事件 handle 相互独立：控制命令继续通过主 Mpv
-//! handle 执行；事件泵使用 `mpv_create_client` 创建独立 client，专门消费
-//! `observe_property` / `mpv_wait_event`，避免事件队列与同步控制互相干扰。
-//!
-//! Windows 与 macOS 统一使用 `vo=libmpv` + app-owned OpenGL Surface + libmpv Render API；
-//! 原生窗口/GL/Render Context 封装在 `player/surface/{windows,macos}.rs`，不进入 IPC/React。
-//!
-//! 轨道和章节列表不参与高频状态事件。它们通过 mpv 的标量子属性按需读取，
-//! 只在文件加载、轨道变化、章节变化以及用户主动切换时刷新。
+//! 同时支持播放中实时调节：暗部去色带（Deband）、实时清晰度增强（Sharpen + EWA Lanczos）、
+//! 夜间人声增强（动态响度压缩 + 人声频段提亮）、无损音频直通/WASAPI 独占与音频设备切换。
 
 pub mod surface;
 
 use crate::settings::Settings;
 use anyhow::{anyhow, Result};
 use std::collections::HashMap;
+
+#[derive(Debug, Clone, serde::Serialize, Default)]
+pub struct AudioDeviceInfo {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct EnhancementPatch {
+    pub deband_level: Option<String>,
+    pub sharpen_level: Option<String>,
+    pub night_mode: Option<bool>,
+    pub audio_device: Option<String>,
+}
 
 pub struct PlayerManager {
     settings: Settings,
@@ -78,8 +88,7 @@ impl PlayerManager {
         url: &str,
         surface: surface::PlayerSurface,
         options: PlayOptions,
-    ) -> Result<()> {
-        // 统一释放旧会话，避免切换媒体时多会话叠加声音或竞争同一个 Render Surface。
+    ) -> Result<String> {
         self.stop_all();
 
         let player = native::NativePlayer::new(
@@ -89,9 +98,10 @@ impl PlayerManager {
             &options,
             &self.settings,
         )?;
+        let backend_label = player.backend_label().to_string();
         player.load(url)?;
         self.sessions.insert(session_id.to_string(), player);
-        Ok(())
+        Ok(backend_label)
     }
 
     #[cfg(not(feature = "embed-mpv"))]
@@ -102,7 +112,7 @@ impl PlayerManager {
         _url: &str,
         _surface: surface::PlayerSurface,
         _options: PlayOptions,
-    ) -> Result<()> {
+    ) -> Result<String> {
         Err(anyhow!("当前构建未启用 Desktop Player Core"))
     }
 
@@ -123,6 +133,27 @@ impl PlayerManager {
 
     #[cfg(not(feature = "embed-mpv"))]
     pub fn set_property(&self, _session_id: &str, _name: &str, _value: &str) -> Result<()> {
+        Err(anyhow!("当前构建未启用 Desktop Player Core"))
+    }
+
+    #[cfg(feature = "embed-mpv")]
+    pub fn apply_enhancements(&self, session_id: &str, patch: &EnhancementPatch) -> Result<()> {
+        self.session(session_id)?
+            .apply_enhancements(patch, &self.settings)
+    }
+
+    #[cfg(not(feature = "embed-mpv"))]
+    pub fn apply_enhancements(&self, _session_id: &str, _patch: &EnhancementPatch) -> Result<()> {
+        Err(anyhow!("当前构建未启用 Desktop Player Core"))
+    }
+
+    #[cfg(feature = "embed-mpv")]
+    pub fn audio_devices(&self, session_id: &str) -> Result<Vec<AudioDeviceInfo>> {
+        Ok(self.session(session_id)?.audio_devices())
+    }
+
+    #[cfg(not(feature = "embed-mpv"))]
+    pub fn audio_devices(&self, _session_id: &str) -> Result<Vec<AudioDeviceInfo>> {
         Err(anyhow!("当前构建未启用 Desktop Player Core"))
     }
 
@@ -222,6 +253,9 @@ pub struct PlayerVideoInfo {
     pub volume: f64,
     pub mute: bool,
     pub speed: f64,
+    pub render_backend: String,
+    pub hwdec_current: String,
+    pub hdr_passthrough: bool,
 }
 
 #[cfg(feature = "embed-mpv")]
@@ -229,7 +263,11 @@ pub(crate) use native::set_string_list_property;
 
 #[cfg(feature = "embed-mpv")]
 mod native {
-    use super::{surface, PlayOptions, PlayerChapter, PlayerMediaInfo, PlayerTrack};
+    use super::{
+        surface::{self, SurfaceMode},
+        AudioDeviceInfo, EnhancementPatch, PlayOptions, PlayerChapter, PlayerMediaInfo,
+        PlayerTrack,
+    };
     use crate::settings::Settings;
     use anyhow::{anyhow, Result};
     use libmpv2::Mpv;
@@ -263,6 +301,11 @@ mod native {
     const OBS_TRACK_LIST: u64 = 17;
     const OBS_CHAPTER_LIST: u64 = 18;
     const OBS_SPEED: u64 = 19;
+    const OBS_HWDEC_CURRENT: u64 = 20;
+
+    /// 夜间人声增强滤镜：动态响度压缩（抑制大动态爆炸/轰鸣）+ 2.2kHz 中频对白温和提亮。
+    const NIGHT_MODE_AUDIO_FILTER: &str =
+        "lavfi=[dynaudnorm=f=150:g=15:p=0.9:m=10,equalizer=f=2200:t=q:w=1.2:g=3.5]";
 
     fn map_err<T>(
         result: std::result::Result<T, libmpv2::Error>,
@@ -271,8 +314,6 @@ mod native {
         result.map_err(|error| anyhow!("{}: {:?}", message, error))
     }
 
-    /// 使用 libmpv 原生 `MPV_FORMAT_NODE_ARRAY` 设置字符串列表属性（例如 `http-header-fields`），
-    /// 避免逗号或换行转义问题。
     pub(crate) fn set_string_list_property(mpv: &Mpv, name: &str, items: &[String]) -> Result<()> {
         let prop_name = CString::new(name).map_err(|e| anyhow!("无效属性名 {}: {}", name, e))?;
         let c_items: Vec<CString> = items
@@ -315,8 +356,75 @@ mod native {
         Ok(())
     }
 
+    fn apply_deband(mpv: &Mpv, level: &str) {
+        match level.trim().to_ascii_lowercase().as_str() {
+            "low" => {
+                mpv.set_property("deband", "yes").ok();
+                mpv.set_property("deband-iterations", "1").ok();
+                mpv.set_property("deband-threshold", "32").ok();
+                mpv.set_property("deband-range", "16").ok();
+                mpv.set_property("deband-grain", "16").ok();
+            }
+            "medium" => {
+                mpv.set_property("deband", "yes").ok();
+                mpv.set_property("deband-iterations", "2").ok();
+                mpv.set_property("deband-threshold", "48").ok();
+                mpv.set_property("deband-range", "16").ok();
+                mpv.set_property("deband-grain", "24").ok();
+            }
+            "high" => {
+                mpv.set_property("deband", "yes").ok();
+                mpv.set_property("deband-iterations", "3").ok();
+                mpv.set_property("deband-threshold", "64").ok();
+                mpv.set_property("deband-range", "20").ok();
+                mpv.set_property("deband-grain", "36").ok();
+            }
+            _ => {
+                mpv.set_property("deband", "no").ok();
+            }
+        }
+    }
+
+    fn apply_sharpen(mpv: &Mpv, level: &str) {
+        match level.trim().to_ascii_lowercase().as_str() {
+            "low" => {
+                mpv.set_property("scale", "ewa_lanczossharp").ok();
+                mpv.set_property("cscale", "ewa_lanczos").ok();
+                mpv.set_property("dscale", "mitchell").ok();
+                mpv.set_property("sharpen", "0.25").ok();
+            }
+            "medium" => {
+                mpv.set_property("scale", "ewa_lanczossharp").ok();
+                mpv.set_property("cscale", "ewa_lanczos").ok();
+                mpv.set_property("dscale", "mitchell").ok();
+                mpv.set_property("sharpen", "0.5").ok();
+            }
+            "high" => {
+                mpv.set_property("scale", "ewa_lanczossharp").ok();
+                mpv.set_property("cscale", "ewa_lanczos").ok();
+                mpv.set_property("dscale", "mitchell").ok();
+                mpv.set_property("sharpen", "0.85").ok();
+            }
+            _ => {
+                mpv.set_property("scale", "spline36").ok();
+                mpv.set_property("cscale", "spline36").ok();
+                mpv.set_property("dscale", "mitchell").ok();
+                mpv.set_property("sharpen", "0").ok();
+            }
+        }
+    }
+
+    fn apply_night_mode(mpv: &Mpv, enabled: bool, passthrough: bool) {
+        if enabled && !passthrough {
+            mpv.set_property("af", NIGHT_MODE_AUDIO_FILTER).ok();
+        } else {
+            mpv.set_property("af", "").ok();
+        }
+    }
+
     pub struct NativePlayer {
         mpv: Mpv,
+        backend_label: String,
         state: Arc<RwLock<NativeState>>,
         stop_events: Arc<AtomicBool>,
         event_thread: Option<JoinHandle<()>>,
@@ -332,18 +440,131 @@ mod native {
             options: &PlayOptions,
             settings: &Settings,
         ) -> Result<Self> {
-            #[cfg(any(target_os = "windows", target_os = "macos"))]
-            let mpv = map_err(
-                Mpv::with_initializer(|init| {
-                    // Render API 模式必须在 mpv_initialize 前选择 libmpv VO。
-                    init.set_option("vo", "libmpv")?;
-                    Ok(())
-                }),
-                "创建 libmpv Render API 实例失败",
-            )?;
+            let mode = surface.mode();
+            let hdr_hint = if settings.player.hdr_passthrough {
+                "yes"
+            } else {
+                "no"
+            };
 
-            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            let mpv = map_err(Mpv::new(), "创建 libmpv 实例失败")?;
+            let (mpv, backend_label) = match mode {
+                SurfaceMode::GpuNext => {
+                    #[cfg(target_os = "windows")]
+                    let result = {
+                        let hwnd = surface.native_hwnd();
+                        let hwdec = if settings.player.hardware_accel {
+                            "d3d11va,d3d11va-copy"
+                        } else {
+                            "no"
+                        };
+                        let m = map_err(
+                            Mpv::with_initializer(|init| {
+                                init.set_option("wid", hwnd)?;
+                                init.set_option("vo", "gpu-next")?;
+                                init.set_option("gpu-api", "d3d11")?;
+                                init.set_option("gpu-context", "d3d11")?;
+                                init.set_option("target-colorspace-hint", hdr_hint)?;
+                                init.set_option("hwdec", hwdec)?;
+                                Ok(())
+                            }),
+                            "创建 Windows gpu-next (D3D11) 实例失败",
+                        )?;
+                        (m, "gpu-next (d3d11)".to_string())
+                    };
+
+                    #[cfg(target_os = "macos")]
+                    let result = {
+                        let hwdec = if settings.player.hardware_accel {
+                            "videotoolbox,videotoolbox-copy"
+                        } else {
+                            "no"
+                        };
+                        let m = map_err(
+                            Mpv::with_initializer(|init| {
+                                init.set_option("vo", "gpu-next")?;
+                                init.set_option("gpu-api", "vulkan")?;
+                                init.set_option("gpu-context", "macvk")?;
+                                init.set_option("border", "no")?;
+                                init.set_option("osc", "no")?;
+                                init.set_option("force-window", "yes")?;
+                                init.set_option("auto-window-resize", "no")?;
+                                init.set_option("keepaspect-window", "no")?;
+                                init.set_option("title", "NowenVideoGpuNextSurface")?;
+                                init.set_option("focus-on", "never")?;
+                                init.set_option("macos-menu-shortcuts", "no")?;
+                                init.set_option("input-default-bindings", "no")?;
+                                init.set_option("input-vo-keyboard", "no")?;
+                                init.set_option("target-colorspace-hint", hdr_hint)?;
+                                init.set_option("hwdec", hwdec)?;
+                                Ok(())
+                            }),
+                            "创建 macOS gpu-next (macvk / Metal EDR) 实例失败",
+                        )?;
+                        (m, "gpu-next (macvk)".to_string())
+                    };
+
+                    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                    let result = {
+                        let hwdec = if settings.player.hardware_accel {
+                            "auto-safe"
+                        } else {
+                            "no"
+                        };
+                        let m = map_err(
+                            Mpv::with_initializer(|init| {
+                                init.set_option("vo", "gpu-next")?;
+                                init.set_option("border", "no")?;
+                                init.set_option("osc", "no")?;
+                                init.set_option("force-window", "yes")?;
+                                init.set_option("auto-window-resize", "no")?;
+                                init.set_option("keepaspect-window", "no")?;
+                                init.set_option("title", "Nowen Video Player")?;
+                                init.set_option("target-colorspace-hint", hdr_hint)?;
+                                init.set_option("hwdec", hwdec)?;
+                                Ok(())
+                            }),
+                            "创建 Linux gpu-next 实例失败",
+                        )?;
+                        (m, "gpu-next".to_string())
+                    };
+
+                    result
+                }
+                SurfaceMode::CompatOpenGL => {
+                    #[cfg(any(target_os = "windows", target_os = "macos"))]
+                    let m = map_err(
+                        Mpv::with_initializer(|init| {
+                            // OpenGL 兼容 Render API 模式必须在 mpv_initialize 前选择 libmpv VO。
+                            init.set_option("vo", "libmpv")?;
+                            Ok(())
+                        }),
+                        "创建 libmpv OpenGL Render API 实例失败",
+                    )?;
+
+                    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                    let m = map_err(Mpv::new(), "创建 libmpv 实例失败")?;
+
+                    let hwdec_value = if settings.player.hardware_accel {
+                        #[cfg(target_os = "windows")]
+                        {
+                            "d3d11va-copy"
+                        }
+                        #[cfg(target_os = "macos")]
+                        {
+                            "videotoolbox-copy"
+                        }
+                        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                        {
+                            "auto-safe"
+                        }
+                    } else {
+                        "no"
+                    };
+                    m.set_property("hwdec", hwdec_value).ok();
+                    m.set_property("target-colorspace-hint", hdr_hint).ok();
+                    (m, "opengl (compat)".to_string())
+                }
+            };
 
             #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             let _ = surface;
@@ -356,40 +577,15 @@ mod native {
             mpv.set_property("msg-level", "all=warn").ok();
             mpv.set_property("background-color", "#000000").ok();
 
-            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            {
-                mpv.set_property("border", "no").ok();
-                mpv.set_property("title", "Nowen Video Player").ok();
-                mpv.set_property("vo", "gpu-next").ok();
-                mpv.set_property("force-window", "yes").ok();
-                mpv.set_property("auto-window-resize", "no").ok();
-                mpv.set_property("keepaspect-window", "no").ok();
-            }
-
-            // 按桌面端设置控制硬件解码，不再硬编码忽略用户配置。
-            let hwdec_value = if settings.player.hardware_accel {
-                #[cfg(target_os = "windows")]
-                {
-                    "d3d11va-copy"
-                }
-                #[cfg(target_os = "macos")]
-                {
-                    "videotoolbox-copy"
-                }
-                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-                {
-                    "auto-safe"
-                }
-            } else {
-                "no"
-            };
-            mpv.set_property("hwdec", hwdec_value).ok();
-
-            mpv.set_property("target-colorspace-hint", "yes").ok();
+            // 高精度 HDR 色调映射与色彩管理（HDR 直通未开启或 SDR 显示器时生效）
             mpv.set_property("tone-mapping", "bt.2446a").ok();
             mpv.set_property("tone-mapping-mode", "rgb").ok();
             mpv.set_property("hdr-compute-peak", "yes").ok();
             mpv.set_property("icc-profile-auto", "yes").ok();
+
+            // 应用暗部去色带与实时清晰度增强配置
+            apply_deband(&mpv, &settings.player.deband_level);
+            apply_sharpen(&mpv, &settings.player.sharpen_level);
 
             mpv.set_property("cache", "yes").ok();
             mpv.set_property("demuxer-max-bytes", "400MiB").ok();
@@ -407,13 +603,32 @@ mod native {
                 }
             }
 
+            // 音频：输出设备、无损直通、WASAPI 独占与夜间人声增强
             mpv.set_property("audio-channels", "auto-safe").ok();
+            let audio_dev = settings.player.audio_device.trim();
+            if !audio_dev.is_empty() && audio_dev != "auto" {
+                mpv.set_property("audio-device", audio_dev).ok();
+            }
             if settings.player.audio_passthrough {
                 mpv.set_property("audio-spdif", "ac3,dts,eac3,truehd,dts-hd")
                     .ok();
             } else {
                 mpv.set_property("audio-spdif", "").ok();
             }
+            mpv.set_property(
+                "audio-exclusive",
+                if settings.player.audio_exclusive {
+                    "yes"
+                } else {
+                    "no"
+                },
+            )
+            .ok();
+            apply_night_mode(
+                &mpv,
+                settings.player.night_mode,
+                settings.player.audio_passthrough,
+            );
 
             if let Some(start) = options.start_time {
                 if start.is_finite() && start > 0.0 {
@@ -452,13 +667,17 @@ mod native {
 
             let mut initial_state = NativeState::default();
             initial_state.info.speed = 1.0;
+            initial_state.info.render_backend = backend_label.clone();
+            initial_state.info.hdr_passthrough = settings.player.hdr_passthrough;
             let state = Arc::new(RwLock::new(initial_state));
             let stop_events = Arc::new(AtomicBool::new(false));
             let pending_subtitles = options.subtitles.clone();
+            let app_for_resync = app.clone();
             let event_thread = match spawn_event_pump(
                 &mpv,
                 app,
                 session_id.to_string(),
+                mode,
                 Arc::clone(&state),
                 Arc::clone(&stop_events),
                 pending_subtitles,
@@ -471,14 +690,31 @@ mod native {
                 }
             };
 
+            if mode == SurfaceMode::GpuNext {
+                let _ = surface::resync(&app_for_resync);
+            }
+
+            log::info!(
+                "Player Core 启动成功: session={} backend={} hdr_passthrough={} hwdec={}",
+                session_id,
+                backend_label,
+                settings.player.hdr_passthrough,
+                settings.player.hardware_accel
+            );
+
             Ok(Self {
                 mpv,
+                backend_label,
                 state,
                 stop_events,
                 event_thread: Some(event_thread),
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 surface,
             })
+        }
+
+        pub fn backend_label(&self) -> &str {
+            &self.backend_label
         }
 
         pub fn load(&self, url: &str) -> Result<()> {
@@ -511,6 +747,59 @@ mod native {
                 );
             }
             res
+        }
+
+        pub fn apply_enhancements(
+            &self,
+            patch: &EnhancementPatch,
+            settings: &Settings,
+        ) -> Result<()> {
+            if let Some(level) = &patch.deband_level {
+                apply_deband(&self.mpv, level);
+            }
+            if let Some(level) = &patch.sharpen_level {
+                apply_sharpen(&self.mpv, level);
+            }
+            if let Some(night) = patch.night_mode {
+                apply_night_mode(&self.mpv, night, settings.player.audio_passthrough);
+            }
+            if let Some(device) = &patch.audio_device {
+                let target = if device.trim().is_empty() {
+                    "auto"
+                } else {
+                    device.trim()
+                };
+                map_err(
+                    self.mpv.set_property("audio-device", target.to_string()),
+                    "切换音频输出设备失败",
+                )?;
+            }
+            Ok(())
+        }
+
+        pub fn audio_devices(&self) -> Vec<AudioDeviceInfo> {
+            let count = self
+                .mpv
+                .get_property::<i64>("audio-device-list/count")
+                .unwrap_or(0)
+                .clamp(0, 64);
+            let mut list = Vec::with_capacity(count as usize);
+            for index in 0..count {
+                let prefix = format!("audio-device-list/{index}");
+                let name = self
+                    .mpv
+                    .get_property::<String>(&format!("{prefix}/name"))
+                    .unwrap_or_default();
+                if name.is_empty() {
+                    continue;
+                }
+                let description = self
+                    .mpv
+                    .get_property::<String>(&format!("{prefix}/description"))
+                    .unwrap_or_else(|_| name.clone());
+                list.push(AudioDeviceInfo { name, description });
+            }
+            list
         }
 
         pub fn video_info(&self) -> VideoInfo {
@@ -640,6 +929,9 @@ mod native {
         pub volume: f64,
         pub mute: bool,
         pub speed: f64,
+        pub render_backend: String,
+        pub hwdec_current: String,
+        pub hdr_passthrough: bool,
     }
 
     impl Default for VideoInfo {
@@ -659,6 +951,9 @@ mod native {
                 volume: 80.0,
                 mute: false,
                 speed: 1.0,
+                render_backend: String::new(),
+                hwdec_current: String::new(),
+                hdr_passthrough: true,
             }
         }
     }
@@ -684,6 +979,7 @@ mod native {
         mpv: &Mpv,
         app: AppHandle,
         session_id: String,
+        mode: SurfaceMode,
         state: Arc<RwLock<NativeState>>,
         stop: Arc<AtomicBool>,
         pending_subtitles: Vec<String>,
@@ -694,13 +990,12 @@ mod native {
             return Err(anyhow!("创建 Player Core 事件 client 失败"));
         }
 
-        // raw pointer 本身不跨线程解引用；转成地址值后由唯一事件线程恢复并负责 destroy。
         let client_addr = client as usize;
         match thread::Builder::new()
             .name(format!("player-events-{}", session_id))
             .spawn(move || {
                 let client = client_addr as *mut sys::mpv_handle;
-                run_event_pump(client, app, session_id, state, stop, pending_subtitles);
+                run_event_pump(client, app, session_id, mode, state, stop, pending_subtitles);
                 unsafe { sys::mpv_destroy(client) };
             })
         {
@@ -730,6 +1025,7 @@ mod native {
         client: *mut sys::mpv_handle,
         app: AppHandle,
         session_id: String,
+        mode: SurfaceMode,
         state: Arc<RwLock<NativeState>>,
         stop: Arc<AtomicBool>,
         mut pending_subtitles: Vec<String>,
@@ -764,16 +1060,21 @@ mod native {
                     }
                 }
                 sys::mpv_event_id_MPV_EVENT_FILE_LOADED => {
-                    // 文件加载完成后再注入 PlayOptions.subtitles，确保 sub-add 真正生效。
                     if !pending_subtitles.is_empty() {
                         for sub in pending_subtitles.drain(..) {
                             unsafe { add_external_subtitle(client, &sub) };
                         }
                     }
+                    if mode == SurfaceMode::GpuNext {
+                        let _ = surface::resync(&app);
+                    }
                     dirty = true;
                     event_kind = "file-loaded";
                 }
                 sys::mpv_event_id_MPV_EVENT_VIDEO_RECONFIG => {
+                    if mode == SurfaceMode::GpuNext {
+                        let _ = surface::resync(&app);
+                    }
                     dirty = true;
                     event_kind = "video-reconfig";
                 }
@@ -854,6 +1155,7 @@ mod native {
             (OBS_VOLUME, "volume", sys::mpv_format_MPV_FORMAT_DOUBLE),
             (OBS_MUTE, "mute", sys::mpv_format_MPV_FORMAT_FLAG),
             (OBS_SPEED, "speed", sys::mpv_format_MPV_FORMAT_DOUBLE),
+            (OBS_HWDEC_CURRENT, "hwdec-current", sys::mpv_format_MPV_FORMAT_STRING),
             (OBS_WIDTH, "video-params/w", sys::mpv_format_MPV_FORMAT_INT64),
             (OBS_HEIGHT, "video-params/h", sys::mpv_format_MPV_FORMAT_INT64),
             (OBS_CODEC, "video-codec-name", sys::mpv_format_MPV_FORMAT_STRING),
@@ -945,6 +1247,10 @@ mod native {
             OBS_SPEED => {
                 let spd = unsafe { read_double(property.data) }.unwrap_or(1.0);
                 current.info.speed = if spd.is_finite() && spd > 0.0 { spd } else { 1.0 };
+            }
+            OBS_HWDEC_CURRENT => {
+                current.info.hwdec_current =
+                    unsafe { read_string(property.data) }.unwrap_or_default()
             }
             OBS_WIDTH => {
                 current.info.width = unsafe { read_i64(property.data) }.unwrap_or(0).max(0) as u32

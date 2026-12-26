@@ -17,6 +17,8 @@ export type {
   PlayerChapter,
   PlayerMediaInfo,
   PlayerStateEvent,
+  AudioDeviceInfo,
+  EnhancementPatch,
   HighlightCaptureFrameRequest,
   HighlightCaptureFrameResult,
 } from './bridge'

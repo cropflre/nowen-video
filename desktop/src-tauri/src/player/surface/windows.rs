@@ -1,9 +1,15 @@
-//! Windows Desktop Player Surface。
+//! Windows Desktop Player Surface（双后端：优先 `gpu-next` D3D11 10-bit HDR + 兼容 OpenGL Render API 回退）。
 //!
-//! 这里不创建 Tauri WebView。渲染线程持有一个纯 Win32/OpenGL 窗口，并通过
-//! libmpv Render API 把视频画到默认 framebuffer。主 Tauri/WebView 窗口保持在
-//! Surface 上方，用透明播放区域承载 React 控件层。
+//! 这里始终不创建第二 Tauri WebView。渲染线程持有一个纯 Win32 `WS_POPUP` 底层原生窗口，
+//! 主 Tauri/WebView 窗口保持在 Surface 正上方，用透明播放区域承载 React 控件与弹幕层：
+//!
+//! - `SurfaceMode::GpuNext`（默认优先）：
+//!   纯 Win32 `WS_POPUP` 窗口不初始化 WGL/OpenGL，由 `libmpv` 的 `vo=gpu-next` + `gpu-api=d3d11`
+//!   直接在宿主底层 `HWND` 上创建 DXGI Flip-Model 10-bit / scRGB HDR Swapchain 并启用零拷贝 `d3d11va`；
+//! - `SurfaceMode::CompatOpenGL`（自动/手动兜底）：
+//!   在同一个纯 Win32 `WS_POPUP` 窗口上创建 WGL OpenGL 4.5/3.3 Context，通过 libmpv Render API 绘制。
 
+use super::SurfaceMode;
 use anyhow::{anyhow, Context, Result};
 use libmpv2_sys as mpv;
 use std::ffi::{c_char, c_void};
@@ -115,6 +121,8 @@ enum SurfaceCommand {
 }
 
 struct SurfaceInner {
+    mode: SurfaceMode,
+    surface_hwnd: isize,
     tx: Sender<SurfaceCommand>,
     wake: Arc<WakeState>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -127,12 +135,27 @@ pub struct PlayerSurface {
 
 impl std::fmt::Debug for PlayerSurface {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("PlayerSurface").finish_non_exhaustive()
+        formatter
+            .debug_struct("PlayerSurface")
+            .field("mode", &self.inner.mode)
+            .finish_non_exhaustive()
     }
 }
 
 impl PlayerSurface {
+    pub fn mode(&self) -> SurfaceMode {
+        self.inner.mode
+    }
+
+    /// 暴露纯原生底层 `WS_POPUP` 窗口句柄，仅用于 `gpu-next` D3D11 Swapchain 绑定。
+    pub(crate) fn native_hwnd(&self) -> i64 {
+        self.inner.surface_hwnd as i64
+    }
+
     pub(crate) fn attach_renderer(&self, mpv_handle: *mut mpv::mpv_handle) -> Result<()> {
+        if self.inner.mode != SurfaceMode::CompatOpenGL {
+            return Ok(());
+        }
         if mpv_handle.is_null() {
             return Err(anyhow!("Player Core mpv handle 为空"));
         }
@@ -148,11 +171,11 @@ impl PlayerSurface {
         }
     }
 
-    /// 同步释放 Render Context。
-    ///
-    /// `mpv_render_context` 引用主 mpv core；这里必须等渲染线程真正 free 完成后
-    /// NativePlayer 才能继续 drop 主 Mpv handle，避免悬挂引用。
+    /// 同步释放 Render Context（兼容 OpenGL 模式）。
     pub(crate) fn detach_renderer(&self) {
+        if self.inner.mode != SurfaceMode::CompatOpenGL {
+            return;
+        }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         if let Err(error) = self.send(SurfaceCommand::DetachRenderer {
             reply: Some(reply_tx),
@@ -195,12 +218,16 @@ fn layout_slot() -> &'static Mutex<Option<SurfaceLayout>> {
     LAST_LAYOUT.get_or_init(|| Mutex::new(None))
 }
 
-pub fn ensure(app: &AppHandle) -> Result<PlayerSurface> {
+pub fn ensure_with_mode(app: &AppHandle, mode: SurfaceMode) -> Result<PlayerSurface> {
     let mut slot = surface_slot()
         .lock()
         .map_err(|_| anyhow!("Player Surface 状态锁已损坏"))?;
     if let Some(surface) = slot.as_ref() {
-        return Ok(surface.clone());
+        if surface.mode() == mode {
+            return Ok(surface.clone());
+        }
+        surface.shutdown();
+        *slot = None;
     }
 
     let main = app
@@ -209,7 +236,7 @@ pub fn ensure(app: &AppHandle) -> Result<PlayerSurface> {
     let main_hwnd = main.hwnd().context("获取主窗口 HWND 失败")?;
 
     let (tx, rx) = mpsc::channel();
-    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<std::result::Result<isize, String>>(1);
     let wake = Arc::new(WakeState::default());
     let thread_wake = Arc::clone(&wake);
     let main_hwnd_addr = main_hwnd.0 as usize;
@@ -218,9 +245,10 @@ pub fn ensure(app: &AppHandle) -> Result<PlayerSurface> {
         .name("player-render-win32".into())
         .spawn(move || {
             let main_hwnd = HWND(main_hwnd_addr as *mut c_void);
-            match RenderThread::new(main_hwnd, Arc::clone(&thread_wake)) {
+            match RenderThread::new(main_hwnd, mode, Arc::clone(&thread_wake)) {
                 Ok(mut renderer) => {
-                    let _ = ready_tx.send(Ok(()));
+                    let surface_hwnd = renderer.hwnd.0 as isize;
+                    let _ = ready_tx.send(Ok(surface_hwnd));
                     renderer.run(rx);
                 }
                 Err(error) => {
@@ -230,8 +258,8 @@ pub fn ensure(app: &AppHandle) -> Result<PlayerSurface> {
         })
         .context("创建 Windows Player Render 线程失败")?;
 
-    match ready_rx.recv_timeout(Duration::from_secs(5)) {
-        Ok(Ok(())) => {}
+    let surface_hwnd = match ready_rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(hwnd)) => hwnd,
         Ok(Err(error)) => {
             let _ = thread.join();
             return Err(anyhow!("初始化 Windows Player Surface 失败: {}", error));
@@ -239,16 +267,19 @@ pub fn ensure(app: &AppHandle) -> Result<PlayerSurface> {
         Err(error) => {
             return Err(anyhow!("等待 Windows Player Surface 初始化超时: {}", error));
         }
-    }
+    };
 
     let surface = PlayerSurface {
         inner: Arc::new(SurfaceInner {
+            mode,
+            surface_hwnd,
             tx,
             wake,
             thread: Mutex::new(Some(thread)),
         }),
     };
     *slot = Some(surface.clone());
+    log::info!("Windows Player Surface 就绪: {:?}", mode);
     Ok(surface)
 }
 
@@ -373,10 +404,11 @@ unsafe fn try_upgrade_wgl_context(
 }
 
 struct RenderThread {
+    mode: SurfaceMode,
     main_hwnd: HWND,
     hwnd: HWND,
-    hdc: windows::Win32::Graphics::Gdi::HDC,
-    glrc: HGLRC,
+    hdc: Option<windows::Win32::Graphics::Gdi::HDC>,
+    glrc: Option<HGLRC>,
     bounds: SurfaceBounds,
     force_redraw: bool,
     render_context: *mut mpv::mpv_render_context,
@@ -385,7 +417,7 @@ struct RenderThread {
 }
 
 impl RenderThread {
-    fn new(main_hwnd: HWND, wake: Arc<WakeState>) -> Result<Self> {
+    fn new(main_hwnd: HWND, mode: SurfaceMode, wake: Arc<WakeState>) -> Result<Self> {
         unsafe {
             let module = GetModuleHandleW(None).context("获取 Windows 模块句柄失败")?;
             let instance = HINSTANCE(module.0);
@@ -414,37 +446,44 @@ impl RenderThread {
             )
             .context("创建 Win32 Player Surface 窗口失败")?;
 
-            let hdc = GetDC(Some(hwnd));
-            if hdc.0.is_null() {
-                let _ = DestroyWindow(hwnd);
-                return Err(anyhow!("获取 Player Surface HDC 失败"));
-            }
+            // GpuNext (D3D11) 模式下绝不初始化 WGL/OpenGL，避免与 DXGI Flip-Model Swapchain 冲突。
+            let (hdc, glrc) = if mode == SurfaceMode::CompatOpenGL {
+                let hdc = GetDC(Some(hwnd));
+                if hdc.0.is_null() {
+                    let _ = DestroyWindow(hwnd);
+                    return Err(anyhow!("获取 Player Surface HDC 失败"));
+                }
 
-            let pfd = PIXELFORMATDESCRIPTOR {
-                nSize: size_of::<PIXELFORMATDESCRIPTOR>() as u16,
-                nVersion: 1,
-                dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER,
-                iPixelType: PFD_TYPE_RGBA,
-                cColorBits: 32,
-                cAlphaBits: 8,
-                cDepthBits: 24,
-                cStencilBits: 8,
-                iLayerType: PFD_MAIN_PLANE.0 as u8,
-                ..Default::default()
+                let pfd = PIXELFORMATDESCRIPTOR {
+                    nSize: size_of::<PIXELFORMATDESCRIPTOR>() as u16,
+                    nVersion: 1,
+                    dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER,
+                    iPixelType: PFD_TYPE_RGBA,
+                    cColorBits: 32,
+                    cAlphaBits: 8,
+                    cDepthBits: 24,
+                    cStencilBits: 8,
+                    iLayerType: PFD_MAIN_PLANE.0 as u8,
+                    ..Default::default()
+                };
+                let pixel_format = ChoosePixelFormat(hdc, &pfd);
+                if pixel_format == 0 {
+                    ReleaseDC(Some(hwnd), hdc);
+                    let _ = DestroyWindow(hwnd);
+                    return Err(anyhow!("选择 OpenGL PixelFormat 失败"));
+                }
+                SetPixelFormat(hdc, pixel_format, &pfd).context("设置 OpenGL PixelFormat 失败")?;
+
+                let legacy_glrc = wglCreateContext(hdc).context("创建 WGL Context 失败")?;
+                wglMakeCurrent(hdc, legacy_glrc).context("激活 WGL Context 失败")?;
+                let glrc = try_upgrade_wgl_context(hdc, legacy_glrc);
+                (Some(hdc), Some(glrc))
+            } else {
+                (None, None)
             };
-            let pixel_format = ChoosePixelFormat(hdc, &pfd);
-            if pixel_format == 0 {
-                ReleaseDC(Some(hwnd), hdc);
-                let _ = DestroyWindow(hwnd);
-                return Err(anyhow!("选择 OpenGL PixelFormat 失败"));
-            }
-            SetPixelFormat(hdc, pixel_format, &pfd).context("设置 OpenGL PixelFormat 失败")?;
-
-            let legacy_glrc = wglCreateContext(hdc).context("创建 WGL Context 失败")?;
-            wglMakeCurrent(hdc, legacy_glrc).context("激活 WGL Context 失败")?;
-            let glrc = try_upgrade_wgl_context(hdc, legacy_glrc);
 
             Ok(Self {
+                mode,
                 main_hwnd,
                 hwnd,
                 hdc,
@@ -494,7 +533,8 @@ impl RenderThread {
 
             self.pump_messages();
             let should_render = self.wake.take_pending();
-            if running
+            if self.mode == SurfaceMode::CompatOpenGL
+                && running
                 && (should_render || self.force_redraw)
                 && !self.render_context.is_null()
                 && self.bounds.visible
@@ -507,9 +547,11 @@ impl RenderThread {
 
         self.detach_renderer();
         unsafe {
-            let _ = wglMakeCurrent(self.hdc, HGLRC(null_mut()));
-            let _ = wglDeleteContext(self.glrc);
-            ReleaseDC(Some(self.hwnd), self.hdc);
+            if let (Some(hdc), Some(glrc)) = (self.hdc, self.glrc) {
+                let _ = wglMakeCurrent(hdc, HGLRC(null_mut()));
+                let _ = wglDeleteContext(glrc);
+                ReleaseDC(Some(self.hwnd), hdc);
+            }
             let _ = DestroyWindow(self.hwnd);
         }
     }
@@ -546,13 +588,19 @@ impl RenderThread {
     }
 
     fn attach_renderer(&mut self, mpv_handle: *mut mpv::mpv_handle) -> Result<()> {
+        if self.mode != SurfaceMode::CompatOpenGL {
+            return Ok(());
+        }
+        let (Some(hdc), Some(glrc)) = (self.hdc, self.glrc) else {
+            return Err(anyhow!("OpenGL 上下文未初始化"));
+        };
         self.detach_renderer();
         if mpv_handle.is_null() {
             return Err(anyhow!("Render API mpv handle 为空"));
         }
 
         unsafe {
-            wglMakeCurrent(self.hdc, self.glrc).context("重新激活 WGL Context 失败")?;
+            wglMakeCurrent(hdc, glrc).context("重新激活 WGL Context 失败")?;
 
             let mut init = mpv::mpv_opengl_init_params {
                 get_proc_address: Some(gl_get_proc_address),
@@ -611,6 +659,9 @@ impl RenderThread {
         if self.render_context.is_null() {
             return Ok(());
         }
+        let (Some(hdc), Some(glrc)) = (self.hdc, self.glrc) else {
+            return Ok(());
+        };
         let flags = unsafe { mpv::mpv_render_context_update(self.render_context) };
         let has_frame = (flags & u64::from(mpv::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME)) != 0;
         if !has_frame && !self.force_redraw {
@@ -619,7 +670,7 @@ impl RenderThread {
         self.force_redraw = false;
 
         unsafe {
-            wglMakeCurrent(self.hdc, self.glrc).context("激活渲染 WGL Context 失败")?;
+            wglMakeCurrent(hdc, glrc).context("激活渲染 WGL Context 失败")?;
             let mut fbo = mpv::mpv_opengl_fbo {
                 fbo: 0,
                 w: self.bounds.width.max(1) as i32,
@@ -645,7 +696,7 @@ impl RenderThread {
             if result < 0 {
                 return Err(anyhow!("mpv_render_context_render 失败，错误码 {}", result));
             }
-            SwapBuffers(self.hdc).context("交换 OpenGL Buffer 失败")?;
+            SwapBuffers(hdc).context("交换 OpenGL Buffer 失败")?;
             mpv::mpv_render_context_report_swap(self.render_context);
         }
         Ok(())

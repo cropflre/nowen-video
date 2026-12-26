@@ -177,6 +177,7 @@ export default function DesktopSettingsPanel() {
   })()
   const activeMode: 'embedded' | 'remote' = localOverride || settings.server.mode === 'remote' ? 'remote' : 'embedded'
   const isMac = platform?.os === 'macos'
+  const isWindows = platform?.os === 'windows'
 
   return (
     <div className="space-y-5">
@@ -264,12 +265,35 @@ export default function DesktopSettingsPanel() {
         </div>
       </div>
 
-      {/* 原生播放器硬件与音频 */}
+      {/* 原生播放器渲染与画质增强 */}
       <div className="nv-preference-panel">
         <label className="nv-preference-row">
           <span>
+            <strong>渲染引擎</strong>
+            <small>优先使用 libmpv gpu-next（libplacebo 10-bit HDR 与零拷贝硬解）；若显卡驱动不兼容可切回 OpenGL Render API，下次起播生效。</small>
+          </span>
+          <Select
+            aria-label="渲染引擎"
+            className="!w-auto min-w-44"
+            value={settings.player.render_backend || 'auto'}
+            disabled={saving}
+            onChange={(e) =>
+              void persistSettings({
+                ...settings,
+                player: { ...settings.player, render_backend: e.target.value },
+              })
+            }
+          >
+            <option value="auto">自动（优先 gpu-next）</option>
+            <option value="gpu-next">gpu-next（真 10-bit HDR）</option>
+            <option value="opengl">OpenGL Render API（兼容）</option>
+          </Select>
+        </label>
+
+        <label className="nv-preference-row">
+          <span>
             <strong>硬件加速解码</strong>
-            <small>优先使用 GPU 解码（macOS VideoToolbox / Windows D3D11VA），关闭后回退 CPU 软件解码，下次起播生效。</small>
+            <small>优先使用 GPU 硬解（macOS VideoToolbox / Windows D3D11VA），关闭后回退 CPU 软件解码，下次起播生效。</small>
           </span>
           <input
             type="checkbox"
@@ -288,8 +312,76 @@ export default function DesktopSettingsPanel() {
 
         <label className="nv-preference-row">
           <span>
+            <strong>10-bit HDR 原色输出（EDR / DXGI 10-bit）</strong>
+            <small>向显示器直通 PQ / HLG / 杜比视界广色域色彩空间（target-colorspace-hint）；在 SDR 屏幕上自动回退高精度 BT.2446a 色调映射。</small>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="10-bit HDR 原色输出"
+            checked={settings.player.hdr_passthrough ?? true}
+            disabled={saving}
+            onChange={(e) =>
+              void persistSettings({
+                ...settings,
+                player: { ...settings.player, hdr_passthrough: e.target.checked },
+              })
+            }
+          />
+        </label>
+
+        <label className="nv-preference-row">
+          <span>
+            <strong>默认暗部去色带（Deband）</strong>
+            <small>减轻流媒体与低码率片源暗场区域的色块与梯度断层，播放中也可在播放器控制栏实时调整。</small>
+          </span>
+          <Select
+            aria-label="默认暗部去色带"
+            className="!w-auto min-w-36"
+            value={settings.player.deband_level || 'off'}
+            disabled={saving}
+            onChange={(e) =>
+              void persistSettings({
+                ...settings,
+                player: { ...settings.player, deband_level: e.target.value },
+              })
+            }
+          >
+            <option value="off">关闭</option>
+            <option value="low">柔和</option>
+            <option value="medium">标准</option>
+            <option value="high">强力</option>
+          </Select>
+        </label>
+
+        <label className="nv-preference-row">
+          <span>
+            <strong>默认实时清晰度增强</strong>
+            <small>启用 EWA Lanczos 高质量缩放与自适应锐化，提升 1080p/低清片源在高分屏上的清晰度。</small>
+          </span>
+          <Select
+            aria-label="默认实时清晰度增强"
+            className="!w-auto min-w-36"
+            value={settings.player.sharpen_level || 'off'}
+            disabled={saving}
+            onChange={(e) =>
+              void persistSettings({
+                ...settings,
+                player: { ...settings.player, sharpen_level: e.target.value },
+              })
+            }
+          >
+            <option value="off">关闭</option>
+            <option value="low">柔和</option>
+            <option value="medium">标准</option>
+            <option value="high">锐利</option>
+          </Select>
+        </label>
+
+        <label className="nv-preference-row">
+          <span>
             <strong>音频源码透传（SPDIF / HDMI Bitstream）</strong>
-            <small>将 AC3/DTS/TrueHD 原码直通至功放。普通电脑音箱或耳机请保持关闭，以免无声或杂音。</small>
+            <small>将 AC3 / DTS / E-AC3 / TrueHD / DTS-HD 原码直通至功放或回音壁。普通电脑音箱或耳机请保持关闭，以免无声或杂音。</small>
           </span>
           <input
             type="checkbox"
@@ -301,6 +393,48 @@ export default function DesktopSettingsPanel() {
               void persistSettings({
                 ...settings,
                 player: { ...settings.player, audio_passthrough: e.target.checked },
+              })
+            }
+          />
+        </label>
+
+        {isWindows && (
+          <label className="nv-preference-row">
+            <span>
+              <strong>WASAPI 音频独占模式</strong>
+              <small>绕过 Windows 系统混音器直连功放/DAC，配合音频源码透传输出无损 TrueHD Atmos / DTS-HD MA。</small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label="WASAPI 音频独占模式"
+              checked={Boolean(settings.player.audio_exclusive)}
+              disabled={saving}
+              onChange={(e) =>
+                void persistSettings({
+                  ...settings,
+                  player: { ...settings.player, audio_exclusive: e.target.checked },
+                })
+              }
+            />
+          </label>
+        )}
+
+        <label className="nv-preference-row">
+          <span>
+            <strong>默认开启夜间人声增强</strong>
+            <small>通过动态响度压缩抑制大动态爆炸轰鸣，同时温和提亮中频对白（源码直通开启时自动跳过）。</small>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="默认开启夜间人声增强"
+            checked={Boolean(settings.player.night_mode)}
+            disabled={saving}
+            onChange={(e) =>
+              void persistSettings({
+                ...settings,
+                player: { ...settings.player, night_mode: e.target.checked },
               })
             }
           />

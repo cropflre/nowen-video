@@ -167,6 +167,8 @@ fn main() {
             commands::player_set_property,
             commands::player_destroy,
             commands::player_video_info,
+            commands::player_apply_enhancements,
+            commands::player_audio_devices,
             player_commands::player_media_info,
             commands::take_pending_launch_events,
             // Media Compute Node V2：只复用 libmpv 的无窗口稀疏抽帧能力，不恢复旧播放器架构。

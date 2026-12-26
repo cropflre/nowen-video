@@ -1,16 +1,23 @@
-//! macOS Desktop Player Surface（App-Owned 底层 OpenGL + libmpv Render API）。
+//! macOS Desktop Player Surface（双后端：优先 `gpu-next` Metal/MoltenVK EDR + 兼容 OpenGL Render API 回退）。
 //!
-//! 彻底取代旧版“mpv 自建上层浮窗 + 遍历查找窗口”的模式：
-//! 1. 由宿主自己创建一个无边框、无阴影、鼠标穿透的纯 Cocoa `NSWindow` 与 `NSOpenGLContext`，
-//!    以 `NSWindowBelow` 挂载在透明 Tauri 主窗口正下方；
-//! 2. 专属渲染线程通过 libmpv Render API (`vo=libmpv`) 将视频帧绘制到 OpenGL framebuffer；
-//! 3. 所有 React 控制条、弹幕、弹窗、音轨/字幕/倍速面板自然叠加在透明 WebView 上方，
-//!    不再遮挡 UI、不再随控制栏显隐缩放跳动，也永远不会误抓系统窗口（如 NSToolbarFullScreenWindow）。
+//! 两种模式均保持“透明 Tauri 主窗口在上、原生视频层在 `NSWindowBelow` 正下方”的统一体验，
+//! 确保弹幕、倍速、字幕选单与控制条全部透明叠加在视频上方，零画面跳动、零遮挡：
+//!
+//! - `SurfaceMode::GpuNext`（默认优先）：
+//!   由 `libmpv` 的 `vo=gpu-next` + `gpu-api=vulkan` + `gpu-context=macvk` 创建硬件 Metal/MoltenVK
+//!   表面（支持真 10-bit / EDR XDR HDR 输出、杜比视界与零拷贝/低开销 VideoToolbox 硬解）。
+//!   宿主通过严格特征（`swift.Window` / `MacWindow` 类名或唯一窗口标题，零通用 fallback）锁定
+//!   该窗口并挂载在主窗口正下方（`NSWindowBelow`），同时在主线程刷新 `CAMetalLayer` 的 EDR 标志，
+//!   彻底杜绝历史误抓系统窗口（如 NSToolbarFullScreenWindow）与 EDR 首帧不点亮竞态。
+//!
+//! - `SurfaceMode::CompatOpenGL`（自动/手动兜底）：
+//!   宿主自建无边框 `NSWindow` + `NSOpenGLContext`，专属渲染线程驱动 `vo=libmpv` Render API。
 
+use super::SurfaceMode;
 use anyhow::{anyhow, Context, Result};
 #[cfg(feature = "embed-mpv")]
 use libmpv2_sys as mpv;
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_void, CStr};
 use std::ptr::null_mut;
 use std::sync::{
     mpsc::{self, Receiver, Sender},
@@ -19,6 +26,8 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
+
+pub const MPV_GPUNEXT_WINDOW_TITLE: &str = "NowenVideoGpuNextSurface";
 
 #[cfg(feature = "embed-mpv")]
 const RENDER_PARAM_INVALID: u32 = 0;
@@ -71,6 +80,7 @@ struct NSRect {
 extern "C" {
     fn objc_getClass(name: *const c_char) -> *mut c_void;
     fn sel_registerName(name: *const c_char) -> *const c_void;
+    fn object_getClassName(obj: *mut c_void) -> *const c_char;
     fn objc_msgSend();
     #[cfg(target_arch = "x86_64")]
     fn objc_msgSend_stret();
@@ -110,6 +120,18 @@ unsafe fn msg_void_ptr(obj: *mut c_void, s: &[u8]) -> *mut c_void {
     f(obj, sel(s))
 }
 
+unsafe fn msg_usize(obj: *mut c_void, s: &[u8]) -> usize {
+    let f: unsafe extern "C" fn(*mut c_void, *const c_void) -> usize =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    f(obj, sel(s))
+}
+
+unsafe fn msg_bool_with_sel(obj: *mut c_void, s: &[u8], arg: *const c_void) -> bool {
+    let f: unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void) -> i8 =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    f(obj, sel(s), arg) != 0
+}
+
 unsafe fn msg_set_ptr(obj: *mut c_void, s: &[u8], val: *mut c_void) {
     let f: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) =
         std::mem::transmute(objc_msgSend as *const c_void);
@@ -124,6 +146,12 @@ unsafe fn msg_set_bool(obj: *mut c_void, s: &[u8], val: bool) {
 
 unsafe fn msg_set_usize(obj: *mut c_void, s: &[u8], val: usize) {
     let f: unsafe extern "C" fn(*mut c_void, *const c_void, usize) =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    f(obj, sel(s), val);
+}
+
+unsafe fn msg_set_size(obj: *mut c_void, s: &[u8], val: NSSize) {
+    let f: unsafe extern "C" fn(*mut c_void, *const c_void, NSSize) =
         std::mem::transmute(objc_msgSend as *const c_void);
     f(obj, sel(s), val);
 }
@@ -159,6 +187,108 @@ unsafe fn get_rect_for_rect(obj: *mut c_void, s: &[u8], input: NSRect) -> NSRect
         let f: unsafe extern "C" fn(*mut c_void, *const c_void, NSRect) -> NSRect =
             std::mem::transmute(objc_msgSend as *const c_void);
         f(obj, sel(s), input)
+    }
+}
+
+unsafe fn nswindow_title(win: *mut c_void) -> Option<String> {
+    let ns_str = msg_void_ptr(win, b"title\0");
+    if ns_str.is_null() {
+        return None;
+    }
+    let utf8_fn: unsafe extern "C" fn(*mut c_void, *const c_void) -> *const c_char =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    let cstr = utf8_fn(ns_str, sel(b"UTF8String\0"));
+    if cstr.is_null() {
+        return None;
+    }
+    Some(CStr::from_ptr(cstr).to_string_lossy().into_owned())
+}
+
+/// 严格定位 libmpv `macvk` 原生 Metal 窗口。
+///
+/// 绝不使用任何通用 fallback，只匹配确切的 mpv Swift 窗口类名或本项目唯一专属标题，
+/// 彻底避免误抓系统辅助窗口（如 NSToolbarFullScreenWindow、Popover、Menu 等）。
+unsafe fn find_macvk_window(main_ns: *mut c_void) -> *mut c_void {
+    let ns_app_cls = cls(b"NSApplication\0");
+    if ns_app_cls.is_null() {
+        return null_mut();
+    }
+    let shared_app = msg_void_ptr(ns_app_cls, b"sharedApplication\0");
+    if shared_app.is_null() {
+        return null_mut();
+    }
+    let windows = msg_void_ptr(shared_app, b"windows\0");
+    if windows.is_null() {
+        return null_mut();
+    }
+    let count = msg_usize(windows, b"count\0");
+    let obj_at: unsafe extern "C" fn(*mut c_void, *const c_void, usize) -> *mut c_void =
+        std::mem::transmute(objc_msgSend as *const c_void);
+
+    for i in 0..count {
+        let win = obj_at(windows, sel(b"objectAtIndex:\0"), i);
+        if win.is_null() || win == main_ns {
+            continue;
+        }
+        let cls_cstr = object_getClassName(win);
+        if cls_cstr.is_null() {
+            continue;
+        }
+        let cls_name = CStr::from_ptr(cls_cstr).to_string_lossy();
+        if cls_name.contains("_TtC5swift6Window")
+            || cls_name.contains("swift.Window")
+            || cls_name.contains("MacWindow")
+        {
+            return win;
+        }
+        if let Some(title) = nswindow_title(win) {
+            if title == MPV_GPUNEXT_WINDOW_TITLE {
+                return win;
+            }
+        }
+    }
+    null_mut()
+}
+
+/// 在主线程刷新 `CAMetalLayer` / `swift.MetalLayer` 的 EDR（Extended Dynamic Range）状态，
+/// 避免 MoltenVK 后台线程修改 HDR 元数据时缺少主线程 `CATransaction` 提交导致首帧不亮 XDR HDR；
+/// 同时保留 mpv 对 SDR/HDR 的自动判定，不会在 SDR 片源上强行拉亮 EDR。
+unsafe fn nudge_metal_edr_layers(view: *mut c_void, depth: u8) {
+    if view.is_null() || depth > 5 {
+        return;
+    }
+    let layer = msg_void_ptr(view, b"layer\0");
+    if !layer.is_null() {
+        let cls_cstr = object_getClassName(layer);
+        if !cls_cstr.is_null() {
+            let cls_name = CStr::from_ptr(cls_cstr).to_string_lossy();
+            if cls_name.contains("MetalLayer") {
+                let get_sel = sel(b"wantsExtendedDynamicRangeContent\0");
+                let set_sel = sel(b"setWantsExtendedDynamicRangeContent:\0");
+                if msg_bool_with_sel(layer, b"respondsToSelector:\0", get_sel)
+                    && msg_bool_with_sel(layer, b"respondsToSelector:\0", set_sel)
+                {
+                    let getter: unsafe extern "C" fn(*mut c_void, *const c_void) -> i8 =
+                        std::mem::transmute(objc_msgSend as *const c_void);
+                    let wants_edr = getter(layer, get_sel) != 0;
+                    if wants_edr {
+                        msg_set_bool(layer, b"setWantsExtendedDynamicRangeContent:\0", true);
+                        msg_set_bool(view, b"setNeedsDisplay:\0", true);
+                    }
+                }
+            }
+        }
+    }
+    let subviews = msg_void_ptr(view, b"subviews\0");
+    if subviews.is_null() {
+        return;
+    }
+    let count = msg_usize(subviews, b"count\0");
+    let obj_at: unsafe extern "C" fn(*mut c_void, *const c_void, usize) -> *mut c_void =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    for i in 0..count {
+        let child = obj_at(subviews, sel(b"objectAtIndex:\0"), i);
+        nudge_metal_edr_layers(child, depth + 1);
     }
 }
 
@@ -228,44 +358,59 @@ enum SurfaceCommand {
     Shutdown,
 }
 
-struct SurfaceInner {
-    /// 宿主创建的底层 NSWindow 地址（仅在主线程访问）
+struct OpenGLSurfaceInner {
     surface_ns: usize,
-    /// contentView 地址（仅在主线程访问）
     content_view: usize,
-    /// NSOpenGLContext 地址（跨线程操作受 CGLLockContext 保护）
     gl_ctx: usize,
-    /// CGLContextObj 锁句柄
     cgl_ctx: usize,
     tx: Sender<SurfaceCommand>,
     wake: Arc<WakeState>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
+enum SurfaceBackend {
+    GpuNextMacVk,
+    CompatOpenGL(Arc<OpenGLSurfaceInner>),
+}
+
 #[derive(Clone)]
 pub struct PlayerSurface {
-    inner: Arc<SurfaceInner>,
+    backend: Arc<SurfaceBackend>,
 }
 
 impl std::fmt::Debug for PlayerSurface {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("MacPlayerSurface")
-            .finish_non_exhaustive()
+            .field("mode", &self.mode())
+            .finish()
     }
 }
 
 impl PlayerSurface {
+    pub fn mode(&self) -> SurfaceMode {
+        match self.backend.as_ref() {
+            SurfaceBackend::GpuNextMacVk => SurfaceMode::GpuNext,
+            SurfaceBackend::CompatOpenGL(_) => SurfaceMode::CompatOpenGL,
+        }
+    }
+
     #[cfg(feature = "embed-mpv")]
     pub(crate) fn attach_renderer(&self, mpv_handle: *mut mpv::mpv_handle) -> Result<()> {
+        let SurfaceBackend::CompatOpenGL(inner) = self.backend.as_ref() else {
+            return Ok(());
+        };
         if mpv_handle.is_null() {
             return Err(anyhow!("Player Core mpv handle 为空"));
         }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.send(SurfaceCommand::AttachRenderer {
-            mpv_handle: mpv_handle as usize,
-            reply: reply_tx,
-        })?;
+        send_gl(
+            inner,
+            SurfaceCommand::AttachRenderer {
+                mpv_handle: mpv_handle as usize,
+                reply: reply_tx,
+            },
+        )?;
         match reply_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(anyhow!(error)),
@@ -275,10 +420,16 @@ impl PlayerSurface {
 
     #[cfg(feature = "embed-mpv")]
     pub(crate) fn detach_renderer(&self) {
+        let SurfaceBackend::CompatOpenGL(inner) = self.backend.as_ref() else {
+            return;
+        };
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if let Err(error) = self.send(SurfaceCommand::DetachRenderer {
-            reply: Some(reply_tx),
-        }) {
+        if let Err(error) = send_gl(
+            inner,
+            SurfaceCommand::DetachRenderer {
+                reply: Some(reply_tx),
+            },
+        ) {
             log::warn!("请求释放 macOS Render Context 失败: {}", error);
             return;
         }
@@ -287,53 +438,65 @@ impl PlayerSurface {
         }
     }
 
-    fn send(&self, command: SurfaceCommand) -> Result<()> {
-        self.inner
-            .tx
-            .send(command)
-            .map_err(|error| anyhow!("macOS Player Surface 渲染线程不可用: {}", error))?;
-        self.inner.wake.wake();
-        Ok(())
-    }
-
     fn shutdown(&self, main_ns: Option<*mut c_void>) {
-        let _ = self.send(SurfaceCommand::Shutdown);
-        if let Ok(mut thread) = self.inner.thread.lock() {
-            if let Some(handle) = thread.take() {
-                let _ = handle.join();
-            }
-        }
-        unsafe {
-            let surface_ns = self.inner.surface_ns as *mut c_void;
-            let gl_ctx = self.inner.gl_ctx as *mut c_void;
-            let cgl_ctx = self.inner.cgl_ctx as *mut c_void;
-            if let Some(main) = main_ns {
-                if !main.is_null() && !surface_ns.is_null() {
-                    msg_set_ptr(main, sel_bytes(b"removeChildWindow:\0"), surface_ns);
+        match self.backend.as_ref() {
+            SurfaceBackend::GpuNextMacVk => {
+                if let Some(main) = main_ns {
+                    if !main.is_null() {
+                        unsafe {
+                            let mpv_win = find_macvk_window(main);
+                            if !mpv_win.is_null() {
+                                msg_set_ptr(main, b"removeChildWindow:\0", mpv_win);
+                                msg_set_ptr(mpv_win, b"orderOut:\0", null_mut());
+                            }
+                        }
+                    }
                 }
             }
-            if !gl_ctx.is_null() {
-                if !cgl_ctx.is_null() {
-                    CGLLockContext(cgl_ctx);
+            SurfaceBackend::CompatOpenGL(inner) => {
+                let _ = send_gl(inner, SurfaceCommand::Shutdown);
+                if let Ok(mut thread) = inner.thread.lock() {
+                    if let Some(handle) = thread.take() {
+                        let _ = handle.join();
+                    }
                 }
-                msg_void(gl_ctx, b"clearDrawable\0");
-                if !cgl_ctx.is_null() {
-                    CGLUnlockContext(cgl_ctx);
+                unsafe {
+                    let surface_ns = inner.surface_ns as *mut c_void;
+                    let gl_ctx = inner.gl_ctx as *mut c_void;
+                    let cgl_ctx = inner.cgl_ctx as *mut c_void;
+                    if let Some(main) = main_ns {
+                        if !main.is_null() && !surface_ns.is_null() {
+                            msg_set_ptr(main, b"removeChildWindow:\0", surface_ns);
+                        }
+                    }
+                    if !gl_ctx.is_null() {
+                        if !cgl_ctx.is_null() {
+                            CGLLockContext(cgl_ctx);
+                        }
+                        msg_void(gl_ctx, b"clearDrawable\0");
+                        if !cgl_ctx.is_null() {
+                            CGLUnlockContext(cgl_ctx);
+                        }
+                        msg_void(gl_ctx, b"release\0");
+                    }
+                    if !surface_ns.is_null() {
+                        msg_set_ptr(surface_ns, b"orderOut:\0", null_mut());
+                        msg_void(surface_ns, b"close\0");
+                        msg_void(surface_ns, b"release\0");
+                    }
                 }
-                msg_void(gl_ctx, b"release\0");
-            }
-            if !surface_ns.is_null() {
-                msg_set_ptr(surface_ns, b"orderOut:\0", null_mut());
-                msg_void(surface_ns, b"close\0");
-                msg_void(surface_ns, b"release\0");
             }
         }
     }
 }
 
-#[inline]
-fn sel_bytes(s: &[u8]) -> &[u8] {
-    s
+fn send_gl(inner: &OpenGLSurfaceInner, command: SurfaceCommand) -> Result<()> {
+    inner
+        .tx
+        .send(command)
+        .map_err(|error| anyhow!("macOS OpenGL Surface 渲染线程不可用: {}", error))?;
+    inner.wake.wake();
+    Ok(())
 }
 
 static SURFACE: OnceLock<Mutex<Option<PlayerSurface>>> = OnceLock::new();
@@ -355,58 +518,79 @@ fn opengl_handle() -> *mut c_void {
     }) as *mut c_void
 }
 
-/// 在主线程创建 App-Owned 底层渲染窗口与 OpenGL 上下文。
-pub fn ensure(app: &AppHandle) -> Result<PlayerSurface> {
+/// 在主线程准备指定模式的 macOS 底层 Surface。若当前已有不同模式实例则先自动销毁切换。
+pub fn ensure_with_mode(app: &AppHandle, mode: SurfaceMode) -> Result<PlayerSurface> {
     let mut slot = surface_slot()
         .lock()
         .map_err(|_| anyhow!("macOS Player Surface 状态锁已损坏"))?;
-    if let Some(surface) = slot.as_ref() {
-        return Ok(surface.clone());
+    if let Some(existing) = slot.as_ref() {
+        if existing.mode() == mode {
+            return Ok(existing.clone());
+        }
+        let main_ns = app
+            .get_webview_window("main")
+            .and_then(|win| win.ns_window().ok());
+        existing.shutdown(main_ns);
+        *slot = None;
     }
 
-    let main = app
-        .get_webview_window("main")
-        .ok_or_else(|| anyhow!("找不到主窗口"))?;
-    let main_ns = main.ns_window().context("获取主窗口 NSWindow 失败")?;
+    match mode {
+        SurfaceMode::GpuNext => {
+            let surface = PlayerSurface {
+                backend: Arc::new(SurfaceBackend::GpuNextMacVk),
+            };
+            *slot = Some(surface.clone());
+            log::info!("macOS Player Surface 就绪: gpu-next (macvk / Metal EDR)");
+            Ok(surface)
+        }
+        SurfaceMode::CompatOpenGL => {
+            let main = app
+                .get_webview_window("main")
+                .ok_or_else(|| anyhow!("找不到主窗口"))?;
+            let main_ns = main.ns_window().context("获取主窗口 NSWindow 失败")?;
+            let (surface_ns, content_view, gl_ctx, cgl_ctx) =
+                unsafe { create_cocoa_opengl_surface(main_ns)? };
 
-    let (surface_ns, content_view, gl_ctx, cgl_ctx) = unsafe { create_cocoa_surface(main_ns)? };
+            let (tx, rx) = mpsc::channel();
+            let wake = Arc::new(WakeState::default());
+            let thread_wake = Arc::clone(&wake);
+            let gl_ctx_addr = gl_ctx as usize;
+            let cgl_ctx_addr = cgl_ctx as usize;
 
-    let (tx, rx) = mpsc::channel();
-    let wake = Arc::new(WakeState::default());
-    let thread_wake = Arc::clone(&wake);
-    let gl_ctx_addr = gl_ctx as usize;
-    let cgl_ctx_addr = cgl_ctx as usize;
+            let thread = thread::Builder::new()
+                .name("player-render-macos".into())
+                .spawn(move || {
+                    let mut renderer = RenderThread::new(
+                        gl_ctx_addr as *mut c_void,
+                        cgl_ctx_addr as *mut c_void,
+                        thread_wake,
+                    );
+                    renderer.run(rx);
+                })
+                .context("创建 macOS OpenGL Render 线程失败")?;
 
-    let thread = thread::Builder::new()
-        .name("player-render-macos".into())
-        .spawn(move || {
-            let mut renderer = RenderThread::new(
-                gl_ctx_addr as *mut c_void,
-                cgl_ctx_addr as *mut c_void,
-                thread_wake,
-            );
-            renderer.run(rx);
-        })
-        .context("创建 macOS Player Render 线程失败")?;
-
-    let surface = PlayerSurface {
-        inner: Arc::new(SurfaceInner {
-            surface_ns: surface_ns as usize,
-            content_view: content_view as usize,
-            gl_ctx: gl_ctx_addr,
-            cgl_ctx: cgl_ctx_addr,
-            tx,
-            wake,
-            thread: Mutex::new(Some(thread)),
-        }),
-    };
-    *slot = Some(surface.clone());
-    log::info!("macOS App-Owned Render Surface 初始化完成");
-    Ok(surface)
+            let surface = PlayerSurface {
+                backend: Arc::new(SurfaceBackend::CompatOpenGL(Arc::new(
+                    OpenGLSurfaceInner {
+                        surface_ns: surface_ns as usize,
+                        content_view: content_view as usize,
+                        gl_ctx: gl_ctx_addr,
+                        cgl_ctx: cgl_ctx_addr,
+                        tx,
+                        wake,
+                        thread: Mutex::new(Some(thread)),
+                    },
+                ))),
+            };
+            *slot = Some(surface.clone());
+            log::info!("macOS Player Surface 就绪: OpenGL Render API 兼容模式");
+            Ok(surface)
+        }
+    }
 }
 
-unsafe fn create_cocoa_surface(
-    main_ns: *mut c_void,
+unsafe fn create_cocoa_opengl_surface(
+    _main_ns: *mut c_void,
 ) -> Result<(*mut c_void, *mut c_void, *mut c_void, *mut c_void)> {
     let ns_window_cls = cls(b"NSWindow\0");
     if ns_window_cls.is_null() {
@@ -545,9 +729,6 @@ unsafe fn create_cocoa_surface(
     );
 
     let cgl_ctx = msg_void_ptr(gl_ctx, b"CGLContextObj\0");
-
-    // 初始保持隐藏，待 sync_bounds(visible=true) 时再挂载在主窗口下方并显示。
-    let _ = main_ns;
     msg_set_ptr(surface_ns, b"orderOut:\0", null_mut());
 
     Ok((surface_ns, content_view, gl_ctx, cgl_ctx))
@@ -575,16 +756,30 @@ pub fn sync_bounds(
 }
 
 pub fn resync(app: &AppHandle) -> Result<()> {
-    let layout = layout_slot()
+    let cached_layout = layout_slot()
         .lock()
         .map_err(|_| anyhow!("macOS Player Surface 布局锁已损坏"))?
         .as_ref()
         .copied();
-    let Some(layout) = layout else {
-        return Ok(());
-    };
     let app_for_main = app.clone();
     app.run_on_main_thread(move || {
+        let layout = match cached_layout {
+            Some(l) => l,
+            None => {
+                // 首帧在前端尚未发来 playerSyncSurface 前，先按主窗口内容区全幅将 gpu-next 窗口压到正下方，避免短暂浮出。
+                let Some(main) = app_for_main.get_webview_window("main") else {
+                    return;
+                };
+                let size = main.inner_size().unwrap_or_default();
+                SurfaceLayout {
+                    x: 0,
+                    y: 0,
+                    width: size.width.max(1),
+                    height: size.height.max(1),
+                    visible: true,
+                }
+            }
+        };
         if let Err(error) = apply_layout(&app_for_main, layout) {
             log::debug!("macOS Surface 重同步跳过: {}", error);
         }
@@ -610,105 +805,204 @@ fn apply_layout(app: &AppHandle, layout: SurfaceLayout) -> Result<()> {
     let minimized = main.is_minimized().unwrap_or(false);
     let main_visible = main.is_visible().unwrap_or(true);
     let main_ns = main.ns_window().context("获取主窗口 NSWindow 失败")?;
-
     let should_show = layout.visible && !minimized && main_visible;
-    let surface_ns = surface.inner.surface_ns as *mut c_void;
-    let content_view = surface.inner.content_view as *mut c_void;
-    let gl_ctx = surface.inner.gl_ctx as *mut c_void;
-    let cgl_ctx = surface.inner.cgl_ctx as *mut c_void;
 
-    unsafe {
-        if !should_show {
-            msg_set_ptr(main_ns, b"removeChildWindow:\0", surface_ns);
-            msg_set_ptr(surface_ns, b"orderOut:\0", null_mut());
-            let _ = surface.send(SurfaceCommand::SetViewport(ViewportState {
-                width: layout.width,
-                height: layout.height,
-                visible: false,
-            }));
-            return Ok(());
+    let main_frame = unsafe { get_rect(main_ns, b"frame\0") };
+    let content_rect = unsafe { get_rect_for_rect(main_ns, b"contentRectForFrameRect:\0", main_frame) };
+
+    let lx = f64::from(layout.x) / scale;
+    let ly = f64::from(layout.y) / scale;
+    let lw = f64::from(layout.width.max(1)) / scale;
+    let lh = f64::from(layout.height.max(1)) / scale;
+
+    let target_rect = NSRect {
+        origin: NSPoint {
+            x: content_rect.origin.x + lx,
+            y: content_rect.origin.y + content_rect.size.height - ly - lh,
+        },
+        size: NSSize {
+            width: lw.max(1.0),
+            height: lh.max(1.0),
+        },
+    };
+
+    match surface.backend.as_ref() {
+        SurfaceBackend::GpuNextMacVk => {
+            let hdr_enabled = app
+                .try_state::<crate::AppState>()
+                .and_then(|s| s.settings.lock().ok().map(|cfg| cfg.player.hdr_passthrough))
+                .unwrap_or(true);
+            unsafe {
+                let mpv_win = find_macvk_window(main_ns);
+                if mpv_win.is_null() {
+                    log::debug!("macos gpu-next surface: Metal 窗口尚未创建完成，等待下一次同步");
+                    return Ok(());
+                }
+
+                if msg_usize(mpv_win, b"styleMask\0") != 0 {
+                    msg_set_usize(mpv_win, b"setStyleMask:\0", 0);
+                }
+                msg_set_bool(mpv_win, b"setHasShadow:\0", false);
+                msg_set_bool(mpv_win, b"setIgnoresMouseEvents:\0", true);
+                msg_set_usize(
+                    mpv_win,
+                    b"setCollectionBehavior:\0",
+                    NS_WINDOW_COLLECTION_FULL_SCREEN_AUXILIARY | NS_WINDOW_COLLECTION_IGNORES_CYCLE,
+                );
+                msg_set_size(mpv_win, b"setContentAspectRatio:\0", NSSize { width: 0.0, height: 0.0 });
+                msg_set_size(mpv_win, b"setAspectRatio:\0", NSSize { width: 0.0, height: 0.0 });
+                msg_set_size(mpv_win, b"setResizeIncrements:\0", NSSize { width: 1.0, height: 1.0 });
+                msg_set_size(mpv_win, b"setContentMinSize:\0", NSSize { width: 64.0, height: 64.0 });
+                msg_set_size(mpv_win, b"setContentMaxSize:\0", NSSize { width: 100000.0, height: 100000.0 });
+
+                if !should_show {
+                    msg_set_ptr(main_ns, b"removeChildWindow:\0", mpv_win);
+                    msg_set_ptr(mpv_win, b"orderOut:\0", null_mut());
+                    return Ok(());
+                }
+
+                let set_frame: unsafe extern "C" fn(*mut c_void, *const c_void, NSRect, i8) =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                set_frame(mpv_win, sel(b"setFrame:display:\0"), target_rect, 1);
+
+                let parent_win = msg_void_ptr(mpv_win, b"parentWindow\0");
+                if parent_win != main_ns {
+                    let cls_cstr = object_getClassName(mpv_win);
+                    let cls_name = if cls_cstr.is_null() {
+                        "<unknown>".to_string()
+                    } else {
+                        CStr::from_ptr(cls_cstr).to_string_lossy().into_owned()
+                    };
+                    let add_child: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void, isize) =
+                        std::mem::transmute(objc_msgSend as *const c_void);
+                    add_child(
+                        main_ns,
+                        sel(b"addChildWindow:ordered:\0"),
+                        mpv_win,
+                        NS_WINDOW_BELOW,
+                    );
+                    log::info!(
+                        "macOS gpu-next 窗口已挂载至主窗口正下方 (NSWindowBelow): class={}",
+                        cls_name
+                    );
+                }
+
+                // 若 mpv 窗口意外抢占了焦点，立即归还给 Tauri 主窗口以保持快捷键与交互畅通
+                let is_key: unsafe extern "C" fn(*mut c_void, *const c_void) -> i8 =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                if is_key(mpv_win, sel(b"isKeyWindow\0")) != 0 {
+                    msg_void(main_ns, b"makeKeyWindow\0");
+                }
+
+                let order_win: unsafe extern "C" fn(*mut c_void, *const c_void, isize, isize) =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                let main_num: unsafe extern "C" fn(*mut c_void, *const c_void) -> isize =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                let main_window_number = main_num(main_ns, sel(b"windowNumber\0"));
+                order_win(
+                    mpv_win,
+                    sel(b"orderWindow:relativeTo:\0"),
+                    NS_WINDOW_BELOW,
+                    main_window_number,
+                );
+
+                // 确保精确坐标生效，防止系统约束偏移
+                let actual = get_rect(mpv_win, b"frame\0");
+                if (actual.origin.x - target_rect.origin.x).abs() > 1.0
+                    || (actual.origin.y - target_rect.origin.y).abs() > 1.0
+                {
+                    let set_origin: unsafe extern "C" fn(*mut c_void, *const c_void, NSPoint) =
+                        std::mem::transmute(objc_msgSend as *const c_void);
+                    set_origin(mpv_win, sel(b"setFrameOrigin:\0"), target_rect.origin);
+                    msg_set_size(mpv_win, b"setContentSize:\0", target_rect.size);
+                }
+
+                if hdr_enabled {
+                    let cv = msg_void_ptr(mpv_win, b"contentView\0");
+                    nudge_metal_edr_layers(cv, 0);
+                }
+
+                log::debug!(
+                    "macos gpu-next surface: target=({:.0},{:.0} {:.0}x{:.0})",
+                    target_rect.origin.x,
+                    target_rect.origin.y,
+                    target_rect.size.width,
+                    target_rect.size.height
+                );
+            }
         }
+        SurfaceBackend::CompatOpenGL(inner) => {
+            let surface_ns = inner.surface_ns as *mut c_void;
+            let content_view = inner.content_view as *mut c_void;
+            let gl_ctx = inner.gl_ctx as *mut c_void;
+            let cgl_ctx = inner.cgl_ctx as *mut c_void;
 
-        let main_frame = get_rect(main_ns, b"frame\0");
-        let content_rect = get_rect_for_rect(main_ns, b"contentRectForFrameRect:\0", main_frame);
+            unsafe {
+                if !should_show {
+                    msg_set_ptr(main_ns, b"removeChildWindow:\0", surface_ns);
+                    msg_set_ptr(surface_ns, b"orderOut:\0", null_mut());
+                    let _ = send_gl(
+                        inner,
+                        SurfaceCommand::SetViewport(ViewportState {
+                            width: layout.width,
+                            height: layout.height,
+                            visible: false,
+                        }),
+                    );
+                    return Ok(());
+                }
 
-        let lx = f64::from(layout.x) / scale;
-        let ly = f64::from(layout.y) / scale;
-        let lw = f64::from(layout.width.max(1)) / scale;
-        let lh = f64::from(layout.height.max(1)) / scale;
+                let set_frame: unsafe extern "C" fn(*mut c_void, *const c_void, NSRect, i8) =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                set_frame(surface_ns, sel(b"setFrame:display:\0"), target_rect, 1);
 
-        let target_rect = NSRect {
-            origin: NSPoint {
-                x: content_rect.origin.x + lx,
-                y: content_rect.origin.y + content_rect.size.height - ly - lh,
-            },
-            size: NSSize {
-                width: lw.max(1.0),
-                height: lh.max(1.0),
-            },
-        };
+                let parent_win = msg_void_ptr(surface_ns, b"parentWindow\0");
+                if parent_win != main_ns {
+                    let add_child: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void, isize) =
+                        std::mem::transmute(objc_msgSend as *const c_void);
+                    add_child(
+                        main_ns,
+                        sel(b"addChildWindow:ordered:\0"),
+                        surface_ns,
+                        NS_WINDOW_BELOW,
+                    );
+                }
 
-        let set_frame: unsafe extern "C" fn(*mut c_void, *const c_void, NSRect, i8) =
-            std::mem::transmute(objc_msgSend as *const c_void);
-        set_frame(surface_ns, sel(b"setFrame:display:\0"), target_rect, 1);
+                let order_win: unsafe extern "C" fn(*mut c_void, *const c_void, isize, isize) =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                let main_num: unsafe extern "C" fn(*mut c_void, *const c_void) -> isize =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                let main_window_number = main_num(main_ns, sel(b"windowNumber\0"));
+                order_win(
+                    surface_ns,
+                    sel(b"orderWindow:relativeTo:\0"),
+                    NS_WINDOW_BELOW,
+                    main_window_number,
+                );
 
-        let parent_win = msg_void_ptr(surface_ns, b"parentWindow\0");
-        if parent_win != main_ns {
-            let add_child: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void, isize) =
-                std::mem::transmute(objc_msgSend as *const c_void);
-            add_child(
-                main_ns,
-                sel(b"addChildWindow:ordered:\0"),
-                surface_ns,
-                NS_WINDOW_BELOW,
-            );
+                let bounds = get_rect(content_view, b"bounds\0");
+                let backing = get_rect_for_rect(content_view, b"convertRectToBacking:\0", bounds);
+                let backing_w = (backing.size.width.round() as i64).max(1) as u32;
+                let backing_h = (backing.size.height.round() as i64).max(1) as u32;
+
+                if !cgl_ctx.is_null() {
+                    CGLLockContext(cgl_ctx);
+                }
+                msg_void(gl_ctx, b"update\0");
+                if !cgl_ctx.is_null() {
+                    CGLUnlockContext(cgl_ctx);
+                }
+
+                let _ = send_gl(
+                    inner,
+                    SurfaceCommand::SetViewport(ViewportState {
+                        width: backing_w,
+                        height: backing_h,
+                        visible: true,
+                    }),
+                );
+            }
         }
-
-        // 确保 Surface 紧贴在主窗口正下方并随主窗口处于同一层
-        let order_win: unsafe extern "C" fn(*mut c_void, *const c_void, isize, isize) =
-            std::mem::transmute(objc_msgSend as *const c_void);
-        let main_num: unsafe extern "C" fn(*mut c_void, *const c_void) -> isize =
-            std::mem::transmute(objc_msgSend as *const c_void);
-        let main_window_number = main_num(main_ns, sel(b"windowNumber\0"));
-        order_win(
-            surface_ns,
-            sel(b"orderWindow:relativeTo:\0"),
-            NS_WINDOW_BELOW,
-            main_window_number,
-        );
-
-        let bounds = get_rect(content_view, b"bounds\0");
-        let backing = get_rect_for_rect(content_view, b"convertRectToBacking:\0", bounds);
-        let backing_w = (backing.size.width.round() as i64).max(1) as u32;
-        let backing_h = (backing.size.height.round() as i64).max(1) as u32;
-
-        if !cgl_ctx.is_null() {
-            CGLLockContext(cgl_ctx);
-        }
-        msg_void(gl_ctx, b"update\0");
-        if !cgl_ctx.is_null() {
-            CGLUnlockContext(cgl_ctx);
-        }
-
-        let _ = surface.send(SurfaceCommand::SetViewport(ViewportState {
-            width: backing_w,
-            height: backing_h,
-            visible: true,
-        }));
-
-        log::debug!(
-            "macos surface: content=({:.0},{:.0} {:.0}x{:.0}) target=({:.0},{:.0} {:.0}x{:.0}) backing={}x{}",
-            content_rect.origin.x,
-            content_rect.origin.y,
-            content_rect.size.width,
-            content_rect.size.height,
-            target_rect.origin.x,
-            target_rect.origin.y,
-            target_rect.size.width,
-            target_rect.size.height,
-            backing_w,
-            backing_h
-        );
     }
 
     Ok(())
@@ -727,7 +1021,7 @@ pub fn destroy(app: &AppHandle) -> Result<()> {
             .get_webview_window("main")
             .and_then(|win| win.ns_window().ok());
         surface.shutdown(main_ns);
-        log::info!("macOS App-Owned Render Surface 已销毁");
+        log::info!("macOS Player Surface 已销毁 ({:?})", surface.mode());
     }
     Ok(())
 }
@@ -895,7 +1189,6 @@ impl RenderThread {
                 }
                 msg_void(self.gl_ctx, b"makeCurrentContext\0");
                 mpv::mpv_render_context_free(self.render_context);
-                // 释放后将背景清黑，避免残留上一部影片最后一帧
                 glClearColor(0.0, 0.0, 0.0, 1.0);
                 glClear(GL_COLOR_BUFFER_BIT);
                 msg_void(self.gl_ctx, b"flushBuffer\0");
@@ -1000,6 +1293,5 @@ unsafe extern "C" fn gl_get_proc_address(_ctx: *mut c_void, name: *const c_char)
             return ptr;
         }
     }
-    // macOS RTLD_DEFAULT = (void *)-2
     dlsym(-2isize as *mut c_void, name)
 }

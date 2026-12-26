@@ -35,6 +35,13 @@ export interface DesktopSettings {
     hardware_accel: boolean
     audio_passthrough: boolean
     external_player: string
+    render_backend?: 'auto' | 'gpu-next' | 'opengl' | string
+    hdr_passthrough?: boolean
+    deband_level?: 'off' | 'low' | 'medium' | 'high' | string
+    sharpen_level?: 'off' | 'low' | 'medium' | 'high' | string
+    night_mode?: boolean
+    audio_exclusive?: boolean
+    audio_device?: string
   }
   window: {
     width: number
@@ -61,6 +68,19 @@ export interface UpdateInfo {
 
 export interface PlayerStartResult {
   session_id: string
+  render_backend?: string
+}
+
+export interface AudioDeviceInfo {
+  name: string
+  description: string
+}
+
+export interface EnhancementPatch {
+  deband_level?: 'off' | 'low' | 'medium' | 'high' | string
+  sharpen_level?: 'off' | 'low' | 'medium' | 'high' | string
+  night_mode?: boolean
+  audio_device?: string
 }
 
 export interface PlayerVideoInfo {
@@ -78,6 +98,9 @@ export interface PlayerVideoInfo {
   volume: number
   mute: boolean
   speed?: number
+  render_backend?: string
+  hwdec_current?: string
+  hdr_passthrough?: boolean
 }
 
 export interface PlayerTrack {
@@ -269,6 +292,19 @@ export const desktop = {
   }): Promise<boolean> {
     const result = await invoke<void>('player_set_property', params)
     return result !== null
+  },
+
+  async playerApplyEnhancements(params: {
+    sessionId: string
+    patch: EnhancementPatch
+  }): Promise<boolean> {
+    const result = await invoke<void>('player_apply_enhancements', params)
+    return result !== null
+  },
+
+  async playerAudioDevices(sessionId: string): Promise<AudioDeviceInfo[]> {
+    const result = await invoke<AudioDeviceInfo[]>('player_audio_devices', { sessionId })
+    return Array.isArray(result) ? result : []
   },
 
   async playerDestroy(sessionId?: string): Promise<boolean> {
