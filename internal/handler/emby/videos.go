@@ -1,9 +1,14 @@
 package emby
 
 import (
+	"context"
+	"fmt"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -32,10 +37,19 @@ func queryStaticFlag(c *gin.Context) (val string, present bool) {
 
 func (h *Handler) serveVideoStream(c *gin.Context, forceOriginal bool) {
 	embyID := c.Param("id")
-	uuid := h.idMap.Resolve(embyID)
+	uuid := h.resolveID(embyID)
 	if uuid == "" {
 		c.JSON(http.StatusNotFound, gin.H{"Error": "Item not found"})
 		return
+	}
+
+	// 支持通过 MediaSourceId 指定多版本中的具体文件
+	if sourceID := strings.TrimSpace(queryInsensitive(c, "MediaSourceId")); sourceID != "" {
+		if resolvedSource := h.resolveID(sourceID); resolvedSource != "" && resolvedSource != uuid {
+			if _, err := h.mediaRepo.FindByID(resolvedSource); err == nil {
+				uuid = resolvedSource
+			}
+		}
 	}
 
 	media, err := h.mediaRepo.FindByID(uuid)
@@ -110,7 +124,7 @@ func (h *Handler) serveVideoStream(c *gin.Context, forceOriginal bool) {
 
 func (h *Handler) HLSMasterHandler(c *gin.Context) {
 	embyID := c.Param("id")
-	uuid := h.idMap.Resolve(embyID)
+	uuid := h.resolveID(embyID)
 	if uuid == "" {
 		c.JSON(http.StatusNotFound, gin.H{"Error": "Item not found"})
 		return
@@ -170,4 +184,70 @@ func writeEmbyPlaybackSessionRequired(c *gin.Context, reason string) {
 		"ErrorCode": "playback_session_required",
 		"Reason":    reason,
 	})
+}
+
+// DownloadItemHandler 对应 GET/HEAD /Items/:id/Download。
+// Infuse / VidHub / SenPlayer / Fileball / Yamby / Hills / Emby 离线下载均走此端点。
+func (h *Handler) DownloadItemHandler(c *gin.Context) {
+	embyID := c.Param("id")
+	uuid := h.resolveID(embyID)
+	if uuid == "" {
+		c.JSON(http.StatusNotFound, gin.H{"Error": "Item not found"})
+		return
+	}
+	media, err := h.mediaRepo.FindByID(uuid)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"Error": "Media not found"})
+		return
+	}
+	if strings.TrimSpace(media.StreamURL) != "" {
+		if h.stream != nil {
+			if err := h.stream.ProxyRemoteStream(media.StreamURL, c.Writer, c.Request); err != nil && !c.Writer.Written() {
+				c.JSON(http.StatusBadGateway, gin.H{"Error": "Upstream failed"})
+			}
+			return
+		}
+		c.Redirect(http.StatusTemporaryRedirect, media.StreamURL)
+		return
+	}
+	if media.FilePath == "" {
+		c.JSON(http.StatusNotFound, gin.H{"Error": "File path not configured"})
+		return
+	}
+	fi, err := os.Stat(media.FilePath)
+	if err != nil || fi.IsDir() {
+		c.JSON(http.StatusNotFound, gin.H{"Error": "File not found"})
+		return
+	}
+	filename := filepath.Base(media.FilePath)
+	container := containerFromPath(media.FilePath)
+	c.Header("Content-Type", mimeFromContainer(container))
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`,
+		strings.ReplaceAll(filename, `"`, `_`), url.PathEscape(filename)))
+	c.Header("Accept-Ranges", "bytes")
+	file, err := os.Open(media.FilePath)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"Error": "Failed to open file"})
+		return
+	}
+	defer file.Close()
+	http.ServeContent(c.Writer, c.Request, fi.Name(), fi.ModTime(), file)
+}
+
+// ActiveEncodingsDeleteHandler 对应 DELETE /Videos/ActiveEncodings。
+// 第三方客户端退出播放、切集或切音轨/字幕时会调用该接口通知服务端终止活跃转码任务。
+func (h *Handler) ActiveEncodingsDeleteHandler(c *gin.Context) {
+	runtime := h.playbackSessionRuntime()
+	if runtime != nil {
+		userID := c.GetString("user_id")
+		playSessionID := queryInsensitive(c, "PlaySessionId")
+		if playSessionID != "" {
+			if mapping, ok := runtime.get(userID, playSessionID); ok {
+				closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = runtime.close(closeCtx, mapping, "emby_active_encodings_delete")
+				cancel()
+			}
+		}
+	}
+	c.Status(http.StatusNoContent)
 }

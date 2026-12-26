@@ -132,6 +132,7 @@ func buildRouter(
 		embyh.SetDefaultPlaybackSessionService(playbackSessions)
 		embyHandler := embyh.NewHandler(cfg, logger, services.Auth, services.Stream, repos)
 		embyh.RegisterRoutes(r, embyHandler, cfg.Secrets.JWTSecret)
+		go embyHandler.WarmupAllFromDB()
 	} else {
 		logger.Info("Emby 兼容层已通过配置关闭 (emby.enable_compat=false)")
 	}

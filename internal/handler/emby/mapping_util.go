@@ -86,20 +86,28 @@ func buildSeriesProviderIds(s *model.Series) map[string]string {
 	return ids
 }
 
-// buildImageTags 为 Media 生成 ImageTags（ Primary/Thumb ）和 BackdropImageTags。
-// 值是 Emby 客户端用来做缓存校验的 "Tag"，任何稳定字符串都行——这里用 ID + "_primary"。
+// buildImageTags 为 Media 生成 ImageTags（Primary / Logo 等）。
+// 注意：Emby 协议中 Backdrop 必须放在独立的 BackdropImageTags 数组中，不能放在 ImageTags 中。
 func buildImageTags(m *model.Media) map[string]string {
 	tags := make(map[string]string, 2)
 	if m.PosterPath != "" || m.ID != "" {
 		tags["Primary"] = shortTag(m.ID + "|" + m.PosterPath)
 	}
-	if m.BackdropPath != "" {
-		tags["Backdrop"] = shortTag(m.ID + "|" + m.BackdropPath)
+	if m.LogoPath != "" {
+		tags["Logo"] = shortTag(m.ID + "|logo|" + m.LogoPath)
 	}
 	if len(tags) == 0 {
 		return nil
 	}
 	return tags
+}
+
+// buildBackdropImageTags 为 Media 生成 BackdropImageTags 数组。
+func buildBackdropImageTags(m *model.Media) []string {
+	if m != nil && m.BackdropPath != "" {
+		return []string{shortTag(m.ID + "|backdrop|" + m.BackdropPath)}
+	}
+	return []string{}
 }
 
 func ensureImageTags(tags map[string]string) map[string]string {
@@ -115,13 +123,39 @@ func buildSeriesImageTags(s *model.Series) map[string]string {
 	if s.PosterPath != "" || s.ID != "" {
 		tags["Primary"] = shortTag(s.ID + "|" + s.PosterPath)
 	}
-	if s.BackdropPath != "" {
-		tags["Backdrop"] = shortTag(s.ID + "|" + s.BackdropPath)
+	if s.LogoPath != "" {
+		tags["Logo"] = shortTag(s.ID + "|logo|" + s.LogoPath)
 	}
 	if len(tags) == 0 {
 		return nil
 	}
 	return tags
+}
+
+// buildSeriesBackdropImageTags 为 Series 生成 BackdropImageTags 数组。
+func buildSeriesBackdropImageTags(s *model.Series) []string {
+	if s != nil && s.BackdropPath != "" {
+		return []string{shortTag(s.ID + "|backdrop|" + s.BackdropPath)}
+	}
+	return []string{}
+}
+
+// virtualSeasonUUID 构造虚拟 Season 的内部标识。
+func virtualSeasonUUID(seriesUUID string, seasonNum int) string {
+	return seriesUUID + "|season|" + strconv.Itoa(seasonNum)
+}
+
+// parseVirtualSeasonUUID 解析虚拟 Season 标识（seriesUUID|season|N）。
+func parseVirtualSeasonUUID(uuid string) (seriesUUID string, seasonNum int, ok bool) {
+	parts := strings.Split(uuid, "|season|")
+	if len(parts) != 2 || parts[0] == "" {
+		return "", 0, false
+	}
+	sn, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return "", 0, false
+	}
+	return parts[0], sn, true
 }
 
 func defaultUserData(key string) *UserItemData {

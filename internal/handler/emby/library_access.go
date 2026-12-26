@@ -30,17 +30,41 @@ func (h *Handler) libraryAccess(c *gin.Context) {
 	// Artwork, playback and subtitle handlers may use shared streaming services
 	// directly. Check their identifiers before invoking any of them.
 	path := strings.ToLower(c.FullPath())
-	id := h.idMap.Resolve(c.Param("id"))
+	id := h.resolveID(c.Param("id"))
 	visible := true
+	canViewItem := func(itemUUID string) bool {
+		if catalog.CanViewMedia(itemUUID) || catalog.CanViewSeries(itemUUID) || slices.Contains(policy.Libraries, itemUUID) {
+			return true
+		}
+		if seriesUUID, _, ok := parseVirtualSeasonUUID(itemUUID); ok {
+			return catalog.CanViewSeries(seriesUUID)
+		}
+		if catalog.Collections != nil {
+			if _, err := catalog.Collections.FindByID(itemUUID); err == nil {
+				return true
+			}
+		}
+		if catalog.Person != nil {
+			if _, err := catalog.Person.FindByID(itemUUID); err == nil {
+				return true
+			}
+		}
+		if catalog.Playlists != nil {
+			if pl, err := catalog.Playlists.FindByID(itemUUID); err == nil && pl.UserID == c.GetString("user_id") {
+				return true
+			}
+		}
+		return false
+	}
 	switch {
 	case strings.Contains(path, "/videos/:id"):
 		visible = catalog.CanViewMedia(id)
 	case strings.Contains(path, "/items/:id"):
-		visible = catalog.CanViewMedia(id) || catalog.CanViewSeries(id) || slices.Contains(policy.Libraries, id)
+		visible = canViewItem(id)
 	case c.Param("seriesId") != "":
-		visible = catalog.CanViewSeries(h.idMap.Resolve(c.Param("seriesId")))
+		visible = catalog.CanViewSeries(h.resolveID(c.Param("seriesId")))
 	case c.Param("itemId") != "":
-		visible = catalog.CanViewMedia(h.idMap.Resolve(c.Param("itemId")))
+		visible = canViewItem(h.resolveID(c.Param("itemId")))
 	}
 	if !visible {
 		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"Error": "Item not found"})
@@ -52,7 +76,10 @@ func (h *Handler) libraryAccess(c *gin.Context) {
 	scoped.libraryRepo = catalog.Libraries
 	scoped.mediaRepo = catalog.Media
 	scoped.seriesRepo = catalog.Series
+	scoped.personRepo = catalog.Person
 	scoped.mediaPersonRepo = catalog.MediaPerson
+	scoped.collectionRepo = catalog.Collections
+	scoped.playlistRepo = catalog.Playlists
 	scoped.watchRepo = catalog.History
 	scoped.favoriteRepo = catalog.Favorites
 	c.Set(scopedBrowseKey, &scoped)

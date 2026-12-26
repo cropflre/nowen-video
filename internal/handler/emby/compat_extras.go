@@ -6,18 +6,12 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-video/nowen-video/internal/model"
 )
 
 // ==================== 兼容性补齐端点 ====================
-//
-// Hills / Yamby（以及部分 Emby/Jellyfin 第三方客户端）在进入服务器初始化和浏览
-// 过程中会调用以下端点。官方 Emby 都有实现；缺失时客户端会拿到 404 或落到前端
-// index.html，轻则报错、重则中断初始化。
-//
-// 这些端点的数据都来自本服务已有的媒体库/媒体表，不引入新表、不改变既有语义。
 
 // VirtualFoldersHandler 对应 GET /Library/VirtualFolders。
-// Emby 返回 VirtualFolderInfo 数组（含物理路径），用于客户端的"文件夹"视图与设置页。
 func (h *Handler) VirtualFoldersHandler(c *gin.Context) {
 	h = h.browse(c)
 	libs, err := h.libraryRepo.List()
@@ -44,24 +38,22 @@ func (h *Handler) VirtualFoldersHandler(c *gin.Context) {
 }
 
 // FiltersHandler 对应 GET /Items/Filters（旧版）。
-// Filters2Handler 对应 GET /Items/Filters2（新版，Yamby 等使用）。
-//
-// 返回可用筛选项：Genres / OfficialRatings / Tags / Years。
 func (h *Handler) FiltersHandler(c *gin.Context) {
 	h = h.browse(c)
-	c.JSON(http.StatusOK, h.buildQueryFilters())
+	parentUUID := h.resolveID(queryInsensitive(c, "ParentId"))
+	c.JSON(http.StatusOK, h.buildQueryFilters(parentUUID))
 }
 
-// Filters2Handler 与 FiltersHandler 同构。
-// Emby 的 Filters2 额外支持 IncludeItemTypes 等参数，但返回结构一致。
+// Filters2Handler 对应 GET /Items/Filters2（新版，Yamby / Hills / Jellyfin 等使用）。
 func (h *Handler) Filters2Handler(c *gin.Context) {
 	h = h.browse(c)
-	c.JSON(http.StatusOK, h.buildQueryFilters())
+	parentUUID := h.resolveID(queryInsensitive(c, "ParentId"))
+	c.JSON(http.StatusOK, h.buildQueryFilters(parentUUID))
 }
 
-// buildQueryFilters 聚合当前媒体库可用的筛选维度。
-func (h *Handler) buildQueryFilters() gin.H {
-	medias, _, _ := h.mediaRepo.List(1, 2000, "")
+// buildQueryFilters 聚合当前媒体库（或全库）可用的筛选维度（覆盖电影与剧集）。
+func (h *Handler) buildQueryFilters(parentUUID string) gin.H {
+	medias, _, _ := h.mediaRepo.List(1, 3000, parentUUID)
 
 	genres := make(map[string]struct{})
 	ratings := make(map[string]struct{})
@@ -79,6 +71,22 @@ func (h *Handler) buildQueryFilters() gin.H {
 		}
 	}
 
+	var seriesList []model.Series
+	if parentUUID != "" {
+		seriesList, _ = h.seriesRepo.ListByLibraryID(parentUUID)
+	} else {
+		seriesList, _, _ = h.seriesRepo.List(1, 2000, "")
+	}
+	for i := range seriesList {
+		s := &seriesList[i]
+		for _, g := range splitGenres(s.Genres) {
+			genres[g] = struct{}{}
+		}
+		if s.Year > 0 {
+			years[s.Year] = struct{}{}
+		}
+	}
+
 	genreList := make([]string, 0, len(genres))
 	for g := range genres {
 		genreList = append(genreList, g)
@@ -91,7 +99,6 @@ func (h *Handler) buildQueryFilters() gin.H {
 	}
 	sort.Strings(ratingList)
 
-	// Years 在 Emby 中是字符串数组，且按降序返回
 	yearList := make([]int, 0, len(years))
 	for y := range years {
 		yearList = append(yearList, y)
@@ -111,28 +118,19 @@ func (h *Handler) buildQueryFilters() gin.H {
 }
 
 // ==================== 空集合端点 ====================
-//
-// 这些能力本服务不提供（没有本地预告片 / 花絮 / 分段视频），但 Emby 客户端会在
-// 详情页无条件拉取。返回空数组即可让客户端正常渲染，比 404 更友好。
 
-// IntrosHandler 对应 /Items/{id}/Intros 与 /Users/{userId}/Items/{id}/Intros。
 func (h *Handler) IntrosHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, []BaseItemDto{})
 }
 
-// LocalTrailersHandler 对应 /Items/{id}/LocalTrailers 与
-// /Users/{userId}/Items/{id}/LocalTrailers。
 func (h *Handler) LocalTrailersHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, []BaseItemDto{})
 }
 
-// AdditionalPartsHandler 对应 /Videos/{id}/AdditionalParts 与
-// /Items/{id}/AdditionalParts。
 func (h *Handler) AdditionalPartsHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, []BaseItemDto{})
 }
 
-// SpecialFeaturesHandler 对应 /Users/{userId}/Items/{id}/SpecialFeatures。
 func (h *Handler) SpecialFeaturesHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, []BaseItemDto{})
 }

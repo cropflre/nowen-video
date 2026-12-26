@@ -346,6 +346,11 @@ type EmbyConfig struct {
 	// 是否允许 query 参数登录（默认关闭，更安全）
 	// 某些旧版客户端（如 EmbyCon）可能需要 query 登录
 	AllowQueryLogin bool `mapstructure:"allow_query_login"`
+	// 是否要求图片端点（/Items/:id/Images/*）携带认证 Token。
+	// 默认 false（遵循 Emby/Jellyfin 标准协议，兼容 Infuse/VidHub/SenPlayer/Fileball/
+	// Hills/Yamby/AfuseKt/Tsukimi/Kodi 等匿名拉图的第三方客户端）。
+	// 置为 true 时拒绝未携带 Token 的图片请求。
+	RequireImageAuth bool `mapstructure:"require_image_auth"`
 }
 
 // AdultScraperConfig 番号刮削配置（混合架构：Go 原生爬虫 + Python 微服务）
@@ -903,6 +908,7 @@ func setDefaults() {
 	viper.SetDefault("emby.login_disclaimer", "")
 	viper.SetDefault("emby.custom_css", "")
 	viper.SetDefault("emby.allow_query_login", false)
+	viper.SetDefault("emby.require_image_auth", false)
 
 	// ---- 存储配置 ----
 	// WebDAV 存储配置

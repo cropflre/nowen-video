@@ -187,7 +187,8 @@ func (h *Handler) AuthenticateByNameHandler(c *gin.Context) {
 		return
 	}
 
-	loginReq := &service.LoginRequest{Username: username, Password: password, CompatibilityClient: true, DeviceName: parseEmbyAuthHeader(c.GetHeader("X-Emby-Authorization")).Device}
+	authHdr := extractAuthHeader(c)
+	loginReq := &service.LoginRequest{Username: username, Password: password, CompatibilityClient: true, DeviceName: authHdr.Device}
 	tok, err := h.auth.Login(loginReq, c.ClientIP(), c.GetHeader("User-Agent"))
 	if err != nil {
 		if err == service.ErrForbidden {
@@ -203,8 +204,83 @@ func (h *Handler) AuthenticateByNameHandler(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"Error": "儿童账号请使用 Nowen Video 网页端"})
 		return
 	}
-	authHdr := parseEmbyAuthHeader(c.GetHeader("X-Emby-Authorization"))
 	embyUser := h.buildEmbyUser(tok.User.ID, tok.User.Username, tok.User.Role == "admin")
+	if tok.User.Avatar != "" {
+		embyUser.PrimaryImageTag = shortTag(tok.User.ID + "|" + tok.User.Avatar)
+	}
+	sess := SessionInfo{
+		Id:                 newSessionID(tok.User.ID, authHdr.DeviceId),
+		UserId:             embyUser.Id,
+		UserName:           embyUser.Name,
+		Client:             authHdr.Client,
+		DeviceName:         authHdr.Device,
+		DeviceId:           authHdr.DeviceId,
+		ApplicationVersion: authHdr.Version,
+		ServerId:           h.serverID,
+		IsActive:           true,
+		PlayableMediaTypes: []string{"Video", "Audio"},
+		SupportedCommands:  []string{},
+		LastActivityDate:   formatEmbyTime(nowUTC()),
+	}
+	c.JSON(http.StatusOK, AuthenticationResult{
+		User:        embyUser,
+		AccessToken: tok.Token,
+		ServerId:    h.serverID,
+		SessionInfo: sess,
+	})
+}
+
+// AuthenticateByIDHandler 对应旧版 POST /Users/:userId/Authenticate。
+// 部分老版 Emby/Kodi 客户端通过公开用户列表中选中的 UserId 发起登录。
+func (h *Handler) AuthenticateByIDHandler(c *gin.Context) {
+	rawUserID := c.Param("userId")
+	if rawUserID == "" {
+		rawUserID = c.Param("id")
+	}
+	targetID := h.resolveID(rawUserID)
+	user, err := h.userRepo.FindByID(targetID)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"Error": "Invalid username or password"})
+		return
+	}
+	var password string
+	var jsonReq AuthenticateByNameRequest
+	if err := c.ShouldBindJSON(&jsonReq); err == nil {
+		password = nvl(jsonReq.Pw, jsonReq.Password)
+	}
+	if password == "" {
+		password = nvl(c.PostForm("Pw"), nvl(c.PostForm("pw"), nvl(c.PostForm("Password"), c.PostForm("password"))))
+	}
+	if password == "" && h.cfg.Emby.AllowQueryLogin {
+		password = queryInsensitive(c, "Pw", "Password")
+	}
+	if password == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"Error": "Password missing"})
+		return
+	}
+	authHdr := extractAuthHeader(c)
+	tok, err := h.auth.Login(&service.LoginRequest{
+		Username:            user.Username,
+		Password:            password,
+		CompatibilityClient: true,
+		DeviceName:          authHdr.Device,
+	}, c.ClientIP(), c.GetHeader("User-Agent"))
+	if err != nil {
+		if err == service.ErrForbidden {
+			c.JSON(http.StatusForbidden, gin.H{"Error": "儿童账号请使用 Nowen Video 网页端"})
+			return
+		}
+		c.JSON(http.StatusUnauthorized, gin.H{"Error": "Invalid username or password"})
+		return
+	}
+	if tok.User.ChildMode {
+		c.JSON(http.StatusForbidden, gin.H{"Error": "儿童账号请使用 Nowen Video 网页端"})
+		return
+	}
+	embyUser := h.buildEmbyUser(tok.User.ID, tok.User.Username, tok.User.Role == "admin")
+	if tok.User.Avatar != "" {
+		embyUser.PrimaryImageTag = shortTag(tok.User.ID + "|" + tok.User.Avatar)
+	}
 	sess := SessionInfo{
 		Id:                 newSessionID(tok.User.ID, authHdr.DeviceId),
 		UserId:             embyUser.Id,
@@ -249,10 +325,14 @@ func (h *Handler) GetCurrentUserHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, h.buildEmbyUser(user.ID, user.Username, user.Role == "admin"))
 }
 
-// GetUserByIDHandler 对应 /Users/{id}。
+// GetUserByIDHandler 对应 /Users/{userId}。
 // 对于非本人查询，非管理员返回 403。
 func (h *Handler) GetUserByIDHandler(c *gin.Context) {
-	targetID := h.idMap.Resolve(c.Param("id"))
+	rawID := c.Param("userId")
+	if rawID == "" {
+		rawID = c.Param("id")
+	}
+	targetID := h.resolveID(rawID)
 	selfID := c.GetString("user_id")
 	role := c.GetString("role")
 	if targetID != selfID && role != "admin" {
@@ -264,7 +344,11 @@ func (h *Handler) GetUserByIDHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"Error": "User not found"})
 		return
 	}
-	c.JSON(http.StatusOK, h.buildEmbyUser(user.ID, user.Username, user.Role == "admin"))
+	out := h.buildEmbyUser(user.ID, user.Username, user.Role == "admin")
+	if user.Avatar != "" {
+		out.PrimaryImageTag = shortTag(user.ID + "|" + user.Avatar)
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // ListUsersHandler 对应 /Users，只允许管理员。

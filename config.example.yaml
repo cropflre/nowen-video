@@ -102,6 +102,9 @@ emby:
   login_disclaimer: ""
   # 自定义 CSS（仅 Jellyfin Web 客户端使用）
   custom_css: ""
+  # 图片端点（/Items/:id/Images/*）是否强制要求 Token。
+  # 默认 false（遵循 Emby/Jellyfin 协议，兼容所有第三方客户端匿名拉图）；设为 true 启用严格鉴权。
+  require_image_auth: false
 
 # ==================== 旧版扁平格式（向后兼容）====================
 # 如果你使用旧版格式，以下 key 仍然有效：

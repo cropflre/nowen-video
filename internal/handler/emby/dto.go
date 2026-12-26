@@ -194,6 +194,17 @@ type BaseItemDto struct {
 	LocationType       string            `json:"LocationType,omitempty"`
 	MediaType          string            `json:"MediaType,omitempty"`
 	Chapters           []ChapterInfo     `json:"Chapters,omitempty"`
+	PrimaryImageAspectRatio float64      `json:"PrimaryImageAspectRatio,omitempty"`
+	ParentLogoImageTag string            `json:"ParentLogoImageTag,omitempty"`
+	ParentBackdropImageTags []string     `json:"ParentBackdropImageTags,omitempty"`
+	ParentBackdropItemId    string       `json:"ParentBackdropItemId,omitempty"`
+	SeriesPrimaryImageTag   string       `json:"SeriesPrimaryImageTag,omitempty"`
+	DisplayPreferencesId    string       `json:"DisplayPreferencesId,omitempty"`
+	PlayAccess              string       `json:"PlayAccess,omitempty"`
+	Tags                    []string     `json:"Tags,omitempty"`
+	HasSubtitles            bool         `json:"HasSubtitles,omitempty"`
+	VideoType               string       `json:"VideoType,omitempty"`
+	IsHD                    bool         `json:"IsHD,omitempty"`
 }
 
 // ExternalURL 外部链接（如 TMDb 页面）。
@@ -220,6 +231,7 @@ type BaseItemPerson struct {
 
 // UserItemData 用户针对单个媒体条目的观看状态。
 type UserItemData struct {
+	UnplayedItemCount     int     `json:"UnplayedItemCount,omitempty"`
 	PlaybackPositionTicks int64   `json:"PlaybackPositionTicks"`
 	PlayCount             int     `json:"PlayCount"`
 	IsFavorite            bool    `json:"IsFavorite"`
@@ -233,22 +245,31 @@ type UserItemData struct {
 type MediaStream struct {
 	Codec                  string  `json:"Codec"`
 	Language               string  `json:"Language,omitempty"`
+	Title                  string  `json:"Title,omitempty"`
 	DisplayTitle           string  `json:"DisplayTitle,omitempty"`
 	TimeBase               string  `json:"TimeBase,omitempty"`
 	VideoRange             string  `json:"VideoRange,omitempty"`
+	VideoRangeType         string  `json:"VideoRangeType,omitempty"`
+	ColorSpace             string  `json:"ColorSpace,omitempty"`
+	ColorTransfer          string  `json:"ColorTransfer,omitempty"`
+	ColorPrimaries         string  `json:"ColorPrimaries,omitempty"`
 	DisplayLanguage        string  `json:"DisplayLanguage,omitempty"`
 	IsInterlaced           bool    `json:"IsInterlaced"`
 	IsDefault              bool    `json:"IsDefault"`
 	IsForced               bool    `json:"IsForced"`
+	IsHearingImpaired      bool    `json:"IsHearingImpaired,omitempty"`
 	Type                   string  `json:"Type"` // Video / Audio / Subtitle
 	AspectRatio            string  `json:"AspectRatio,omitempty"`
 	Index                  int     `json:"Index"`
 	IsExternal             bool    `json:"IsExternal"`
 	IsTextSubtitleStream   bool    `json:"IsTextSubtitleStream"`
 	SupportsExternalStream bool    `json:"SupportsExternalStream"`
+	DeliveryMethod         string  `json:"DeliveryMethod,omitempty"` // External / Embed / Hls / Encode
 	Protocol               string  `json:"Protocol,omitempty"`
 	BitRate                int     `json:"BitRate,omitempty"`
+	BitDepth               int     `json:"BitDepth,omitempty"`
 	Channels               int     `json:"Channels,omitempty"`
+	ChannelLayout          string  `json:"ChannelLayout,omitempty"`
 	SampleRate             int     `json:"SampleRate,omitempty"`
 	Width                  int     `json:"Width,omitempty"`
 	Height                 int     `json:"Height,omitempty"`
@@ -288,6 +309,9 @@ type MediaSourceInfo struct {
 	TranscodingSubProtocol string        `json:"TranscodingSubProtocol,omitempty"`
 	TranscodingContainer   string        `json:"TranscodingContainer,omitempty"`
 	ETag                   string        `json:"ETag,omitempty"`
+	DefaultAudioStreamIndex    *int      `json:"DefaultAudioStreamIndex,omitempty"`
+	DefaultSubtitleStreamIndex *int      `json:"DefaultSubtitleStreamIndex,omitempty"`
+	ItemId                 string        `json:"ItemId,omitempty"`
 }
 
 // ChapterInfo 章节。

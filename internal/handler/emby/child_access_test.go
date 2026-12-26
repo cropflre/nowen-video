@@ -56,11 +56,12 @@ func TestEmbyCannotBypassChildPolicyOrFetchAnonymousArtwork(t *testing.T) {
 		return token
 	}
 	for _, prefix := range []string{"", "/emby"} {
+		// 方案 A：默认（RequireImageAuth=false）允许匿名拉取图片（不存在的 ID 返回 404 而非 401）
 		request := httptest.NewRequest("GET", prefix+"/Items/123/Images/Primary", nil)
 		response := httptest.NewRecorder()
 		r.ServeHTTP(response, request)
-		if response.Code != 401 {
-			t.Fatalf("anonymous image %s -> %d", prefix, response.Code)
+		if response.Code == 401 {
+			t.Fatalf("anonymous image under default Scheme A should not return 401: %s -> %d", prefix, response.Code)
 		}
 		for _, path := range []string{"/Items", "/Users/Me", "/Items/123/Images/Primary"} {
 			request = httptest.NewRequest("GET", prefix+path, nil)
@@ -77,6 +78,21 @@ func TestEmbyCannotBypassChildPolicyOrFetchAnonymousArtwork(t *testing.T) {
 		r.ServeHTTP(response, request)
 		if response.Code != 200 {
 			t.Fatalf("parent compatibility denied: %d %s", response.Code, response.Body.String())
+		}
+	}
+
+	// 开启严格模式 RequireImageAuth=true 时，匿名图片必须返回 401
+	strictCfg := *cfg
+	strictCfg.Emby.RequireImageAuth = true
+	strictH := NewHandler(&strictCfg, zap.NewNop().Sugar(), auth, nil, repos)
+	strictR := gin.New()
+	RegisterRoutes(strictR, strictH, strictCfg.Secrets.JWTSecret)
+	for _, prefix := range []string{"", "/emby"} {
+		req := httptest.NewRequest("GET", prefix+"/Items/123/Images/Primary", nil)
+		rec := httptest.NewRecorder()
+		strictR.ServeHTTP(rec, req)
+		if rec.Code != 401 {
+			t.Fatalf("strict anonymous image %s -> %d, want 401", prefix, rec.Code)
 		}
 	}
 	parentLogin, err := auth.Login(&service.LoginRequest{Username: parent.Username, Password: "child-password"}, "", "")

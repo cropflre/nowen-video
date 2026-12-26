@@ -31,12 +31,16 @@ func parseEmbyAuthHeader(raw string) EmbyAuthHeader {
 	if raw == "" {
 		return h
 	}
-	// 去掉 MediaBrowser / Emby 前缀
+	// 去掉 MediaBrowser / Emby / Jellyfin 前缀（大小写不敏感）
 	raw = strings.TrimSpace(raw)
-	if strings.HasPrefix(raw, "MediaBrowser ") {
-		raw = strings.TrimPrefix(raw, "MediaBrowser ")
-	} else if strings.HasPrefix(raw, "Emby ") {
-		raw = strings.TrimPrefix(raw, "Emby ")
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.HasPrefix(lower, "mediabrowser "):
+		raw = strings.TrimSpace(raw[len("mediabrowser "):])
+	case strings.HasPrefix(lower, "emby "):
+		raw = strings.TrimSpace(raw[len("emby "):])
+	case strings.HasPrefix(lower, "jellyfin "):
+		raw = strings.TrimSpace(raw[len("jellyfin "):])
 	}
 
 	// 解析逗号分隔的 Key="Value"（Value 内可含空格，但通常不含引号或逗号）
@@ -48,7 +52,7 @@ func parseEmbyAuthHeader(raw string) EmbyAuthHeader {
 		k := strings.TrimSpace(part[:eq])
 		v := strings.TrimSpace(part[eq+1:])
 		// 去掉引号
-		v = strings.Trim(v, "\"")
+		v = strings.Trim(v, "\"'")
 		switch strings.ToLower(k) {
 		case "client":
 			h.Client = v
@@ -65,6 +69,84 @@ func parseEmbyAuthHeader(raw string) EmbyAuthHeader {
 		}
 	}
 	return h
+}
+
+// extractAuthHeader 合并解析 Emby 客户端标识头：
+// 同时兼容 X-Emby-Authorization / Authorization（MediaBrowser/Emby 风格）
+// 以及 Emby 4.7+ / 第三方客户端常用的独立 Header 与 Query 参数。
+func extractAuthHeader(c *gin.Context) EmbyAuthHeader {
+	var merged EmbyAuthHeader
+	if c == nil || c.Request == nil {
+		return merged
+	}
+	merge := func(src EmbyAuthHeader) {
+		if merged.Client == "" {
+			merged.Client = src.Client
+		}
+		if merged.Device == "" {
+			merged.Device = src.Device
+		}
+		if merged.DeviceId == "" {
+			merged.DeviceId = src.DeviceId
+		}
+		if merged.Version == "" {
+			merged.Version = src.Version
+		}
+		if merged.Token == "" {
+			merged.Token = src.Token
+		}
+		if merged.UserId == "" {
+			merged.UserId = src.UserId
+		}
+	}
+	for _, hdr := range []string{"X-Emby-Authorization", "Authorization"} {
+		if v := c.GetHeader(hdr); v != "" {
+			merge(parseEmbyAuthHeader(v))
+		}
+	}
+	// 独立 Header（Emby 4.7+/4.8+ 及 Hills/Yamby/VidHub/SenPlayer/Tsukimi 等常用）
+	merge(EmbyAuthHeader{
+		Client:   c.GetHeader("X-Emby-Client"),
+		Device:   c.GetHeader("X-Emby-Device-Name"),
+		DeviceId: c.GetHeader("X-Emby-Device-Id"),
+		Version:  c.GetHeader("X-Emby-Client-Version"),
+	})
+	if merged.Version == "" {
+		merged.Version = c.GetHeader("X-Application-Version")
+	}
+	// Query 兜底（部分播放器/WebSocket/下载请求通过 query 传客户端信息）
+	merge(EmbyAuthHeader{
+		Client:   queryInsensitive(c, "X-Emby-Client", "Client"),
+		Device:   queryInsensitive(c, "X-Emby-Device-Name", "Device"),
+		DeviceId: queryInsensitive(c, "X-Emby-Device-Id", "DeviceId"),
+		Version:  queryInsensitive(c, "X-Emby-Client-Version", "Version"),
+	})
+	return merged
+}
+
+// queryInsensitive 大小写不敏感地按优先级读取 query 参数。
+func queryInsensitive(c *gin.Context, keys ...string) string {
+	if c == nil || c.Request == nil {
+		return ""
+	}
+	// 快路径：精确匹配
+	for _, k := range keys {
+		if v := c.Query(k); v != "" {
+			return v
+		}
+	}
+	values := c.Request.URL.Query()
+	if len(values) == 0 {
+		return ""
+	}
+	for _, want := range keys {
+		for k, vs := range values {
+			if strings.EqualFold(k, want) && len(vs) > 0 && vs[0] != "" {
+				return vs[0]
+			}
+		}
+	}
+	return ""
 }
 
 // splitCSVRespectingQuotes 按逗号切分，但跳过引号内部的逗号。
@@ -104,35 +186,31 @@ func splitCSVRespectingQuotes(s string) []string {
 //
 // 同时返回解析出的 EmbyAuthHeader，用于日志与会话建档。
 func extractToken(c *gin.Context) (string, EmbyAuthHeader) {
-	if t := c.GetHeader("X-Emby-Token"); t != "" {
-		return t, parseEmbyAuthHeader(c.GetHeader("X-Emby-Authorization"))
+	ah := extractAuthHeader(c)
+	if t := strings.TrimSpace(c.GetHeader("X-Emby-Token")); t != "" {
+		return t, ah
 	}
-	if t := c.GetHeader("X-MediaBrowser-Token"); t != "" {
-		return t, parseEmbyAuthHeader(c.GetHeader("X-Emby-Authorization"))
+	if t := strings.TrimSpace(c.GetHeader("X-MediaBrowser-Token")); t != "" {
+		return t, ah
 	}
-
-	// 从 X-Emby-Authorization / Authorization 解析
-	for _, hdr := range []string{"X-Emby-Authorization", "Authorization"} {
-		v := c.GetHeader(hdr)
-		if v == "" {
-			continue
-		}
-		ah := parseEmbyAuthHeader(v)
-		if ah.Token != "" {
-			return ah.Token, ah
+	if ah.Token != "" {
+		return ah.Token, ah
+	}
+	// 兼容 Authorization: Bearer <token>（部分第三方 Jellyfin/Emby 客户端）
+	if authz := strings.TrimSpace(c.GetHeader("Authorization")); len(authz) > 7 && strings.EqualFold(authz[:7], "Bearer ") {
+		if t := strings.TrimSpace(authz[7:]); t != "" {
+			return t, ah
 		}
 	}
 
-	// Query 参数
-	for _, key := range []string{"api_key", "ApiKey", "X-Emby-Token"} {
-		if t := c.Query(key); t != "" {
-			return t, EmbyAuthHeader{}
-		}
+	// Query 参数（大小写不敏感，覆盖 api_key / ApiKey / X-Emby-Token / Token）
+	if t := strings.TrimSpace(queryInsensitive(c, "api_key", "ApiKey", "X-Emby-Token", "Token", "access_token")); t != "" {
+		return t, ah
 	}
-	if t := c.GetHeader("X-Emby-ApiKey"); t != "" {
-		return t, EmbyAuthHeader{}
+	if t := strings.TrimSpace(c.GetHeader("X-Emby-ApiKey")); t != "" {
+		return t, ah
 	}
-	return "", parseEmbyAuthHeader(c.GetHeader("X-Emby-Authorization"))
+	return "", ah
 }
 
 // EmbyAuth 是对 Emby/Infuse 客户端的认证中间件。
@@ -215,6 +293,7 @@ func EmbyCORS() gin.HandlerFunc {
 		"Content-Type",
 		"Authorization",
 		"Range",
+		"X-Application-Version",
 		"X-Emby-Authorization",
 		"X-Emby-Token",
 		"X-Emby-ApiKey",
@@ -253,9 +332,9 @@ func EmbyCORS() gin.HandlerFunc {
 	}
 }
 
-// getIntQuery 从 query 中读取整数参数，缺省返回 def。
+// getIntQuery 从 query 中读取整数参数（大小写不敏感），缺省返回 def。
 func getIntQuery(c *gin.Context, key string, def int) int {
-	s := c.Query(key)
+	s := queryInsensitive(c, key)
 	if s == "" {
 		return def
 	}

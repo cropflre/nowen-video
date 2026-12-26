@@ -10,15 +10,15 @@ import (
 
 // RegisterRoutes 把 Emby 兼容层的所有路由挂到给定的 gin.Engine 上。
 //
-// 为什么不用一个单纯的 RouterGroup？因为 Emby/Infuse 客户端存在两种调用前缀：
-//   - `/emby/System/Info`（大多数客户端默认）
-//   - `/System/Info`（旧版 / 某些 UI 配置）
-//
-// 这里在根路径下挂一对前缀并应用统一中间件；公开接口单独列出不走 JWTAuth。
-//
-// 中间件顺序：EmbyCORS → 公开路径白名单 → EmbyAuth。
+// 兼容策略：
+//  1. 同时挂载根路径 `/*` 与 `/emby/*` 双前缀；
+//  2. 注册全局大小写不敏感兜底中间件（仅在主路由未命中时触发，位于 SPA fallback 之前），
+//     自动兼容 /Emby/*、/EMBY/*、全小写路径、混写路径及多余斜杠，彻底避免第三方客户端
+//     因大小写差异掉入前端 index.html；
+//  3. 图片端点遵循方案 A：默认允许匿名拉取（兼容 Infuse/VidHub/SenPlayer/Fileball/
+//     Hills/Yamby/AfuseKt/Tsukimi/Kodi 等原生图片加载器），若请求携带 Token 则仍严格
+//     校验撤权/儿童账号/分库权限；配置 emby.require_image_auth=true 可切换为强制鉴权。
 func RegisterRoutes(r *gin.Engine, h *Handler, jwtSecret string) {
-	// CORS 在整个子路由上统一开启（与全局 CORS 并行不冲突）
 	corsMW := EmbyCORS()
 	var validator middleware.TokenVersionProvider
 	var deviceValidator middleware.DeviceSessionProvider
@@ -37,256 +37,509 @@ func RegisterRoutes(r *gin.Engine, h *Handler, jwtSecret string) {
 		}
 	}
 
-	// WebSocket 集线器（在所有前缀下共享）
 	var wsHub *WSHub
 	if h.cfg.Emby.EnableWebSocket {
 		wsHub = NewWSHub(h.logger)
 	}
 
-	for _, prefix := range []string{"", "/emby"} {
-		mount := func(group *gin.RouterGroup) {
-			registerEmbyPublic(group, h)
+	authMW := EmbyAuthWithValidator(jwtSecret, validator, deviceValidator)
+	imageAuthMW := embyImageAuthMiddleware(h, authMW)
 
-			// 需要认证的路由
-			secured := group.Group("", EmbyAuthWithValidator(jwtSecret, validator, deviceValidator), h.libraryAccess)
-			registerEmbyAuthed(secured, h)
+	// 1. 挂载标准 PascalCase 路由到主 gin.Engine（快路径）
+	mountBothPrefixes(r, h, corsMW, authMW, imageAuthMW, wsHub, jwtSecret, validator, deviceValidator, false)
 
-			// WebSocket（路径固定 /embywebsocket 与 /socket，自带 query token 鉴权）
-			if wsHub != nil {
-				group.GET("/embywebsocket", wsHub.HandlerWithValidator(jwtSecret, validator, deviceValidator))
-				group.GET("/socket", wsHub.HandlerWithValidator(jwtSecret, validator, deviceValidator))
+	// 2. 构建内部全小写 Emby 子路由器，兜底所有非标准大小写 / /Emby/ / 双斜杠变体
+	subRouter := gin.New()
+	mountBothPrefixes(subRouter, h, corsMW, authMW, imageAuthMW, wsHub, jwtSecret, validator, deviceValidator, true)
+	matcher := buildEmbyRouteMatcher(subRouter.Routes())
+
+	// 3. 在主引擎上注册全局未命中拦截器（早于后续挂载的 SPAFallback 执行）
+	r.Use(embyCaseInsensitiveMiddleware(subRouter, matcher, corsMW))
+}
+
+type embyCompiledRoute struct {
+	segments []string
+}
+
+type embyRouteMatcher struct {
+	byMethod map[string][]embyCompiledRoute
+}
+
+func buildEmbyRouteMatcher(routes gin.RoutesInfo) *embyRouteMatcher {
+	m := &embyRouteMatcher{byMethod: make(map[string][]embyCompiledRoute)}
+	for _, rt := range routes {
+		segs := splitCleanPath(rt.Path)
+		m.byMethod[rt.Method] = append(m.byMethod[rt.Method], embyCompiledRoute{segments: segs})
+	}
+	return m
+}
+
+func (m *embyRouteMatcher) matches(method, path string) bool {
+	routes := m.byMethod[method]
+	if len(routes) == 0 {
+		return false
+	}
+	segs := splitCleanPath(path)
+	for _, rt := range routes {
+		if len(rt.segments) != len(segs) {
+			continue
+		}
+		ok := true
+		for i, pat := range rt.segments {
+			actual := segs[i]
+			if strings.HasPrefix(pat, ":") {
+				if actual == "" {
+					ok = false
+					break
+				}
+				continue
+			}
+			if idx := strings.IndexByte(pat, ':'); idx > 0 {
+				prefix := pat[:idx]
+				if !strings.HasPrefix(actual, prefix) || len(actual) <= len(prefix) {
+					ok = false
+					break
+				}
+				continue
+			}
+			if pat != actual {
+				ok = false
+				break
 			}
 		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
 
+func splitCleanPath(p string) []string {
+	p = strings.Trim(p, "/")
+	if p == "" {
+		return nil
+	}
+	return strings.Split(p, "/")
+}
+
+func mountBothPrefixes(
+	engine *gin.Engine,
+	h *Handler,
+	corsMW, authMW, imageAuthMW gin.HandlerFunc,
+	wsHub *WSHub,
+	jwtSecret string,
+	validator middleware.TokenVersionProvider,
+	deviceValidator middleware.DeviceSessionProvider,
+	lowercase bool,
+) {
+	for _, prefix := range []string{"", "/emby"} {
+		var grp *gin.RouterGroup
 		if prefix == "" {
-			grp := r.Group("", corsMW, notUnderEmbyAPIGuard())
-			mount(grp)
+			grp = engine.Group("", corsMW)
 		} else {
-			grp := r.Group(prefix, corsMW)
-			mount(grp)
+			grp = engine.Group(prefix, corsMW)
+		}
+		registerEmbyPublic(grp, h, lowercase)
+		registerEmbyImages(grp, h, imageAuthMW, lowercase)
+
+		secured := grp.Group("", authMW, h.libraryAccess)
+		registerEmbyAuthedWithOptions(secured, h, lowercase, prefix != "")
+
+		if wsHub != nil {
+			grp.GET(routePath("/embywebsocket", lowercase), wsHub.HandlerWithValidator(jwtSecret, validator, deviceValidator))
+			grp.GET(routePath("/socket", lowercase), wsHub.HandlerWithValidator(jwtSecret, validator, deviceValidator))
 		}
 	}
 }
 
-// notUnderEmbyAPIGuard 阻止根路径的 Emby 路由抢占现有 /api/* 的路由。
-// 所有 Emby 端点都在 registerEmbyPublic/registerEmbyAuthed 中显式注册，
-// 与项目现有的 /api/* 路由不会冲突。
-func notUnderEmbyAPIGuard() gin.HandlerFunc {
+// embyImageAuthMiddleware 实现方案 A 的图片鉴权逻辑：
+//   - 若 emby.require_image_auth=true：强制要求有效 Token 与分库校验；
+//   - 若 emby.require_image_auth=false（默认）：
+//       * 未携带 Token → 放行匿名拉图（标准 Emby/Jellyfin 行为）；
+//       * 携带了 Token → 仍严格校验 Token 有效性、设备撤权、儿童账号拦截与分库隔离。
+func embyImageAuthMiddleware(h *Handler, authMW gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Next()
+		token, _ := extractToken(c)
+		if !h.cfg.Emby.RequireImageAuth && token == "" {
+			c.Next()
+			return
+		}
+		authMW(c)
+		if c.IsAborted() {
+			return
+		}
+		h.libraryAccess(c)
 	}
+}
+
+// embyCaseInsensitiveMiddleware 在主路由未命中（c.FullPath() == ""）时，
+// 将静态 Emby 路径段归一化为小写并精确检查是否命中 subRouter；
+// 未命中则不触碰 ResponseWriter，透明放行给 SPAFallback。
+func embyCaseInsensitiveMiddleware(subRouter *gin.Engine, matcher *embyRouteMatcher, corsMW gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.FullPath() != "" {
+			c.Next()
+			return
+		}
+		rawPath := c.Request.URL.Path
+		lowerRaw := strings.ToLower(rawPath)
+		if strings.HasPrefix(lowerRaw, "/api/") || strings.HasPrefix(lowerRaw, "/assets/") || rawPath == "/" {
+			c.Next()
+			return
+		}
+
+		canonical := canonicalizeEmbyPath(rawPath)
+		if canonical == "" {
+			c.Next()
+			return
+		}
+
+		// 处理带 /emby/ 前缀的 CORS 预检请求（任意大小写如 /Emby/...）
+		if c.Request.Method == http.MethodOptions && strings.HasPrefix(canonical, "/emby/") {
+			corsMW(c)
+			return
+		}
+
+		if !matcher.matches(c.Request.Method, canonical) {
+			c.Next()
+			return
+		}
+
+		reqClone := c.Request.Clone(c.Request.Context())
+		urlCopy := *c.Request.URL
+		urlCopy.Path = canonical
+		urlCopy.RawPath = ""
+		reqClone.URL = &urlCopy
+
+		subRouter.ServeHTTP(c.Writer, reqClone)
+		c.Abort()
+	}
+}
+
+// routePath 当 lowercase=true 时仅将静态路径段转为小写，保留 :param 参数名原样。
+func routePath(p string, lowercase bool) string {
+	if !lowercase {
+		return p
+	}
+	parts := strings.Split(p, "/")
+	for i, seg := range parts {
+		if seg == "" || strings.HasPrefix(seg, ":") || strings.HasPrefix(seg, "*") {
+			continue
+		}
+		// 处理诸如 stream.:container / Stream.:ext 的混合段
+		if idx := strings.IndexByte(seg, ':'); idx > 0 {
+			parts[i] = strings.ToLower(seg[:idx]) + seg[idx:]
+			continue
+		}
+		parts[i] = strings.ToLower(seg)
+	}
+	return strings.Join(parts, "/")
+}
+
+// canonicalizeEmbyPath 清理多余斜杠并将已知 Emby 静态路径段转为小写，
+// 同时保留动态参数（如 :name、:id、:segment、:playSessionID）的原始大小写。
+func canonicalizeEmbyPath(rawPath string) string {
+	// 折叠连续斜杠
+	var b strings.Builder
+	b.Grow(len(rawPath))
+	prevSlash := false
+	for i := 0; i < len(rawPath); i++ {
+		ch := rawPath[i]
+		if ch == '/' {
+			if prevSlash {
+				continue
+			}
+			prevSlash = true
+		} else {
+			prevSlash = false
+		}
+		b.WriteByte(ch)
+	}
+	cleaned := b.String()
+	if len(cleaned) > 1 && strings.HasSuffix(cleaned, "/") {
+		cleaned = strings.TrimRight(cleaned, "/")
+	}
+	if cleaned == "" || cleaned == "/" {
+		return ""
+	}
+
+	parts := strings.Split(cleaned, "/")
+	prevStatic := ""
+	for i := 1; i < len(parts); i++ {
+		seg := parts[i]
+		lower := strings.ToLower(seg)
+
+		// 若前一段是 persons / genres / studios，则当前段是 :name 动态参数，保留原大小写
+		if prevStatic == "persons" || prevStatic == "genres" || prevStatic == "studios" {
+			prevStatic = ""
+			continue
+		}
+		// 若前一段是 displaypreferences，当前段是 :id，保留原大小写
+		if prevStatic == "displaypreferences" {
+			prevStatic = ""
+			continue
+		}
+
+		// 处理带扩展名的固定前缀段：stream.<ext> / original.<ext> / Stream.<ext>
+		if strings.HasPrefix(lower, "stream.") || strings.HasPrefix(lower, "original.") {
+			parts[i] = lower
+			prevStatic = ""
+			continue
+		}
+
+		if embyStaticSegments[lower] {
+			parts[i] = lower
+			prevStatic = lower
+		} else {
+			prevStatic = ""
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+var embyStaticSegments = map[string]bool{
+	"emby": true, "system": true, "ping": true, "info": true, "public": true,
+	"endpoint": true, "configuration": true, "wakeonlaninfo": true, "logs": true,
+	"users": true, "me": true, "authenticatebyname": true, "authenticate": true,
+	"views": true, "userviews": true, "groupingoptions": true, "policy": true,
+	"items": true, "counts": true, "prefixes": true, "filters": true, "filters2": true,
+	"latest": true, "resume": true, "similar": true, "ancestors": true, "download": true,
+	"intros": true, "localtrailers": true, "additionalparts": true, "specialfeatures": true,
+	"thememedia": true, "themesongs": true, "themevideos": true, "criticreviews": true,
+	"externalidinfos": true, "playbackinfo": true, "userdata": true,
+	"favoriteitems": true, "playeditems": true, "playingitems": true, "images": true,
+	"shows": true, "seasons": true, "episodes": true, "nextup": true,
+	"movies": true, "recommendations": true, "suggestions": true,
+	"videos": true, "stream": true, "original": true, "subtitles": true,
+	"master.m3u8": true, "main.m3u8": true, "session": true, "stream.m3u8": true,
+	"hls1": true, "activeencodings": true,
+	"sessions": true, "logout": true, "capabilities": true, "full": true,
+	"playing": true, "progress": true, "stopped": true,
+	"search": true, "hints": true,
+	"library": true, "mediafolders": true, "virtualfolders": true,
+	"genres": true, "persons": true, "studios": true,
+	"playlists": true, "collections": true,
+	"displaypreferences": true,
+	"branding": true, "css": true, "css.css": true,
+	"localization": true, "cultures": true, "countries": true, "options": true, "parentalratings": true,
+	"quickconnect": true, "enabled": true,
+	"playback": true, "bitratetest": true,
+	"web": true, "manifest.json": true,
+	"syncplay": true, "list": true,
+	"livetv": true, "channels": true,
+	"devices": true, "plugins": true, "scheduledtasks": true,
+	"embywebsocket": true, "socket": true,
 }
 
 // registerEmbyPublic 注册无需认证的 Emby 端点。
-func registerEmbyPublic(g *gin.RouterGroup, h *Handler) {
-	// System / Ping：官方客户端既可能使用 PascalCase，也可能使用 lowercase。
-	for _, path := range []string{"/System/Ping", "/system/ping"} {
-		g.GET(path, h.PingHandler)
-		g.HEAD(path, h.PingHandler)
-		g.POST(path, h.PingHandler)
-	}
-	g.GET("/System/Info/Public", h.SystemInfoPublicHandler)
-	g.GET("/system/info/public", h.SystemInfoPublicHandler)
+func registerEmbyPublic(g *gin.RouterGroup, h *Handler, lc bool) {
+	p := func(s string) string { return routePath(s, lc) }
 
-	// 用户登录
-	g.POST("/Users/AuthenticateByName", h.AuthenticateByNameHandler)
-	g.POST("/users/authenticatebyname", h.AuthenticateByNameHandler)
-	g.GET("/Users/Public", h.PublicUsersHandler)
-	g.GET("/users/public", h.PublicUsersHandler)
+	// System / Ping
+	g.GET(p("/System/Ping"), h.PingHandler)
+	g.HEAD(p("/System/Ping"), h.PingHandler)
+	g.POST(p("/System/Ping"), h.PingHandler)
+	g.GET(p("/System/Info/Public"), h.SystemInfoPublicHandler)
 
-	// 官方客户端辅助探测端点。必须显式返回 Emby 期望的 JSON/二进制，
-	// 避免未匹配请求落到 nowen-video 前端 index.html。
-	g.GET("/System/WakeOnLanInfo", h.WakeOnLanInfoHandler)
-	g.GET("/system/wakeonlaninfo", h.WakeOnLanInfoHandler)
-	g.GET("/Playback/BitrateTest", h.BitrateTestHandler)
-	g.GET("/playback/bitratetest", h.BitrateTestHandler)
-	g.GET("/web/manifest.json", h.WebManifestHandler)
-	g.GET("/Web/manifest.json", h.WebManifestHandler)
+	// 用户登录与公开用户列表
+	g.POST(p("/Users/AuthenticateByName"), h.AuthenticateByNameHandler)
+	g.POST(p("/Users/:userId/Authenticate"), h.AuthenticateByIDHandler)
+	g.GET(p("/Users/Public"), h.PublicUsersHandler)
+
+	// 官方客户端辅助探测端点
+	g.GET(p("/System/WakeOnLanInfo"), h.WakeOnLanInfoHandler)
+	g.GET(p("/Playback/BitrateTest"), h.BitrateTestHandler)
+	g.GET(p("/web/manifest.json"), h.WebManifestHandler)
 
 	// Branding / Localization / QuickConnect
-	// 这些端点不涉及隐私且被 Jellyfin/Emby Web 客户端在登录页无条件拉取，因此对外公开。
-	g.GET("/Branding/Configuration", h.BrandingConfigHandler)
-	g.GET("/Branding/Css", h.BrandingCssHandler)
-	g.GET("/Branding/Css.css", h.BrandingCssHandler)
-	g.GET("/Localization/Cultures", h.LocalizationCulturesHandler)
-	g.GET("/Localization/Countries", h.LocalizationCountriesHandler)
-	g.GET("/Localization/Options", h.LocalizationOptionsHandler)
-	g.GET("/Localization/ParentalRatings", h.LocalizationParentalRatingsHandler)
-	g.GET("/QuickConnect/Enabled", h.QuickConnectEnabledHandler)
-
-	// 预检（OPTIONS）由 EmbyCORS 中间件统一 204 短路，不再在此注册 catch-all。
-	// 注册 `/*path` 会与 gin 引擎已有的静态/参数路由发生冲突并 panic。
+	g.GET(p("/Branding/Configuration"), h.BrandingConfigHandler)
+	g.GET(p("/Branding/Css"), h.BrandingCssHandler)
+	g.GET(p("/Branding/Css.css"), h.BrandingCssHandler)
+	g.GET(p("/Localization/Cultures"), h.LocalizationCulturesHandler)
+	g.GET(p("/Localization/Countries"), h.LocalizationCountriesHandler)
+	g.GET(p("/Localization/Options"), h.LocalizationOptionsHandler)
+	g.GET(p("/Localization/ParentalRatings"), h.LocalizationParentalRatingsHandler)
+	g.GET(p("/QuickConnect/Enabled"), h.QuickConnectEnabledHandler)
 }
 
-// registerEmbyAuthed 注册需要 Emby token 的端点。
+// registerEmbyImages 注册图片端点（方案 A：默认支持匿名拉图，带 Token 时严格校验）。
+func registerEmbyImages(g *gin.RouterGroup, h *Handler, imageAuthMW gin.HandlerFunc, lc bool) {
+	p := func(s string) string { return routePath(s, lc) }
+	img := g.Group("", imageAuthMW)
+
+	img.GET(p("/Items/:id/Images/:type"), h.ImageHandler)
+	img.GET(p("/Items/:id/Images/:type/:index"), h.ImageHandler)
+	img.HEAD(p("/Items/:id/Images/:type"), h.ImageHandler)
+	img.HEAD(p("/Items/:id/Images/:type/:index"), h.ImageHandler)
+
+	img.GET(p("/Persons/:name/Images/:type"), h.PersonImageByNameHandler)
+	img.GET(p("/Persons/:name/Images/:type/:index"), h.PersonImageByNameHandler)
+	img.HEAD(p("/Persons/:name/Images/:type"), h.PersonImageByNameHandler)
+	img.HEAD(p("/Persons/:name/Images/:type/:index"), h.PersonImageByNameHandler)
+
+	img.GET(p("/Users/:userId/Images/:type"), h.UserImageHandler)
+	img.GET(p("/Users/:userId/Images/:type/:index"), h.UserImageHandler)
+	img.HEAD(p("/Users/:userId/Images/:type"), h.UserImageHandler)
+	img.HEAD(p("/Users/:userId/Images/:type/:index"), h.UserImageHandler)
+}
+
+// registerEmbyAuthed 保留兼容签名供既有单测调用。
 func registerEmbyAuthed(g *gin.RouterGroup, h *Handler) {
-	// Artwork is private media data and requires the same authentication.
-	g.GET("/Items/:id/Images/:type", h.ImageHandler)
-	g.GET("/Items/:id/Images/:type/:index", h.ImageHandler)
-	g.HEAD("/Items/:id/Images/:type", h.ImageHandler)
-	g.HEAD("/Items/:id/Images/:type/:index", h.ImageHandler)
+	registerEmbyAuthedWithOptions(g, h, false, false)
+}
+
+// registerEmbyAuthedWithOptions 注册需要 Emby token 的端点。
+func registerEmbyAuthedWithOptions(g *gin.RouterGroup, h *Handler, lc bool, underEmbyPrefix bool) {
+	p := func(s string) string { return routePath(s, lc) }
 
 	// System（已登录视角）
-	g.GET("/System/Info", h.SystemInfoHandler)
-	g.GET("/system/info", h.SystemInfoHandler)
-	g.GET("/System/Endpoint", h.SystemEndpointHandler)
-	g.GET("/system/endpoint", h.SystemEndpointHandler)
-	g.GET("/System/Configuration", h.SystemConfigurationHandler)
-	g.GET("/system/configuration", h.SystemConfigurationHandler)
+	g.GET(p("/System/Info"), h.SystemInfoHandler)
+	g.GET(p("/System/Endpoint"), h.SystemEndpointHandler)
+	g.GET(p("/System/Configuration"), h.SystemConfigurationHandler)
+	g.GET(p("/System/Logs"), h.EmptyArrayHandler)
+	g.GET(p("/Plugins"), h.EmptyArrayHandler)
+	g.GET(p("/ScheduledTasks"), h.EmptyArrayHandler)
 
-	// 用户
-	g.POST("/Sessions/Logout", h.LogoutHandler)
-	g.POST("/sessions/logout", h.LogoutHandler)
-	g.GET("/Users/Me", h.GetCurrentUserHandler)
-	g.GET("/users/me", h.GetCurrentUserHandler)
-	g.GET("/Users", h.ListUsersHandler)
-	g.GET("/users", h.ListUsersHandler)
-	g.GET("/Users/:userId", h.GetUserByIDHandler)
-	g.GET("/users/:userId", h.GetUserByIDHandler)
-	g.GET("/Users/:userId/Views", h.UserViewsHandler)
-	g.GET("/users/:userId/views", h.UserViewsHandler)
-	g.GET("/Library/MediaFolders", h.MediaFoldersHandler)
-	g.GET("/library/mediafolders", h.MediaFoldersHandler)
+	// 用户与视图
+	g.POST(p("/Sessions/Logout"), h.LogoutHandler)
+	g.GET(p("/Users/Me"), h.GetCurrentUserHandler)
+	g.GET(p("/Users"), h.ListUsersHandler)
+	g.GET(p("/Users/:userId"), h.GetUserByIDHandler)
+	g.GET(p("/Users/:userId/Views"), h.UserViewsHandler)
+	g.GET(p("/Users/:userId/GroupingOptions"), h.EmptyArrayHandler)
+	g.POST(p("/Users/:userId/Configuration"), h.NoContentHandler)
+	g.GET(p("/Users/:userId/Suggestions"), h.SuggestionsHandler)
+	g.GET(p("/UserViews"), h.UserViewsHandler)
+	g.GET(p("/Library/MediaFolders"), h.MediaFoldersHandler)
+	g.GET(p("/Library/VirtualFolders"), h.VirtualFoldersHandler)
 
-	// Items
-	g.GET("/Items", h.ItemsHandler)
-	g.GET("/items", h.ItemsHandler)
-	g.GET("/Users/:userId/Items", h.ItemsHandler)
-	g.GET("/users/:userId/items", h.ItemsHandler)
-	// 字面量路由必须放在 /Items/:id 前，避免官方客户端的 /Items/resume 被 :id 截获。
-	g.GET("/Items/Prefixes", h.ItemPrefixesHandler)
-	g.GET("/items/prefixes", h.ItemPrefixesHandler)
+	// 会话能力上报
+	g.POST(p("/Sessions/Capabilities"), h.SessionsCapabilitiesHandler)
+	g.POST(p("/Sessions/Capabilities/Full"), h.SessionsCapabilitiesFullHandler)
+	g.GET(p("/Sessions"), h.SessionsHandler)
 
-	// ==================== Hills / Yamby 兼容补齐 ====================
-	// 客户端登录后立即上报播放能力（官方 Emby 返回 204）。
-	// 缺失时 Hills/Yamby 可能判定服务器不兼容，表现为"能登录但进不去"。
-	g.POST("/Sessions/Capabilities", h.SessionsCapabilitiesHandler)
-	g.POST("/sessions/capabilities", h.SessionsCapabilitiesHandler)
-	g.POST("/Sessions/Capabilities/Full", h.SessionsCapabilitiesFullHandler)
-	g.POST("/sessions/capabilities/full", h.SessionsCapabilitiesFullHandler)
+	// 搜索
+	g.GET(p("/Search/Hints"), h.SearchHintsHandler)
 
-	// 搜索（Hills 统一搜索 / Yamby 搜索框）
-	g.GET("/Search/Hints", h.SearchHintsHandler)
-	g.GET("/search/hints", h.SearchHintsHandler)
+	// Items（字面量路径必须位于 /Items/:id 之前）
+	g.GET(p("/Items"), h.ItemsHandler)
+	g.GET(p("/Users/:userId/Items"), h.ItemsHandler)
+	g.GET(p("/Items/Counts"), h.ItemCountsHandler)
+	g.GET(p("/Items/Prefixes"), h.ItemPrefixesHandler)
+	g.GET(p("/Items/Filters"), h.FiltersHandler)
+	g.GET(p("/Items/Filters2"), h.Filters2Handler)
+	g.GET(p("/Items/Latest"), h.LatestItemsHandler)
+	g.GET(p("/Items/Resume"), h.ResumeHandler)
+	g.GET(p("/Items/Suggestions"), h.SuggestionsHandler)
 
-	// 筛选维度（Filters 为字面量，必须位于 /Items/:id 之前）
-	g.GET("/Items/Filters", h.FiltersHandler)
-	g.GET("/Items/Filters2", h.Filters2Handler)
-	g.GET("/items/filters", h.FiltersHandler)
-	g.GET("/items/filters2", h.Filters2Handler)
+	// 详情附属内容
+	g.GET(p("/Items/:id/Ancestors"), h.AncestorsHandler)
+	g.GET(p("/Users/:userId/Items/:id/Ancestors"), h.AncestorsHandler)
+	g.GET(p("/Items/:id/Intros"), h.IntrosHandler)
+	g.GET(p("/Users/:userId/Items/:id/Intros"), h.IntrosHandler)
+	g.GET(p("/Items/:id/LocalTrailers"), h.LocalTrailersHandler)
+	g.GET(p("/Users/:userId/Items/:id/LocalTrailers"), h.LocalTrailersHandler)
+	g.GET(p("/Items/:id/AdditionalParts"), h.AdditionalPartsHandler)
+	g.GET(p("/Videos/:id/AdditionalParts"), h.AdditionalPartsHandler)
+	g.GET(p("/Items/:id/SpecialFeatures"), h.SpecialFeaturesHandler)
+	g.GET(p("/Users/:userId/Items/:id/SpecialFeatures"), h.SpecialFeaturesHandler)
+	g.GET(p("/Items/:id/ThemeMedia"), h.ThemeMediaHandler)
+	g.GET(p("/Items/:id/ThemeSongs"), h.EmptyQueryResultHandler)
+	g.GET(p("/Items/:id/ThemeVideos"), h.EmptyQueryResultHandler)
+	g.GET(p("/Items/:id/CriticReviews"), h.EmptyQueryResultHandler)
+	g.GET(p("/Items/:id/ExternalIdInfos"), h.ExternalIdInfosHandler)
+	g.GET(p("/Items/:id/Download"), h.DownloadItemHandler)
+	g.HEAD(p("/Items/:id/Download"), h.DownloadItemHandler)
+	g.GET(p("/Items/:id/Similar"), h.SimilarItemsHandler)
 
-	// 库文件夹视图（Emby 客户端设置页 / 文件夹视图）
-	g.GET("/Library/VirtualFolders", h.VirtualFoldersHandler)
-	g.GET("/library/virtualfolders", h.VirtualFoldersHandler)
+	g.GET(p("/Users/:userId/Items/Latest"), h.LatestItemsHandler)
+	g.GET(p("/Users/:userId/Items/Resume"), h.ResumeHandler)
+	g.GET(p("/Users/:userId/Items/:id/UserData"), h.GetUserDataHandler)
+	g.POST(p("/Users/:userId/Items/:id/UserData"), h.UpdateUserDataHandler)
+	g.GET(p("/Users/:userId/Items/:id"), wrapItemIDParam(h.ItemHandler))
+	g.GET(p("/Items/:id"), h.ItemHandler)
 
-	// 详情页附属内容：本服务不提供，返回空数组让客户端正常渲染
-	g.GET("/Items/:id/Intros", h.IntrosHandler)
-	g.GET("/items/:id/intros", h.IntrosHandler)
-	g.GET("/Users/:userId/Items/:id/Intros", h.IntrosHandler)
-	g.GET("/Items/:id/LocalTrailers", h.LocalTrailersHandler)
-	g.GET("/items/:id/localtrailers", h.LocalTrailersHandler)
-	g.GET("/Users/:userId/Items/:id/LocalTrailers", h.LocalTrailersHandler)
-	g.GET("/Items/:id/AdditionalParts", h.AdditionalPartsHandler)
-	g.GET("/Videos/:id/AdditionalParts", h.AdditionalPartsHandler)
-	g.GET("/Users/:userId/Items/:id/SpecialFeatures", h.SpecialFeaturesHandler)
+	// 分类 / 演职员 / 厂商 / 推荐
+	g.GET(p("/Genres"), h.GenresHandler)
+	g.GET(p("/Genres/:name"), h.GenreByNameHandler)
+	g.GET(p("/Persons"), h.PersonsHandler)
+	g.GET(p("/Persons/:name"), h.PersonByNameHandler)
+	g.GET(p("/Studios"), h.StudiosHandler)
+	g.GET(p("/Studios/:name"), h.StudioByNameHandler)
+	g.GET(p("/Movies/Recommendations"), h.MoviesRecommendationsHandler)
+	g.GET(p("/Movies/:id/Similar"), h.SimilarItemsHandler)
 
-	g.GET("/Users/:userId/Items/Latest", h.LatestItemsHandler)
-	g.GET("/users/:userId/items/latest", h.LatestItemsHandler)
-	g.GET("/Users/:userId/Items/latest", h.LatestItemsHandler)
-	g.GET("/Users/:userId/Items/Resume", h.ResumeHandler)
-	g.GET("/Users/:userId/Items/resume", h.ResumeHandler)
-	g.GET("/users/:userId/items/resume", h.ResumeHandler)
-	g.GET("/Users/:userId/Items/:id", wrapItemIDParam(h.ItemHandler))
-	g.GET("/users/:userId/items/:id", wrapItemIDParam(h.ItemHandler))
-	g.GET("/Items/:id/Similar", h.SimilarItemsHandler)
-	g.GET("/items/:id/similar", h.SimilarItemsHandler)
-	g.GET("/Items/:id", h.ItemHandler)
-	g.GET("/items/:id", h.ItemHandler)
-	g.GET("/Genres", h.GenresHandler)
+	// Playlists（注意：不在根路径注册 GET /playlists，避免与 Web SPA /playlists 路由冲突）
+	g.POST(p("/Playlists"), h.CreatePlaylistHandler)
+	g.GET(p("/Playlists/:id/Items"), h.PlaylistItemsHandler)
+	g.POST(p("/Playlists/:id/Items"), h.AddToPlaylistHandler)
+	g.DELETE(p("/Playlists/:id/Items"), h.RemoveFromPlaylistHandler)
+	if underEmbyPrefix {
+		g.GET(p("/Playlists"), h.ItemsHandler)
+	}
 
 	// Shows / Seasons / Episodes
-	g.GET("/Shows/:seriesId/Seasons", h.SeasonsHandler)
-	g.GET("/Shows/:seriesId/Episodes", h.EpisodesHandler)
-	g.GET("/Shows/NextUp", h.NextUpHandler)
+	g.GET(p("/Shows/:seriesId/Seasons"), h.SeasonsHandler)
+	g.GET(p("/Shows/:seriesId/Episodes"), h.EpisodesHandler)
+	g.GET(p("/Shows/:seriesId/Similar"), h.SimilarItemsHandler)
+	g.GET(p("/Shows/NextUp"), h.NextUpHandler)
 
-	// Playback
-	g.GET("/Items/:id/PlaybackInfo", h.PlaybackInfoHandler)
-	g.GET("/items/:id/playbackinfo", h.PlaybackInfoHandler)
-	g.POST("/Items/:id/PlaybackInfo", h.PlaybackInfoHandler)
-	g.POST("/items/:id/playbackinfo", h.PlaybackInfoHandler)
+	// PlaybackInfo
+	g.GET(p("/Items/:id/PlaybackInfo"), h.PlaybackInfoHandler)
+	g.POST(p("/Items/:id/PlaybackInfo"), h.PlaybackInfoHandler)
 
-	// Video 流（:id 是 emby 数字 id）
-	g.GET("/Videos/:id/stream", h.StreamVideoHandler)
-	g.HEAD("/Videos/:id/stream", h.StreamVideoHandler)
-	g.GET("/videos/:id/stream", h.StreamVideoHandler)
-	g.HEAD("/videos/:id/stream", h.StreamVideoHandler)
-	g.GET("/Videos/:id/stream.:container", h.StreamVideoHandler)
-	g.HEAD("/Videos/:id/stream.:container", h.StreamVideoHandler)
-	g.GET("/videos/:id/stream.:container", h.StreamVideoHandler)
-	g.HEAD("/videos/:id/stream.:container", h.StreamVideoHandler)
-	g.GET("/Videos/:id/original", h.OriginalVideoHandler)
-	g.HEAD("/Videos/:id/original", h.OriginalVideoHandler)
-	g.GET("/videos/:id/original", h.OriginalVideoHandler)
-	g.HEAD("/videos/:id/original", h.OriginalVideoHandler)
-	g.GET("/Videos/:id/original.:container", h.OriginalVideoHandler)
-	g.HEAD("/Videos/:id/original.:container", h.OriginalVideoHandler)
-	g.GET("/videos/:id/original.:container", h.OriginalVideoHandler)
-	g.HEAD("/videos/:id/original.:container", h.OriginalVideoHandler)
-	g.GET("/Videos/:id/master.m3u8", h.HLSMasterHandler)
-	g.HEAD("/Videos/:id/master.m3u8", h.HLSMasterHandler)
-	g.GET("/videos/:id/master.m3u8", h.HLSMasterHandler)
-	g.HEAD("/videos/:id/master.m3u8", h.HLSMasterHandler)
-	g.GET("/Videos/:id/main.m3u8", h.HLSMasterHandler)
-	g.HEAD("/Videos/:id/main.m3u8", h.HLSMasterHandler)
-	g.GET("/videos/:id/main.m3u8", h.HLSMasterHandler)
-	g.HEAD("/videos/:id/main.m3u8", h.HLSMasterHandler)
-	g.GET("/Videos/:id/session/:playSessionID/:generationID/stream.m3u8", h.SessionHLSPlaylistHandler)
-	g.HEAD("/Videos/:id/session/:playSessionID/:generationID/stream.m3u8", h.SessionHLSPlaylistHandler)
-	g.GET("/videos/:id/session/:playSessionID/:generationID/stream.m3u8", h.SessionHLSPlaylistHandler)
-	g.HEAD("/videos/:id/session/:playSessionID/:generationID/stream.m3u8", h.SessionHLSPlaylistHandler)
-	g.GET("/Videos/:id/session/:playSessionID/:generationID/:segment", h.SessionHLSSegmentHandler)
-	g.HEAD("/Videos/:id/session/:playSessionID/:generationID/:segment", h.SessionHLSSegmentHandler)
-	g.GET("/videos/:id/session/:playSessionID/:generationID/:segment", h.SessionHLSSegmentHandler)
-	g.HEAD("/videos/:id/session/:playSessionID/:generationID/:segment", h.SessionHLSSegmentHandler)
-	g.GET("/Videos/:id/hls1/:quality/main.m3u8", h.HLSPlaylistHandler)
-	g.HEAD("/Videos/:id/hls1/:quality/main.m3u8", h.HLSPlaylistHandler)
-	g.GET("/videos/:id/hls1/:quality/main.m3u8", h.HLSPlaylistHandler)
-	g.HEAD("/videos/:id/hls1/:quality/main.m3u8", h.HLSPlaylistHandler)
-	g.GET("/Videos/:id/hls1/:quality/:segment", h.HLSSegmentHandler)
-	g.HEAD("/Videos/:id/hls1/:quality/:segment", h.HLSSegmentHandler)
-	g.GET("/videos/:id/hls1/:quality/:segment", h.HLSSegmentHandler)
-	g.HEAD("/videos/:id/hls1/:quality/:segment", h.HLSSegmentHandler)
+	// Video 流与活跃转码清理
+	g.DELETE(p("/Videos/ActiveEncodings"), h.ActiveEncodingsDeleteHandler)
+	g.GET(p("/Videos/:id/stream"), h.StreamVideoHandler)
+	g.HEAD(p("/Videos/:id/stream"), h.StreamVideoHandler)
+	g.GET(p("/Videos/:id/stream.:container"), h.StreamVideoHandler)
+	g.HEAD(p("/Videos/:id/stream.:container"), h.StreamVideoHandler)
+	g.GET(p("/Videos/:id/original"), h.OriginalVideoHandler)
+	g.HEAD(p("/Videos/:id/original"), h.OriginalVideoHandler)
+	g.GET(p("/Videos/:id/original.:container"), h.OriginalVideoHandler)
+	g.HEAD(p("/Videos/:id/original.:container"), h.OriginalVideoHandler)
+	g.GET(p("/Videos/:id/master.m3u8"), h.HLSMasterHandler)
+	g.HEAD(p("/Videos/:id/master.m3u8"), h.HLSMasterHandler)
+	g.GET(p("/Videos/:id/main.m3u8"), h.HLSMasterHandler)
+	g.HEAD(p("/Videos/:id/main.m3u8"), h.HLSMasterHandler)
+	g.GET(p("/Videos/:id/session/:playSessionID/:generationID/stream.m3u8"), h.SessionHLSPlaylistHandler)
+	g.HEAD(p("/Videos/:id/session/:playSessionID/:generationID/stream.m3u8"), h.SessionHLSPlaylistHandler)
+	g.GET(p("/Videos/:id/session/:playSessionID/:generationID/:segment"), h.SessionHLSSegmentHandler)
+	g.HEAD(p("/Videos/:id/session/:playSessionID/:generationID/:segment"), h.SessionHLSSegmentHandler)
+	g.GET(p("/Videos/:id/hls1/:quality/main.m3u8"), h.HLSPlaylistHandler)
+	g.HEAD(p("/Videos/:id/hls1/:quality/main.m3u8"), h.HLSPlaylistHandler)
+	g.GET(p("/Videos/:id/hls1/:quality/:segment"), h.HLSSegmentHandler)
+	g.HEAD(p("/Videos/:id/hls1/:quality/:segment"), h.HLSSegmentHandler)
 
-	// 字幕
-	g.GET("/Videos/:id/:sourceId/Subtitles/:index/Stream.:ext", h.SubtitleStreamHandler)
-	g.GET("/Videos/:id/Subtitles/:index/Stream.:ext", h.SubtitleStreamHandlerNoSource)
+	// 外挂字幕（含 Emby 4.8+ 带 startPositionTicks 路径变体）
+	g.GET(p("/Videos/:id/:sourceId/Subtitles/:index/Stream.:ext"), h.SubtitleStreamHandler)
+	g.GET(p("/Videos/:id/:sourceId/Subtitles/:index/:startPositionTicks/Stream.:ext"), h.SubtitleStreamHandler)
+	g.GET(p("/Videos/:id/Subtitles/:index/Stream.:ext"), h.SubtitleStreamHandlerNoSource)
 
 	// 播放会话上报
-	g.POST("/Sessions/Playing", h.PlayingStartHandler)
-	g.POST("/Sessions/Playing/Progress", h.PlayingProgressHandler)
-	g.POST("/Sessions/Playing/Stopped", h.PlayingStoppedHandler)
-	g.GET("/Users/:userId/PlayingItems/:itemId", h.PlayingGetStartHandler)
-	g.POST("/Users/:userId/PlayingItems/:itemId", h.PlayingGetStartHandler)
-	g.POST("/Users/:userId/PlayingItems/:itemId/Progress", h.PlayingGetProgressHandler)
-	g.DELETE("/Users/:userId/PlayingItems/:itemId", h.PlayingGetStoppedHandler)
+	g.POST(p("/Sessions/Playing"), h.PlayingStartHandler)
+	g.POST(p("/Sessions/Playing/Progress"), h.PlayingProgressHandler)
+	g.POST(p("/Sessions/Playing/Stopped"), h.PlayingStoppedHandler)
+	g.POST(p("/Sessions/Playing/Ping"), h.NoContentHandler)
+	g.GET(p("/Users/:userId/PlayingItems/:itemId"), h.PlayingGetStartHandler)
+	g.POST(p("/Users/:userId/PlayingItems/:itemId"), h.PlayingGetStartHandler)
+	g.POST(p("/Users/:userId/PlayingItems/:itemId/Progress"), h.PlayingGetProgressHandler)
+	g.DELETE(p("/Users/:userId/PlayingItems/:itemId"), h.PlayingGetStoppedHandler)
 
 	// 收藏 / 已播放
-	g.POST("/Users/:userId/FavoriteItems/:itemId", h.AddFavoriteHandler)
-	g.DELETE("/Users/:userId/FavoriteItems/:itemId", h.RemoveFavoriteHandler)
-	g.POST("/Users/:userId/PlayedItems/:itemId", h.MarkPlayedHandler)
-	g.DELETE("/Users/:userId/PlayedItems/:itemId", h.MarkUnplayedHandler)
+	g.POST(p("/Users/:userId/FavoriteItems/:itemId"), h.AddFavoriteHandler)
+	g.DELETE(p("/Users/:userId/FavoriteItems/:itemId"), h.RemoveFavoriteHandler)
+	g.POST(p("/Users/:userId/PlayedItems/:itemId"), h.MarkPlayedHandler)
+	g.DELETE(p("/Users/:userId/PlayedItems/:itemId"), h.MarkUnplayedHandler)
 
-	// Sessions 列表。官方 Emby 客户端登录后会用 DeviceId 查询当前会话；返回空数组会导致初始化失败。
-	g.GET("/Sessions", h.SessionsHandler)
-	g.GET("/sessions", h.SessionsHandler)
-
-	// Displayable preferences（Emby 客户端保存 UI 设置用；简化：echo 回去）
-	g.GET("/DisplayPreferences/:id", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"Id": c.Param("id"), "CustomPrefs": gin.H{}})
-	})
-	g.POST("/DisplayPreferences/:id", func(c *gin.Context) {
-		c.Status(http.StatusNoContent)
-	})
+	// SyncPlay / LiveTV / Devices / DisplayPreferences
+	g.GET(p("/SyncPlay/List"), h.EmptyArrayHandler)
+	g.GET(p("/LiveTv/Info"), h.LiveTvInfoHandler)
+	g.GET(p("/LiveTv/Channels"), h.EmptyQueryResultHandler)
+	g.GET(p("/Devices/Info"), h.DevicesInfoHandler)
+	g.GET(p("/Devices/Options"), func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{}) })
+	g.GET(p("/DisplayPreferences/:id"), h.GetDisplayPreferencesHandler)
+	g.POST(p("/DisplayPreferences/:id"), h.UpdateDisplayPreferencesHandler)
 }
 
 // SubtitleStreamHandlerNoSource 兼容无 sourceId 变体。
@@ -294,15 +547,11 @@ func (h *Handler) SubtitleStreamHandlerNoSource(c *gin.Context) {
 	h.SubtitleStreamHandler(c)
 }
 
-// wrapItemIDParam 允许 "/Users/:userId/Items/:id" 的 :id 参数映射到 handler 中的 c.Param("id")。
-// gin 的参数绑定默认使用路径中声明的名字，这里已经一致（两处都用 :id），无需额外处理。
-// 保留这个 wrapper 以便将来需要特殊处理（例如把 :id = "Latest"/"Resume" 字面量路由区分）。
 func wrapItemIDParam(h gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
 		switch strings.ToLower(id) {
 		case "latest", "resume":
-			// 这些字面量路径由专门的 handler 处理，直接跳过
 			c.Status(http.StatusNotFound)
 			return
 		}

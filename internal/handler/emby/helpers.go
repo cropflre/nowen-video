@@ -20,8 +20,6 @@ import (
 func nowUTC() time.Time { return time.Now().UTC() }
 
 // newSessionID 生成一个稳定的 SessionId。
-// Emby 客户端在长连接场景会把 SessionId 作为 WebSocket 消息路由的 key，
-// 这里基于 userID+deviceID+nanoTime 生成 32 位 hex，足够唯一。
 func newSessionID(userID, deviceID string) string {
 	seed := fmt.Sprintf("%s|%s|%d", userID, deviceID, time.Now().UnixNano())
 	sum := sha1.Sum([]byte(seed))
@@ -39,24 +37,52 @@ func atoiSafe(s string) int {
 
 // ==================== MediaSource 构造 ====================
 
+// buildMediaSources 为单个媒体构造 MediaSource 列表（支持多版本 grouping）。
+// 第一个元素始终是当前请求的媒体本身，随后附加同 DuplicateOf/DuplicateGroup 或
+// 同 VersionGroup 的其他版本，供 Infuse / VidHub / SenPlayer / Hills / Yamby 等选择版本。
+func (h *Handler) buildMediaSources(m *model.Media, c *gin.Context) []MediaSourceInfo {
+	primary := h.buildMediaSource(m, c)
+	out := []MediaSourceInfo{primary}
+	if m == nil || h.mediaRepo == nil {
+		return out
+	}
+	seen := map[string]bool{m.ID: true}
+	appendVersions := func(list []model.Media) {
+		for i := range list {
+			v := &list[i]
+			if v.ID == "" || seen[v.ID] {
+				continue
+			}
+			seen[v.ID] = true
+			out = append(out, h.buildMediaSource(v, c))
+		}
+	}
+	if m.DuplicateOf != "" || m.DuplicateGroup != "" {
+		if versions, err := h.mediaRepo.ListVersionsForMedia(m); err == nil && len(versions) > 1 {
+			appendVersions(versions)
+		}
+	}
+	if vg := strings.TrimSpace(m.VersionGroup); vg != "" && h.mediaRepo.DB() != nil {
+		var grouped []model.Media
+		if err := h.mediaRepo.DB().Where("version_group = ?", vg).Find(&grouped).Error; err == nil && len(grouped) > 1 {
+			appendVersions(grouped)
+		}
+	}
+	return out
+}
+
 // buildMediaSource 将 nowen 的 Media 转成 Emby `MediaSourceInfo`。
-//
-// 核心策略（对齐 Emby 官方行为）：
-//   - 通过 UA 探测客户端能力，分情况返回：
-//   - 兼容编码（H.264/AAC 等） → 只返 DirectStream/DirectPlay，不给 Transcoding URL，
-//     强制客户端走 Remux 秒开路径；
-//   - 不兼容编码 → 同时提供 DirectStream 与 Transcoding，允许客户端自行决策；
-//   - `DirectStreamUrl` 指向 `/emby/Videos/{embyId}/stream`，StreamVideoHandler
-//     会根据编码自动选择 RemuxStream 或 ServeContent；
-//   - 对 STRM（远程流）条目，Protocol=Http，Infuse 当作在线源处理。
 func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceInfo {
+	embyID := h.idMap.ToEmbyID(m.ID)
 	container := containerFromPath(m.FilePath)
 	isRemote := strings.TrimSpace(m.StreamURL) != ""
 
-	// 构造 stream URL。官方 Emby Android/TV 客户端对 DirectStreamUrl 更适配相对路径；
-	// 返回绝对 URL 时，部分客户端会错误拼成 /emby/http://host/emby/Videos/.../stream。
-	// 视频播放器拉流时不一定携带认证 header，因此按 Emby 习惯把 token 放入 api_key 查询参数。
-	streamPath := fmt.Sprintf("/Videos/%s/stream", h.idMap.ToEmbyID(m.ID))
+	// 构造 stream URL（保持相对路径，避免官方 Android/TV 客户端拼接双重 host）。
+	// 播放器拉流不一定携带认证 header，因此附带 api_key 查询参数。
+	streamPath := fmt.Sprintf("/Videos/%s/stream", embyID)
+	if container != "" {
+		streamPath = fmt.Sprintf("/Videos/%s/stream.%s", embyID, container)
+	}
 	if token, _ := extractToken(c); token != "" {
 		streamPath += "?api_key=" + url.QueryEscape(token)
 	}
@@ -64,7 +90,20 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 	width := parseResolutionWidth(m.Resolution)
 	height := parseResolutionHeight(m.Resolution)
 
-	// ==================== 基于 UA 决策播放策略 ====================
+	// 优先读取真实 ffprobe 探测缓存，补全分辨率、码率、HDR、帧率与多音轨。
+	var probe *model.MediaProbeRecord
+	if h.mediaProbeRepo != nil {
+		if p, err := h.mediaProbeRepo.FindByMediaID(m.ID); err == nil && p != nil {
+			probe = p
+			if p.Width > 0 {
+				width = p.Width
+			}
+			if p.Height > 0 {
+				height = p.Height
+			}
+		}
+	}
+
 	ua := ""
 	if c != nil && c.Request != nil {
 		ua = c.Request.Header.Get("User-Agent")
@@ -74,33 +113,59 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 		canRemux = h.stream.ShouldRemux(m, ua)
 	}
 
-	src := MediaSourceInfo{
-		Protocol:             "File",
-		Id:                   h.idMap.ToEmbyID(m.ID),
-		Path:                 m.FilePath,
-		Type:                 "Default",
-		Container:            container,
-		Size:                 m.FileSize,
-		Name:                 m.Title,
-		IsRemote:             isRemote,
-		RunTimeTicks:         secondsToTicks(m.Duration),
-		SupportsDirectStream: true,
-		SupportsDirectPlay:   !isRemote,
-		SupportsProbing:      true,
-		MediaStreams:         h.buildMediaStreams(m, width, height),
-		Formats:              []string{},
-		DirectStreamUrl:      streamPath,
-		ETag:                 shortTag(m.ID + "|" + m.FilePath + "|" + strconv.FormatInt(m.FileSize, 10)),
+	streams := h.buildMediaStreamsWithContext(m, probe, c, width, height)
+
+	name := m.Title
+	if m.VersionTag != "" {
+		name = fmt.Sprintf("%s - %s", m.Title, m.VersionTag)
+	} else if m.Resolution != "" {
+		name = fmt.Sprintf("%s [%s]", m.Title, m.Resolution)
 	}
 
-	// 激进策略：兼容编码时关闭 Transcoding，强制走 Direct/Remux
-	// 这是"秒开"的关键 —— 客户端收到只有 DirectStreamUrl 的 MediaSource 后，
-	// 会直接 GET /Videos/:id/stream，StreamVideoHandler 判断是 mkv 就走 RemuxStream，
-	// 首帧延迟等同于 FFmpeg -c copy 启动时间（~百毫秒）
+	var bitrate int
+	if m.FileSize > 0 && m.Duration > 0 {
+		bitrate = int(float64(m.FileSize*8) / m.Duration)
+	}
+
+	var defaultAudioIdx *int
+	var defaultSubIdx *int
+	for i := range streams {
+		if streams[i].Type == "Audio" && defaultAudioIdx == nil && (streams[i].IsDefault || i == 1) {
+			idx := streams[i].Index
+			defaultAudioIdx = &idx
+		}
+		if streams[i].Type == "Subtitle" && defaultSubIdx == nil && streams[i].IsDefault {
+			idx := streams[i].Index
+			defaultSubIdx = &idx
+		}
+	}
+
+	src := MediaSourceInfo{
+		Protocol:                   "File",
+		Id:                         embyID,
+		ItemId:                     embyID,
+		Path:                       m.FilePath,
+		Type:                       "Default",
+		Container:                  container,
+		Size:                       m.FileSize,
+		Name:                       name,
+		IsRemote:                   isRemote,
+		RunTimeTicks:               secondsToTicks(m.Duration),
+		SupportsDirectStream:       true,
+		SupportsDirectPlay:         !isRemote,
+		SupportsProbing:            true,
+		MediaStreams:               streams,
+		Formats:                    []string{},
+		Bitrate:                    bitrate,
+		DirectStreamUrl:            streamPath,
+		DefaultAudioStreamIndex:    defaultAudioIdx,
+		DefaultSubtitleStreamIndex: defaultSubIdx,
+		ETag:                       shortTag(m.ID + "|" + m.FilePath + "|" + strconv.FormatInt(m.FileSize, 10)),
+	}
+
 	if canRemux {
 		src.SupportsTranscoding = false
 	} else {
-		// 不兼容编码 → 开放 Transcoding 让客户端决定
 		src.SupportsTranscoding = true
 	}
 
@@ -115,18 +180,43 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 	return src
 }
 
-// buildMediaStreams 根据 Media 已知的编码字段生成占位 MediaStreams。
-// 精准的 MediaStreams 需要 ffprobe，这里只提供 Infuse/Emby 播放前展示所需的最小子集，
-// 真实解码信息由客户端自己 probe。
-func (h *Handler) buildMediaStreams(m *model.Media, width, height int) []MediaStream {
-	out := make([]MediaStream, 0, 3)
+// externalSubtitleStartIndex 返回该媒体外挂字幕在 MediaStreams 中的起始 Index，
+// 确保 buildMediaStreams 与 SubtitleStreamHandler 的索引完全一致。
+func (h *Handler) externalSubtitleStartIndex(m *model.Media) int {
+	if h.mediaProbeRepo != nil && m != nil {
+		if probe, err := h.mediaProbeRepo.FindByMediaID(m.ID); err == nil && probe != nil {
+			if audios := probe.AudioStreams(); len(audios) > 0 {
+				return 1 + len(audios)
+			}
+		}
+	}
+	return 2
+}
 
-	// Video
+// buildMediaStreams 保留无 context 签名兼容既有测试调用。
+func (h *Handler) buildMediaStreams(m *model.Media, width, height int) []MediaStream {
+	var probe *model.MediaProbeRecord
+	if h.mediaProbeRepo != nil && m != nil {
+		if p, err := h.mediaProbeRepo.FindByMediaID(m.ID); err == nil {
+			probe = p
+		}
+	}
+	return h.buildMediaStreamsWithContext(m, probe, nil, width, height)
+}
+
+// buildMediaStreamsWithContext 结合 MediaProbeRecord 与外挂字幕生成完整 MediaStreams。
+func (h *Handler) buildMediaStreamsWithContext(m *model.Media, probe *model.MediaProbeRecord, c *gin.Context, width, height int) []MediaStream {
+	out := make([]MediaStream, 0, 4)
+
+	// 1. Video Stream (Index 0)
 	videoCodec := strings.ToLower(strings.TrimSpace(m.VideoCodec))
+	if probe != nil && strings.TrimSpace(probe.VideoCodec) != "" {
+		videoCodec = strings.ToLower(strings.TrimSpace(probe.VideoCodec))
+	}
 	if videoCodec == "" {
 		videoCodec = "h264"
 	}
-	out = append(out, MediaStream{
+	videoStream := MediaStream{
 		Codec:                  videoCodec,
 		Type:                   "Video",
 		Index:                  0,
@@ -135,43 +225,190 @@ func (h *Handler) buildMediaStreams(m *model.Media, width, height int) []MediaSt
 		Height:                 height,
 		DisplayTitle:           displayVideoTitle(videoCodec, width, height),
 		SupportsExternalStream: false,
-	})
-
-	// Audio
-	audioCodec := strings.ToLower(strings.TrimSpace(m.AudioCodec))
-	if audioCodec == "" {
-		audioCodec = "aac"
 	}
-	out = append(out, MediaStream{
-		Codec:                  audioCodec,
-		Type:                   "Audio",
-		Index:                  1,
-		IsDefault:              true,
-		Channels:               2,
-		DisplayTitle:           strings.ToUpper(audioCodec),
-		SupportsExternalStream: false,
-	})
+	if probe != nil {
+		videoStream.PixelFormat = probe.PixelFormat
+		videoStream.BitDepth = probe.BitDepth
+		videoStream.ColorSpace = probe.ColorSpace
+		videoStream.ColorTransfer = probe.ColorTransfer
+		videoStream.ColorPrimaries = probe.ColorPrimaries
+		if fps := probe.FrameRate(); fps > 0 {
+			videoStream.AverageFrameRate = fps
+			videoStream.RealFrameRate = fps
+		}
+		if probe.HDR {
+			videoStream.VideoRange = "HDR"
+			switch strings.ToLower(probe.ColorTransfer) {
+			case "arib-std-b67":
+				videoStream.VideoRangeType = "HLG"
+			default:
+				videoStream.VideoRangeType = "HDR10"
+			}
+			videoStream.DisplayTitle = displayVideoTitle(videoCodec, width, height) + " HDR"
+		} else {
+			videoStream.VideoRange = "SDR"
+			videoStream.VideoRangeType = "SDR"
+		}
+	}
+	out = append(out, videoStream)
 
-	// 外挂字幕（基于 media.SubtitlePaths，| 分隔）
+	// 2. Audio Streams (Index 1..N)
+	audioCount := 0
+	if probe != nil {
+		for i, a := range probe.AudioStreams() {
+			codec := strings.ToLower(strings.TrimSpace(a.Codec))
+			if codec == "" {
+				codec = "aac"
+			}
+			ch := a.Channels
+			if ch <= 0 {
+				ch = 2
+			}
+			langCode, displayLang := normalizeLanguageTag(a.Language)
+			title := strings.TrimSpace(a.Title)
+			displayTitle := formatAudioDisplayTitle(title, displayLang, codec, a.ChannelLayout, ch)
+			out = append(out, MediaStream{
+				Codec:                  codec,
+				Type:                   "Audio",
+				Index:                  1 + i,
+				IsDefault:              a.Default || i == 0,
+				Language:               langCode,
+				DisplayLanguage:        displayLang,
+				Title:                  title,
+				Channels:               ch,
+				ChannelLayout:          a.ChannelLayout,
+				SampleRate:             a.SampleRate,
+				DisplayTitle:           displayTitle,
+				SupportsExternalStream: false,
+			})
+			audioCount++
+		}
+	}
+	if audioCount == 0 {
+		audioCodec := strings.ToLower(strings.TrimSpace(m.AudioCodec))
+		if audioCodec == "" {
+			audioCodec = "aac"
+		}
+		out = append(out, MediaStream{
+			Codec:                  audioCodec,
+			Type:                   "Audio",
+			Index:                  1,
+			IsDefault:              true,
+			Channels:               2,
+			ChannelLayout:          "stereo",
+			DisplayTitle:           strings.ToUpper(audioCodec),
+			SupportsExternalStream: false,
+		})
+		audioCount = 1
+	}
+
+	// 3. External Subtitles (Index 1+audioCount ...)
 	if m.SubtitlePaths != "" {
+		embyID := h.idMap.ToEmbyID(m.ID)
+		token := ""
+		if c != nil {
+			token, _ = extractToken(c)
+		}
+		startIdx := 1 + audioCount
 		for i, sp := range splitPaths(m.SubtitlePaths) {
 			ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(sp)), ".")
 			if ext == "" {
 				ext = "srt"
 			}
+			idx := startIdx + i
+			deliveryURL := fmt.Sprintf("/Videos/%s/%s/Subtitles/%d/Stream.%s", embyID, embyID, idx, ext)
+			if token != "" {
+				deliveryURL += "?api_key=" + url.QueryEscape(token)
+			}
+			langCode, displayLang, title := inferSubtitleMetadata(filepath.Base(sp))
 			out = append(out, MediaStream{
 				Codec:                  ext,
 				Type:                   "Subtitle",
-				Index:                  2 + i,
+				Index:                  idx,
+				IsDefault:              i == 0,
 				IsExternal:             true,
-				IsTextSubtitleStream:   true,
+				IsTextSubtitleStream:   isTextSubtitleCodec(ext),
 				SupportsExternalStream: true,
-				DisplayTitle:           filepath.Base(sp),
-				DeliveryUrl:            "", // 待字幕接口实现后填充
+				DeliveryMethod:         "External",
+				Language:               langCode,
+				DisplayLanguage:        displayLang,
+				Title:                  title,
+				DisplayTitle:           title,
+				DeliveryUrl:            deliveryURL,
 			})
 		}
 	}
 	return out
+}
+
+func isTextSubtitleCodec(ext string) bool {
+	switch strings.ToLower(ext) {
+	case "srt", "vtt", "ass", "ssa", "sub", "smi", "lrc":
+		return true
+	}
+	return false
+}
+
+func inferSubtitleMetadata(filename string) (langCode, displayLang, title string) {
+	lower := strings.ToLower(filename)
+	switch {
+	case strings.Contains(lower, ".chs") || strings.Contains(lower, ".sc") || strings.Contains(lower, "简体") || strings.Contains(lower, "zh-cn") || strings.Contains(lower, "zh-hans"):
+		return "chi", "简体中文", "简体中文 (" + filename + ")"
+	case strings.Contains(lower, ".cht") || strings.Contains(lower, ".tc") || strings.Contains(lower, "繁体") || strings.Contains(lower, "zh-tw") || strings.Contains(lower, "zh-hant"):
+		return "chi", "繁體中文", "繁體中文 (" + filename + ")"
+	case strings.Contains(lower, ".zh") || strings.Contains(lower, ".chi") || strings.Contains(lower, ".zho") || strings.Contains(lower, "中文"):
+		return "chi", "中文", "中文 (" + filename + ")"
+	case strings.Contains(lower, ".en") || strings.Contains(lower, ".eng"):
+		return "eng", "English", "English (" + filename + ")"
+	case strings.Contains(lower, ".ja") || strings.Contains(lower, ".jpn"):
+		return "jpn", "日本語", "日本語 (" + filename + ")"
+	case strings.Contains(lower, ".ko") || strings.Contains(lower, ".kor"):
+		return "kor", "한국어", "한국어 (" + filename + ")"
+	default:
+		return "und", "", filename
+	}
+}
+
+func normalizeLanguageTag(raw string) (code, display string) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "zh", "chi", "zho", "cmn", "zh-cn", "zh-hans":
+		return "chi", "中文"
+	case "en", "eng":
+		return "eng", "English"
+	case "ja", "jpn":
+		return "jpn", "日本語"
+	case "ko", "kor":
+		return "kor", "한국어"
+	case "fr", "fra", "fre":
+		return "fre", "Français"
+	case "de", "deu", "ger":
+		return "ger", "Deutsch"
+	case "es", "spa":
+		return "spa", "Español"
+	case "ru", "rus":
+		return "rus", "Русский"
+	case "":
+		return "", ""
+	default:
+		return s, s
+	}
+}
+
+func formatAudioDisplayTitle(title, displayLang, codec, layout string, channels int) string {
+	parts := make([]string, 0, 4)
+	if title != "" {
+		parts = append(parts, title)
+	} else if displayLang != "" {
+		parts = append(parts, displayLang)
+	}
+	parts = append(parts, strings.ToUpper(codec))
+	if layout != "" {
+		parts = append(parts, layout)
+	} else if channels > 0 {
+		parts = append(parts, fmt.Sprintf("%dch", channels))
+	}
+	return strings.Join(parts, " - ")
 }
 
 func displayVideoTitle(codec string, w, h int) string {
@@ -198,8 +435,6 @@ func splitPaths(raw string) []string {
 }
 
 // buildAbsoluteURL 结合当前请求上下文构造绝对 URL。
-// Infuse 客户端读取 DirectStreamUrl 时允许相对路径，但若用户配置了反代/端口，
-// 返回绝对 URL 更稳妥。
 func buildAbsoluteURL(c *gin.Context, p string) string {
 	scheme := "http"
 	if c.Request != nil && c.Request.TLS != nil {
@@ -212,15 +447,8 @@ func buildAbsoluteURL(c *gin.Context, p string) string {
 		host = c.Request.Host
 	}
 	if host == "" {
-		// 没有 Host 时退化成相对路径
 		return p
 	}
 	u := &url.URL{Scheme: scheme, Host: host, Path: p}
 	return u.String()
 }
-
-// parseRangeHeader（预留：用于将来给 Range 请求打点统计）。
-// 当前未使用，但保留给后续 metrics 模块调用。
-// func parseRangeHeader(r string) bool {
-// 	return r != "" && strings.HasPrefix(strings.ToLower(r), "bytes=")
-// }

@@ -22,7 +22,7 @@ func (h *Handler) SessionsHandler(c *gin.Context) {
 		return
 	}
 
-	authHdr := parseEmbyAuthHeader(c.GetHeader("X-Emby-Authorization"))
+	authHdr := extractAuthHeader(c)
 	sess := SessionInfo{
 		Id:                    newSessionID(userID, authHdr.DeviceId),
 		UserId:                h.idMap.ToEmbyID(userID),
@@ -83,7 +83,7 @@ func (h *Handler) recordProgress(c *gin.Context, isStop bool) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	uuid := h.idMap.Resolve(rpt.ItemId)
+	uuid := h.resolveID(rpt.ItemId)
 	if uuid == "" {
 		c.Status(http.StatusNoContent)
 		return
@@ -137,7 +137,7 @@ func (h *Handler) recordProgress(c *gin.Context, isStop bool) {
 
 func (h *Handler) PlayingGetStartHandler(c *gin.Context) {
 	userID := c.GetString("user_id")
-	uuid := h.idMap.Resolve(c.Param("itemId"))
+	uuid := h.resolveID(c.Param("itemId"))
 	if userID == "" || uuid == "" {
 		c.Status(http.StatusNoContent)
 		return
@@ -160,7 +160,7 @@ func (h *Handler) PlayingGetStartHandler(c *gin.Context) {
 
 func (h *Handler) PlayingGetProgressHandler(c *gin.Context) {
 	userID := c.GetString("user_id")
-	uuid := h.idMap.Resolve(c.Param("itemId"))
+	uuid := h.resolveID(c.Param("itemId"))
 	if userID == "" || uuid == "" {
 		c.Status(http.StatusNoContent)
 		return
@@ -198,7 +198,7 @@ func (h *Handler) PlayingGetProgressHandler(c *gin.Context) {
 
 func (h *Handler) PlayingGetStoppedHandler(c *gin.Context) {
 	userID := c.GetString("user_id")
-	uuid := h.idMap.Resolve(c.Param("itemId"))
+	uuid := h.resolveID(c.Param("itemId"))
 	if userID == "" || uuid == "" {
 		c.Status(http.StatusNoContent)
 		return

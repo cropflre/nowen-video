@@ -93,7 +93,7 @@ func (h *Handler) recordClientCapabilities(c *gin.Context, endpoint string) {
 	deviceID := c.GetString("emby_device_id")
 	client := c.GetString("emby_client")
 	if deviceID == "" || client == "" {
-		ah := parseEmbyAuthHeader(c.GetHeader("X-Emby-Authorization"))
+		ah := extractAuthHeader(c)
 		if deviceID == "" {
 			deviceID = ah.DeviceId
 		}
