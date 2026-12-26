@@ -2,7 +2,7 @@ import FamilyRatingEditor from '@/components/media/FamilyRatingEditor'
 import { episodeLabel } from '@/utils/viewing'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { adminApi, seriesApi, streamApi, userApi } from '@/api'
+import { adminApi, mediaApi, seriesApi, streamApi, userApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/components/Toast'
 import EditMetadataModal from '@/components/EditMetadataModal'
@@ -153,6 +153,7 @@ export default function SeriesDetailPage() {
   const [persons, setPersons] = useState<MediaPerson[]>([])
 
   const [scraping, setScraping] = useState(false)
+  const [matchingDanmaku, setMatchingDanmaku] = useState(false)
   const [showMatchModal, setShowMatchModal] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
@@ -405,6 +406,24 @@ export default function SeriesDetailPage() {
     setShowScrapeModeDialog(true)
   }
 
+  const handleBatchMatchDanmaku = async () => {
+    if (!id || matchingDanmaku) return
+    setMatchingDanmaku(true)
+    try {
+      const { data } = await mediaApi.batchMatchSeriesDanmaku(id, false)
+      const r = data.data
+      if (r) {
+        toast.success(`整季弹幕匹配完成：命中 ${r.matched} 集，跳过 ${r.skipped} 集，未命中 ${r.failed} 集`)
+      } else {
+        toast.success('整季弹幕匹配已完成')
+      }
+    } catch (err) {
+      toast.error(formatErrMsg(err, '整季弹幕匹配失败，请检查系统设置中的弹幕源配置'))
+    } finally {
+      setMatchingDanmaku(false)
+    }
+  }
+
   const handleScrapeWithMode = async (mode: ScrapeMode) => {
     if (!id) return
     setScraping(true)
@@ -536,6 +555,8 @@ export default function SeriesDetailPage() {
         onUnmatch={() => setShowUnmatchConfirm(true)}
         onDelete={() => setShowDeleteConfirm(true)}
         onShare={handleShare}
+        onBatchMatchDanmaku={() => void handleBatchMatchDanmaku()}
+        matchingDanmaku={matchingDanmaku}
       />
 
       {isAdmin && <div className="mx-auto w-full max-w-[var(--nv-content-max)] px-[var(--nv-page-gutter)] pt-5"><FamilyRatingEditor id={series.id} series tmdbRatingData={series.tmdb_rating_data} /></div>}

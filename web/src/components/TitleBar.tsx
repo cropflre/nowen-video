@@ -2,6 +2,9 @@
  * Nowen Video Desktop 2.0 自绘标题栏。
  *
  * 仅在 Tauri 桌面环境渲染；浏览器端直接返回 null。
+ * - 自动适配 macOS（左侧红/黄/绿交通灯控制按钮）与 Windows/Linux（右侧窗口按钮）；
+ * - 废弃 800ms 轮询，改用 resize 事件防抖同步最大化状态；
+ * - 提供快捷服务器切换入口。
  */
 import { useEffect, useState, useCallback, memo } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
@@ -12,30 +15,45 @@ import {
   Dismiss16Regular,
   Search20Regular,
 } from '@fluentui/react-icons'
+import { Server } from 'lucide-react'
 import { desktop } from '@/desktop/bridge'
 
 function TitleBarImpl() {
   const [maximized, setMaximized] = useState(false)
+  const [isMac, setIsMac] = useState(() =>
+    typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent),
+  )
   const [search, setSearch] = useState('')
   const navigate = useNavigate()
   const location = useLocation()
 
   useEffect(() => {
     let alive = true
+    void desktop.platformInfo().then((info) => {
+      if (alive && info?.os) setIsMac(info.os === 'macos')
+    })
+
+    let timer: number | null = null
     const sync = async () => {
       const isMax = await desktop.windowIsMaximized()
       if (alive) setMaximized(isMax)
     }
-    sync()
-    const id = window.setInterval(sync, 800)
+    void sync()
+
+    const handleResize = () => {
+      if (timer) window.clearTimeout(timer)
+      timer = window.setTimeout(() => void sync(), 150)
+    }
+    window.addEventListener('resize', handleResize)
     return () => {
       alive = false
-      clearInterval(id)
+      if (timer) window.clearTimeout(timer)
+      window.removeEventListener('resize', handleResize)
     }
   }, [])
 
   const onMinimize = useCallback(() => {
-    desktop.windowMinimize()
+    void desktop.windowMinimize()
   }, [])
 
   const onToggleMax = useCallback(async () => {
@@ -43,8 +61,16 @@ function TitleBarImpl() {
     setMaximized(next)
   }, [])
 
+  const onToggleFullscreen = useCallback(async () => {
+    await desktop.windowToggleFullscreen()
+  }, [])
+
   const onClose = useCallback(() => {
-    desktop.windowClose()
+    void desktop.windowClose()
+  }, [])
+
+  const onOpenServerPicker = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('nowen:open-server-picker'))
   }, [])
 
   const onSearchSubmit = useCallback(
@@ -70,7 +96,7 @@ function TitleBarImpl() {
         alignItems: 'center',
         flex: '0 0 auto',
         paddingLeft: 12,
-        paddingRight: 0,
+        paddingRight: isMac ? 12 : 0,
         background: 'transparent',
         borderBottom: '1px solid var(--nv-border-subtle)',
         position: 'relative',
@@ -78,6 +104,63 @@ function TitleBarImpl() {
         userSelect: 'none',
       }}
     >
+      {/* macOS 左侧交通灯按钮 */}
+      {isMac && (
+        <div
+          className="mr-3 flex items-center gap-2"
+          style={{ pointerEvents: 'auto' }}
+        >
+          <button
+            type="button"
+            aria-label="关闭"
+            title="关闭"
+            onClick={onClose}
+            style={{
+              width: 12,
+              height: 12,
+              borderRadius: '9999px',
+              background: '#ff5f57',
+              border: '1px solid rgba(0,0,0,0.16)',
+              cursor: 'pointer',
+            }}
+          />
+          <button
+            type="button"
+            aria-label="最小化"
+            title="最小化"
+            onClick={onMinimize}
+            style={{
+              width: 12,
+              height: 12,
+              borderRadius: '9999px',
+              background: '#febc2e',
+              border: '1px solid rgba(0,0,0,0.16)',
+              cursor: 'pointer',
+            }}
+          />
+          <button
+            type="button"
+            aria-label="全屏/缩放"
+            title="全屏"
+            onClick={(e) => {
+              if (e.altKey) {
+                void onToggleMax()
+              } else {
+                void onToggleFullscreen()
+              }
+            }}
+            style={{
+              width: 12,
+              height: 12,
+              borderRadius: '9999px',
+              background: '#28c840',
+              border: '1px solid rgba(0,0,0,0.16)',
+              cursor: 'pointer',
+            }}
+          />
+        </div>
+      )}
+
       <div
         data-tauri-drag-region
         style={{
@@ -143,15 +226,42 @@ function TitleBarImpl() {
 
       <div
         className="nv-titlebar-controls"
-        style={{ display: 'flex', flex: '0 0 auto', pointerEvents: 'auto' }}
+        style={{ display: 'flex', alignItems: 'center', flex: '0 0 auto', pointerEvents: 'auto' }}
       >
-        <TitleBarButton label="最小化" onClick={onMinimize} icon={<Subtract16Regular />} />
-        <TitleBarButton
-          label={maximized ? '还原' : '最大化'}
-          onClick={onToggleMax}
-          icon={maximized ? <SquareMultiple16Regular /> : <Square16Regular />}
-        />
-        <TitleBarButton label="关闭" onClick={onClose} icon={<Dismiss16Regular />} danger />
+        <button
+          type="button"
+          aria-label="切换服务器"
+          title="切换服务器"
+          onClick={onOpenServerPicker}
+          style={{
+            width: 32,
+            height: 28,
+            marginRight: isMac ? 0 : 4,
+            borderRadius: 6,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            border: 'none',
+            background: 'transparent',
+            color: 'var(--nv-text-secondary)',
+            cursor: 'pointer',
+          }}
+          className="hover:bg-[var(--nv-bg-hover)] hover:text-[var(--nv-text-primary)]"
+        >
+          <Server size={14} aria-hidden="true" />
+        </button>
+
+        {!isMac && (
+          <>
+            <TitleBarButton label="最小化" onClick={onMinimize} icon={<Subtract16Regular />} />
+            <TitleBarButton
+              label={maximized ? '还原' : '最大化'}
+              onClick={onToggleMax}
+              icon={maximized ? <SquareMultiple16Regular /> : <Square16Regular />}
+            />
+            <TitleBarButton label="关闭" onClick={onClose} icon={<Dismiss16Regular />} danger />
+          </>
+        )}
       </div>
     </div>
   )
@@ -166,11 +276,7 @@ interface TitleBarButtonProps {
 
 function TitleBarButton({ label, icon, onClick, danger }: TitleBarButtonProps) {
   const [hover, setHover] = useState(false)
-  const bg = hover
-    ? danger
-      ? '#e81123'
-      : 'var(--nv-bg-hover)'
-    : 'transparent'
+  const bg = hover ? (danger ? '#e81123' : 'var(--nv-bg-hover)') : 'transparent'
   const color = hover && danger ? '#ffffff' : 'var(--nv-text-secondary)'
 
   return (

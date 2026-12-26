@@ -26,24 +26,36 @@ pub struct ServerSettings {
     pub remote_url: String,
 }
 
-/// Desktop 2.0 不再暴露播放器引擎、外部 mpv 路径或 mpv CLI 参数。
-/// 原生 Player Core 是桌面端唯一播放器，设置只保留用户真正可理解的产品能力。
+/// Desktop 2.0 原生播放器产品级设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerSettings {
     #[serde(default = "default_true")]
     pub hardware_accel: bool,
+    /// 音频源码透传（AC3/DTS/TrueHD 等）。仅连接支持解码的 AV 功放时开启，
+    /// 默认关闭，避免普通音箱/耳机出现无声或爆音。
+    #[serde(default)]
+    pub audio_passthrough: bool,
+    /// 外部系统播放器偏好：auto / iina / vlc / mpv / quicktime。
+    #[serde(default = "default_external_player")]
+    pub external_player: String,
 }
 
 impl Default for PlayerSettings {
     fn default() -> Self {
         Self {
             hardware_accel: true,
+            audio_passthrough: false,
+            external_player: default_external_player(),
         }
     }
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_external_player() -> String {
+    "auto".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

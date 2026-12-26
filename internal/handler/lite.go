@@ -13,6 +13,9 @@ import (
 func NewLiteHandlers(services *service.Services, repos *repository.Repositories, cfg *config.Config, logger *zap.SugaredLogger) *Handlers {
 	danmakuSvc := service.NewDanmakuService(repos.Danmaku, repos.Media, logger)
 	danmakuSvc.SetCommentRepo(repos.Comment)
+	danmakuSvc.SetSettingRepo(repos.SystemSetting)
+	danmakuSvc.SetSeriesRepo(repos.Series)
+	danmakuSvc.SetConfig(cfg)
 	javHandler := NewJavHandler(
 		repos.DB(),
 		cfg,
@@ -62,7 +65,7 @@ func NewLiteHandlers(services *service.Services, repos *repository.Repositories,
 		WS:            &WSHandler{hub: services.WSHub, users: services.User, auth: services.Auth, db: repos.DB(), logger: logger},
 		Bookmark:      &BookmarkHandler{bookmarkService: services.Bookmark, logger: logger},
 		Comment:       &CommentHandler{commentService: service.NewCommentService(repos.Comment, repos.Media, logger), logger: logger},
-		Danmaku:       &DanmakuHandler{danmakuService: danmakuSvc, logger: logger},
+		Danmaku:       &DanmakuHandler{danmakuService: danmakuSvc, settingRepo: repos.SystemSetting, logger: logger},
 		Stats:         &StatsHandler{statsService: services.Stats, logger: logger},
 		ScrapeManager: &ScrapeManagerHandler{scrapeService: services.ScrapeManager, logger: logger},
 		FileManager:   &FileManagerHandler{fileService: services.FileManager, logger: logger},
@@ -87,6 +90,7 @@ func NewLiteHandlers(services *service.Services, repos *repository.Repositories,
 			streamService:     services.Stream,
 			logger:            logger,
 		},
-		Jav: javHandler,
+		Jav:      javHandler,
+		ErrorLog: NewErrorLogHandler(services.ErrorLog, cfg, logger),
 	}
 }

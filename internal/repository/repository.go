@@ -46,6 +46,8 @@ type Repositories struct {
 	LoginLog   *LoginLogRepo
 	AuditLog   *AuditLogRepo
 	InviteCode *InviteCodeRepo
+	// 全链路报错日志
+	ErrorLog *ErrorLogRepo
 	// 文件管理操作日志（持久化）
 	FileOpLog *FileOpLogRepo
 	// SmartRename 智能扫描重命名
@@ -104,6 +106,8 @@ func NewRepositories(db *gorm.DB) *Repositories {
 		LoginLog:   &LoginLogRepo{db: db},
 		AuditLog:   &AuditLogRepo{db: db},
 		InviteCode: &InviteCodeRepo{db: db},
+		// 全链路报错日志
+		ErrorLog: NewErrorLogRepo(db),
 		// 文件管理操作日志
 		FileOpLog: NewFileOpLogRepo(db),
 		// SmartRename 智能扫描重命名

@@ -6,6 +6,7 @@ import SessionVideoPlayer from './SessionVideoPlayer'
 import { streamApi, type PlaybackMethod, type PlaybackPlan } from '@/api/stream'
 import { usePlayerStore } from '@/stores/player'
 import { getMediaCapabilities, analyzeMediaError } from '@/utils/media-capabilities'
+import { addBreadcrumb, reportPlayerError } from '@/lib/errorReporter'
 
 export type BrowserPlaybackMode = 'direct' | 'remux' | 'smart_remux' | 'hls'
 
@@ -235,9 +236,26 @@ export default function AdaptiveWebVideoPlayer({
       if (operationRef.current !== operation) return
       transitionInFlightRef.current = false
       setTransitioning(false)
-      setTerminalError({ kind: failureKind, detail: from === 'direct'
+      const terminalDetail = from === 'direct'
         ? `${reason}；直接播放重试失败，未启动转码`
-        : `${reason}；网络重试失败` })
+        : `${reason}；网络重试失败`
+      reportPlayerError({
+        mediaId,
+        mediaTitle: title,
+        mode: from,
+        errorCode: timedOut ? 'PLAYBACK_BUFFER_TIMEOUT' : `MEDIA_ERR_${video.error?.code ?? failureKind.toUpperCase()}`,
+        title: `播放失败 (${from}): ${reason}`,
+        message: terminalDetail,
+        videoElement: video,
+        context: {
+          failure_kind: failureKind,
+          timed_out: timedOut,
+          analysis,
+          capabilities: caps,
+          position,
+        },
+      })
+      setTerminalError({ kind: failureKind, detail: terminalDetail })
       return
     }
 
@@ -256,10 +274,28 @@ export default function AdaptiveWebVideoPlayer({
       if (!planHasUsableSource(nextPlan)) throw new Error(`兼容播放方案 ${nextPlan.method} 没有可用地址或会话模板`)
 
       const transition = { from, to, reason }
+      addBreadcrumb('player', 'fallback', `播放模式降级 ${from} → ${to} (${reason})`, { media_id: mediaId }, 'warn')
       setActivePlan(nextPlan)
       onTransition?.(transition)
     } catch (cause) {
-      if (operationRef.current === operation) setTerminalError({ kind, detail: `${reason}；${errorMessage(cause)}` })
+      const fallbackDetail = `${reason}；${errorMessage(cause)}`
+      reportPlayerError({
+        mediaId,
+        mediaTitle: title,
+        mode: from,
+        errorCode: 'PLAYBACK_FALLBACK_FAILED',
+        title: `播放降级失败 (${from}): ${reason}`,
+        message: fallbackDetail,
+        videoElement: video,
+        context: {
+          failure_kind: kind,
+          timed_out: timedOut,
+          analysis,
+          capabilities: caps,
+          position,
+        },
+      })
+      if (operationRef.current === operation) setTerminalError({ kind, detail: fallbackDetail })
     } finally {
       if (operationRef.current === operation) {
         setTransitioning(false)

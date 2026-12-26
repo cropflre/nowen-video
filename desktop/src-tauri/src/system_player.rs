@@ -1,5 +1,8 @@
-//! Hand one temporary stream to the OS. Never accept a file path, arbitrary
-//! playlist contents, credentials or a command line from the WebView.
+//! Hand one temporary stream to an external OS player.
+//! Never accept a file path, arbitrary playlist contents, credentials or a command line from the WebView.
+
+use crate::AppState;
+use tauri::State;
 use url::Url;
 
 fn stream_url(raw: &str) -> Option<Url> {
@@ -24,15 +27,62 @@ fn stream_url(raw: &str) -> Option<Url> {
 }
 
 #[tauri::command]
-pub async fn open_system_player(url: String) -> bool {
+pub async fn open_system_player(state: State<'_, AppState>, url: String) -> Result<bool, String> {
     let Some(stream) = stream_url(&url) else {
-        return false;
+        return Ok(false);
     };
-    launch(stream).await.unwrap_or(false)
+    let preferred = state
+        .settings
+        .lock()
+        .map(|s| s.player.external_player.clone())
+        .unwrap_or_else(|_| "auto".to_string());
+    Ok(launch(stream, &preferred).await.unwrap_or(false))
 }
 
 #[cfg(target_os = "macos")]
-async fn launch(stream: Url) -> std::io::Result<bool> {
+fn resolve_macos_bundle(preferred: &str) -> &'static str {
+    let has_app = |app_name: &str| {
+        let sys = std::path::Path::new("/Applications").join(app_name);
+        if sys.exists() {
+            return true;
+        }
+        dirs::home_dir()
+            .map(|h| h.join("Applications").join(app_name).exists())
+            .unwrap_or(false)
+    };
+
+    match preferred.trim().to_ascii_lowercase().as_str() {
+        "iina" => "com.colliderli.iina",
+        "vlc" => "org.videolan.vlc",
+        "mpv" => "io.mpv",
+        "quicktime" => "com.apple.QuickTimePlayerX",
+        _ => {
+            // 自动优先选择支持 MKV/多音轨/字幕的主流 macOS 播放器，均未安装时回退 QuickTime。
+            if has_app("IINA.app") {
+                "com.colliderli.iina"
+            } else if has_app("VLC.app") {
+                "org.videolan.vlc"
+            } else if has_app("mpv.app") {
+                "io.mpv"
+            } else {
+                "com.apple.QuickTimePlayerX"
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn launch(stream: Url, preferred: &str) -> std::io::Result<bool> {
+    let bundle = resolve_macos_bundle(preferred);
+    let ok = tokio::process::Command::new("/usr/bin/open")
+        .args(["-b", bundle, stream.as_str()])
+        .status()
+        .await?
+        .success();
+    if ok || bundle == "com.apple.QuickTimePlayerX" {
+        return Ok(ok);
+    }
+    // 用户指定播放器不可用时回退 QuickTime
     Ok(tokio::process::Command::new("/usr/bin/open")
         .args(["-b", "com.apple.QuickTimePlayerX", stream.as_str()])
         .status()
@@ -41,7 +91,7 @@ async fn launch(stream: Url) -> std::io::Result<bool> {
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn launch(stream: Url) -> std::io::Result<bool> {
+async fn launch(stream: Url, _preferred: &str) -> std::io::Result<bool> {
     use std::io::Write;
     let mut file = tempfile::Builder::new()
         .prefix("nowen-")
@@ -56,7 +106,6 @@ async fn launch(stream: Url) -> std::io::Result<bool> {
         use windows::core::{w, PCWSTR};
         use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
         let name: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        // The generated path is NUL-terminated and valid for the duration of the call.
         let result = unsafe {
             ShellExecuteW(
                 None,

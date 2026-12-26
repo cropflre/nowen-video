@@ -42,17 +42,19 @@ func main() {
 	}
 	desktopRuntime := isDesktopRuntime()
 
-	logger := buildZapLogger(cfg)
+	logger, attachZapErrorLog := buildZapLogger(cfg)
 	defer logger.Sync()
 	sugar := logger.Sugar()
 
-	db := openDatabase(cfg, sugar)
+	db, attachGormErrorLog := openDatabase(cfg, sugar)
 	if err := model.AutoMigrateLite(db, cfg.AI.Enabled); err != nil {
 		sugar.Fatalf("数据库迁移失败: %v", err)
 	}
 
 	repos := repository.NewRepositories(db)
 	services := service.NewLiteServices(repos, cfg, sugar)
+	attachZapErrorLog(services.ErrorLog)
+	attachGormErrorLog(services.ErrorLog)
 	playbackSessions, err := service.NewPlaybackSessionServiceWithExecution(
 		repos.Media,
 		services.MediaExecution,
@@ -153,6 +155,9 @@ func main() {
 	if services.JavQueue != nil {
 		services.JavQueue.Stop()
 	}
+	if services.ErrorLog != nil {
+		services.ErrorLog.Close()
+	}
 
 	sugar.Info("nowen-video 已优雅关闭")
 }
@@ -187,7 +192,7 @@ func applyRuntimePortOverride(cfg *config.Config) error {
 	return nil
 }
 
-func buildZapLogger(cfg *config.Config) *zap.Logger {
+func buildZapLogger(cfg *config.Config) (*zap.Logger, func(*service.ErrorLogService)) {
 	var zapCfg zap.Config
 	if cfg != nil && cfg.App.Debug {
 		zapCfg = zap.NewDevelopmentConfig()
@@ -199,12 +204,20 @@ func buildZapLogger(cfg *config.Config) *zap.Logger {
 			zapCfg.Level = zap.NewAtomicLevelAt(lvl)
 		}
 	}
-	logger, err := zapCfg.Build()
+	var attach func(*service.ErrorLogService)
+	logger, err := zapCfg.Build(zap.WrapCore(func(core zapcore.Core) zapcore.Core {
+		wrapped, attachFn := service.NewErrorLogZapCore(core)
+		attach = attachFn
+		return wrapped
+	}))
 	if err != nil {
 		fallback, _ := zap.NewProduction()
-		return fallback
+		return fallback, func(*service.ErrorLogService) {}
 	}
-	return logger
+	if attach == nil {
+		attach = func(*service.ErrorLogService) {}
+	}
+	return logger, attach
 }
 
 func resolveGormLogLevel(level string) gormlogger.LogLevel {
@@ -218,13 +231,14 @@ func resolveGormLogLevel(level string) gormlogger.LogLevel {
 	}
 }
 
-func openDatabase(cfg *config.Config, logger *zap.SugaredLogger) *gorm.DB {
-	gormLog := gormlogger.New(log.Default(), gormlogger.Config{
+func openDatabase(cfg *config.Config, logger *zap.SugaredLogger) (*gorm.DB, func(*service.ErrorLogService)) {
+	baseGormLog := gormlogger.New(log.Default(), gormlogger.Config{
 		SlowThreshold:             200 * time.Millisecond,
 		LogLevel:                  resolveGormLogLevel(cfg.Logging.Level),
 		IgnoreRecordNotFoundError: true,
 		Colorful:                  false,
 	})
+	gormLog, attachGormErrorLog := service.NewGormErrorLogger(baseGormLog)
 	db, err := gorm.Open(sqlite.Open(cfg.GetDBDSN()), &gorm.Config{Logger: gormLog})
 	if err != nil {
 		logger.Fatalf("连接数据库失败: %v", err)
@@ -245,5 +259,5 @@ func openDatabase(cfg *config.Config, logger *zap.SugaredLogger) *gorm.DB {
 	if err := db.Exec("PRAGMA synchronous=NORMAL").Error; err != nil {
 		logger.Warnf("设置 synchronous=NORMAL 失败: %v", err)
 	}
-	return db
+	return db, attachGormErrorLog
 }

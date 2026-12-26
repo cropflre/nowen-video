@@ -31,7 +31,12 @@ func buildRouter(
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
-	r.Use(middleware.RequestLoggerWithLevel(gin.DefaultWriter, cfg.Logging.Level), gin.Recovery())
+	r.Use(
+		middleware.RequestID(),
+		middleware.RequestLoggerWithLevel(gin.DefaultWriter, cfg.Logging.Level),
+		middleware.ErrorRecovery(services.ErrorLog, logger),
+		middleware.ErrorCapture(services.ErrorLog),
+	)
 	corsOrigins := append([]string{
 		"tauri://localhost",
 		"http://tauri.localhost",
@@ -42,6 +47,7 @@ func buildRouter(
 	handler.InitRuntimeNetworkSettings(repos.SystemSetting, cfg)
 	r.Use(middleware.LANAccessGuard())
 	r.Use(middleware.CORS(corsOrigins...))
+	r.Use(middleware.DesktopRuntimeTokenGuard())
 	r.Use(middleware.Security())
 	r.Use(middleware.RateLimitWithConfig(middleware.RateLimitConfig{
 		MaxRequests:  600,
@@ -102,7 +108,7 @@ func buildRouter(
 	mediaAnalysisService.SetWSHub(services.WSHub)
 	mediaAnalysisHandler := handler.NewMediaAnalysisHandler(mediaAnalysisService, logger)
 
-	startMaintenanceJobs(repos)
+	startMaintenanceJobs(repos, services.ErrorLog)
 	registerPublicRoutes(r, cfg, handlers, profileRuntime, appVer, jwtMiddleware, jwtRefreshMiddleware, handler.ChildAccessGate(repos.DB()))
 	registerCoreAPI(r, cfg, services, handlers, playbackPlanHandler, playbackSessionHandler, mediaAnalysisHandler, mediaAnalysisService, repos, jwtMiddleware)
 	registerAdminAPI(r, cfg, handlers, taskCenterHandler, runtimeHistoryHandler, jwtMiddleware)
@@ -144,13 +150,19 @@ func buildRouter(
 	return r
 }
 
-func startMaintenanceJobs(repos *repository.Repositories) {
+func startMaintenanceJobs(repos *repository.Repositories, errorLogSvc *service.ErrorLogService) {
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		_ = repos.LoginLog.CleanOlderThan(90)
+		if errorLogSvc != nil {
+			errorLogSvc.RunMaintenance()
+		}
 		for range ticker.C {
 			_ = repos.LoginLog.CleanOlderThan(90)
+			if errorLogSvc != nil {
+				errorLogSvc.RunMaintenance()
+			}
 		}
 	}()
 }
@@ -178,6 +190,9 @@ func registerPublicRoutes(
 		c.JSON(http.StatusOK, gin.H{"data": manifest})
 	}
 	r.GET("/api/capabilities", writeCapabilities)
+	if handlers.ErrorLog != nil {
+		r.POST("/api/error-logs/report", middleware.RateLimit(120), handlers.ErrorLog.Report)
+	}
 
 	r.GET("/api/health", func(c *gin.Context) {
 		manifest := profileRuntime.Manifest(cfg)

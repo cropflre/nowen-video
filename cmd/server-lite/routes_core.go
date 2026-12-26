@@ -211,10 +211,19 @@ func registerCoreAPI(
 	api.POST("/media/:id/comments", guardByMediaID, handlers.Comment.Create)
 	api.DELETE("/comments/:id", handlers.Comment.Delete)
 
-	// 评论弹幕播放与实时发送（自动融合站内评论与扩展导入短评，自动忽略磁力链接评论）
+	// 评论弹幕播放、实时发送与多源外部弹幕匹配/绑定/XML 导入导出
 	if handlers.Danmaku != nil {
 		api.GET("/media/:id/danmaku", guardByMediaID, handlers.Danmaku.ListByMedia)
 		api.POST("/media/:id/danmaku", guardByMediaID, handlers.Danmaku.Create)
+		api.POST("/media/:id/danmaku/match", guardByMediaID, handlers.Danmaku.AutoMatch)
+		api.POST("/media/:id/danmaku/bind", guardByMediaID, handlers.Danmaku.Bind)
+		api.PATCH("/media/:id/danmaku/offset", guardByMediaID, handlers.Danmaku.UpdateOffset)
+		api.POST("/media/:id/danmaku/import-xml", guardByMediaID, handlers.Danmaku.ImportXML)
+		api.GET("/media/:id/danmaku/export-xml", guardByMediaID, handlers.Danmaku.ExportXML)
+		api.DELETE("/media/:id/danmaku/binding", guardByMediaID, handlers.Danmaku.Unbind)
+		api.GET("/danmaku/search", handlers.Danmaku.Search)
+		api.POST("/series/:id/danmaku/match", middleware.AdminOnly(), handlers.Danmaku.BatchMatchSeries)
+		api.POST("/danmaku/batch-match", middleware.AdminOnly(), handlers.Danmaku.BatchMatch)
 	}
 
 	api.POST("/stats/playback", handlers.Stats.RecordPlayback)

@@ -25,6 +25,7 @@ func AutoMigrateLite(db *gorm.DB, enableAI bool) error {
 		&Bookmark{},
 		&Comment{},
 		&DanmakuComment{},
+		&DanmakuBinding{},
 		&JavDanmakuRebuild{},
 		&ContentRating{},
 		&UserPermission{},
@@ -39,6 +40,7 @@ func AutoMigrateLite(db *gorm.DB, enableAI bool) error {
 		&RecommendCache{},
 		&MovieCollection{},
 		&SystemLog{},
+		&ErrorLog{},
 		&FileOperationLog{},
 
 		// Local Media Analysis 是 Lite 核心能力，不依赖 AI 配置。

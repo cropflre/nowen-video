@@ -349,5 +349,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "NOWEN_FETCH_BILIBILI_XML") {
+    (async () => {
+      const cid = String(message.cid || "").trim();
+      if (!/^\d+$/.test(cid)) {
+        sendResponse({ ok: false, error: "无效的 B站 cid" });
+        return;
+      }
+      const urls = [
+        `https://comment.bilibili.com/${cid}.xml`,
+        `https://api.bilibili.com/x/v1/dm/list.so?oid=${cid}`,
+      ];
+      let lastErr = "拉取 B站弹幕失败";
+      for (const u of urls) {
+        try {
+          const resp = await fetch(u, { credentials: "include" });
+          if (!resp.ok) {
+            lastErr = `B站返回 HTTP ${resp.status}`;
+            continue;
+          }
+          const xml = await resp.text();
+          if (xml && xml.includes("<d ")) {
+            const count = (xml.match(/<d\s+p=/g) || []).length;
+            sendResponse({ ok: true, xml, count });
+            return;
+          }
+        } catch (err) {
+          lastErr = err?.message || String(err);
+        }
+      }
+      sendResponse({ ok: false, error: lastErr });
+    })();
+    return true;
+  }
+
   return false;
 });

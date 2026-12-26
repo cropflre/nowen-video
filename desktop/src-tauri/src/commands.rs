@@ -3,12 +3,14 @@
 //! 对前端只暴露产品能力命名，不再暴露外部 mpv、播放内核决策、wid/hwnd 等实现细节。
 
 use crate::player::{self, PlayOptions, PlayerVideoInfo};
-use crate::settings::Settings;
+use crate::runtime::PendingLaunchEvents;
+use crate::settings::{ServerMode, Settings};
 use crate::sidecar::SidecarStatus;
 use crate::updater::{self, UpdateInfo};
 use crate::AppState;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, State};
+use url::Url;
 
 #[tauri::command]
 pub fn sidecar_status(state: State<AppState>) -> Result<SidecarStatus, String> {
@@ -18,13 +20,26 @@ pub fn sidecar_status(state: State<AppState>) -> Result<SidecarStatus, String> {
 
 #[tauri::command]
 pub async fn sidecar_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let latest_settings = state
+        .settings
+        .lock()
+        .map(|s| s.clone())
+        .map_err(|error| error.to_string())?;
     {
         let mut manager = state.sidecar.lock().map_err(|error| error.to_string())?;
+        manager.update_settings(latest_settings);
         manager.stop();
     }
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
     let mut manager = state.sidecar.lock().map_err(|error| error.to_string())?;
     manager.start(&app).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn sidecar_stop(state: State<AppState>) -> Result<(), String> {
+    let mut manager = state.sidecar.lock().map_err(|error| error.to_string())?;
+    manager.stop();
+    Ok(())
 }
 
 // ============ Desktop Player Core ============
@@ -48,7 +63,9 @@ pub async fn player_start(
         let _ = tx.send(res);
     })
     .map_err(|error| error.to_string())?;
-    let surface = rx.await.map_err(|_| "创建 Player Surface 被取消".to_string())??;
+    let surface = rx
+        .await
+        .map_err(|_| "创建 Player Surface 被取消".to_string())??;
 
     let sid = session_id.clone();
     tokio::task::spawn_blocking(move || {
@@ -75,6 +92,18 @@ pub async fn player_stop(app: AppHandle, session_id: String) -> Result<(), Strin
         let state = app.state::<AppState>();
         let mut player = state.player.lock().map_err(|error| error.to_string())?;
         player.stop(&session_id);
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn player_stop_all(app: AppHandle) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut player = state.player.lock().map_err(|error| error.to_string())?;
+        player.stop_all();
         Ok(())
     })
     .await
@@ -137,8 +166,38 @@ pub async fn player_set_property(
     .map_err(|error| error.to_string())?
 }
 
+/// 销毁 Player Surface。
+///
+/// 当指定 `session_id` 时，先停止该会话，并仅在没有任何其他活跃会话时才销毁 Surface，
+/// 彻底避免切集/换片时旧组件卸载竞态销毁新组件的 Surface。
+/// 返回 `true` 表示确实已销毁 Surface（无活跃播放），前端可安全恢复窗口毛玻璃特效。
 #[tauri::command]
-pub async fn player_destroy(app: AppHandle) -> Result<(), String> {
+pub async fn player_destroy(
+    app: AppHandle,
+    session_id: Option<String>,
+) -> Result<bool, String> {
+    let app_for_stop = app.clone();
+    let should_destroy = tokio::task::spawn_blocking(move || {
+        let state = app_for_stop.state::<AppState>();
+        let mut player = state.player.lock().map_err(|error| error.to_string())?;
+        match session_id {
+            Some(sid) => {
+                player.stop(&sid);
+                Ok::<bool, String>(!player.has_active_sessions())
+            }
+            None => {
+                player.stop_all();
+                Ok::<bool, String>(true)
+            }
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+
+    if !should_destroy {
+        return Ok(false);
+    }
+
     let (tx, rx) = tokio::sync::oneshot::channel();
     let app_for_main = app.clone();
     app.run_on_main_thread(move || {
@@ -146,13 +205,12 @@ pub async fn player_destroy(app: AppHandle) -> Result<(), String> {
         let _ = tx.send(res);
     })
     .map_err(|error| error.to_string())?;
-    rx.await.map_err(|_| "销毁 Player Surface 被取消".to_string())?
+    rx.await
+        .map_err(|_| "销毁 Player Surface 被取消".to_string())??;
+    Ok(true)
 }
 
 /// 单次读取 Player Core 当前缓存快照。
-///
-/// 正常播放状态由 `player-state` 事件推送；该命令仅用于启动 bootstrap、诊断和事件丢失兜底，
-/// 不应再被前端定时轮询。
 #[tauri::command]
 pub async fn player_video_info(
     app: AppHandle,
@@ -167,6 +225,21 @@ pub async fn player_video_info(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+// ============ 启动队列（文件关联 / Deep Link） ============
+
+#[tauri::command]
+pub fn take_pending_launch_events(state: State<AppState>) -> Result<PendingLaunchEvents, String> {
+    let mut pending = state
+        .pending_launch
+        .lock()
+        .map_err(|error| error.to_string())?;
+    let snapshot = PendingLaunchEvents {
+        open_files: std::mem::take(&mut pending.open_files),
+        deep_links: std::mem::take(&mut pending.deep_links),
+    };
+    Ok(snapshot)
 }
 
 // ============ 更新 ============
@@ -192,34 +265,96 @@ pub fn get_settings(state: State<AppState>) -> Result<Settings, String> {
 }
 
 #[tauri::command]
-pub fn save_settings(state: State<AppState>, new_settings: Settings) -> Result<(), String> {
+pub fn save_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    new_settings: Settings,
+) -> Result<(), String> {
     new_settings.save().map_err(|error| error.to_string())?;
-    let mut settings = state.settings.lock().map_err(|error| error.to_string())?;
-    *settings = new_settings;
+
+    let prev_mode = {
+        let mut settings = state.settings.lock().map_err(|error| error.to_string())?;
+        let old = settings.server.mode.clone();
+        *settings = new_settings.clone();
+        old
+    };
+
+    if let Ok(mut player) = state.player.lock() {
+        player.update_settings(new_settings.clone());
+    }
+
+    if let Ok(mut sidecar) = state.sidecar.lock() {
+        sidecar.update_settings(new_settings.clone());
+        // 服务器模式切换时自动启停本地 Sidecar，避免配了远程地址却仍空跑本地 Go 进程。
+        if new_settings.server.mode == ServerMode::Remote && sidecar.is_running() {
+            sidecar.stop();
+        } else if new_settings.server.mode == ServerMode::Embedded
+            && (prev_mode != ServerMode::Embedded || !sidecar.is_running())
+        {
+            if let Err(err) = sidecar.start(&app) {
+                log::warn!("切回内嵌模式后启动 Go Media Core 失败: {}", err);
+            }
+        }
+    }
+
     Ok(())
 }
 
 // ============ 系统 ============
 
+/// 严格校验外链 URL：只放行无控制字符的 http:// / https:// 地址，杜绝命令注入与任意本地协议执行。
+fn validate_external_http_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err("无效的外部链接".to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|_| "外部链接格式无效".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err("仅允许打开 http:// 或 https:// 外部链接".to_string());
+    }
+    Ok(parsed)
+}
+
 pub fn open_url_internal(url: &str) -> Result<(), String> {
+    let safe_url = validate_external_http_url(url)?;
+    let target = safe_url.as_str();
+
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/c", "start", "", url])
-            .spawn()
-            .map_err(|error| error.to_string())?;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+        // 使用 ShellExecuteW 直接打开已校验的 URL，彻底取代存在注入风险的 cmd /c start。
+        let wide: Vec<u16> = std::ffi::OsStr::new(target)
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let res = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                PCWSTR(wide.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if res.0 as isize <= 32 {
+            return Err("无法使用系统默认浏览器打开链接".to_string());
+        }
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
-            .arg(url)
+        std::process::Command::new("/usr/bin/open")
+            .arg(target)
             .spawn()
             .map_err(|error| error.to_string())?;
     }
     #[cfg(target_os = "linux")]
     {
         std::process::Command::new("xdg-open")
-            .arg(url)
+            .arg(target)
             .spawn()
             .map_err(|error| error.to_string())?;
     }
@@ -254,10 +389,19 @@ pub async fn pick_file(app: AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
 
     let (sender, receiver) = tokio::sync::oneshot::channel::<Option<String>>();
-    app.dialog().file().pick_file(move |path| {
-        let value = path.map(|path| path.to_string());
-        let _ = sender.send(value);
-    });
+    app.dialog()
+        .file()
+        .add_filter(
+            "视频文件",
+            &[
+                "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "ts", "m2ts", "mts", "rm",
+                "rmvb", "m4v",
+            ],
+        )
+        .pick_file(move |path| {
+            let value = path.map(|path| path.to_string());
+            let _ = sender.send(value);
+        });
 
     receiver.await.map_err(|error| error.to_string())
 }
@@ -319,6 +463,7 @@ pub fn window_set_fullscreen(app: AppHandle, fullscreen: bool) -> Result<bool, S
 
 #[tauri::command]
 pub fn window_hide_to_tray(app: AppHandle) -> Result<(), String> {
+    let _ = player::surface::sync_bounds(&app, 0, 0, 1, 1, false);
     app.get_webview_window("main")
         .ok_or_else(|| "主窗口不存在".to_string())?
         .hide()
@@ -357,44 +502,94 @@ pub fn window_close(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn window_set_effect(app: AppHandle, enabled: bool) -> Result<(), String> {
-    crate::vibrancy::set_main_window_effect(&app, enabled).map_err(|error| error.to_string())
+    crate::vibrancy::set_main_window_effect(&app, enabled)
 }
 
 #[tauri::command]
-pub fn window_pip_enter(app: AppHandle) -> Result<(), String> {
+pub fn window_pip_enter(app: AppHandle, state: State<AppState>) -> Result<(), String> {
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "主窗口不存在".to_string())?;
+
+    let mut pip = state.pip.lock().map_err(|error| error.to_string())?;
+    if pip.active {
+        return Ok(());
+    }
+
+    // 退出全屏以便缩小为画中画浮窗
+    if window.is_fullscreen().unwrap_or(false) {
+        let _ = window.set_fullscreen(false);
+    }
+
+    let scale = window.scale_factor().unwrap_or(1.0).max(1.0);
+    let was_maximized = window.is_maximized().unwrap_or(false);
+    let was_on_top = window.is_always_on_top().unwrap_or(false);
+    if was_maximized {
+        let _ = window.unmaximize();
+    }
+
+    let size = window
+        .inner_size()
+        .map_err(|error| error.to_string())?;
+    let pos = window
+        .outer_position()
+        .unwrap_or(PhysicalPosition::new(100, 100));
+
+    pip.prev_logical_width = (f64::from(size.width) / scale).max(1024.0);
+    pip.prev_logical_height = (f64::from(size.height) / scale).max(600.0);
+    pip.prev_x = pos.x;
+    pip.prev_y = pos.y;
+    pip.prev_maximized = was_maximized;
+    pip.prev_always_on_top = was_on_top;
+    pip.active = true;
+
+    // 临时放开最小尺寸限制，确保画中画小窗可缩至 480x270 逻辑像素（适配 1x/2x 高 DPI）。
+    let _ = window.set_min_size(Some(LogicalSize::new(320.0, 180.0)));
     window
         .set_always_on_top(true)
         .map_err(|error| error.to_string())?;
     window
-        .set_decorations(false)
+        .set_size(LogicalSize::new(480.0, 270.0))
         .map_err(|error| error.to_string())?;
-    window
-        .set_size(tauri::PhysicalSize::new(480, 270))
-        .map_err(|error| error.to_string())
+    Ok(())
 }
 
 #[tauri::command]
-pub fn window_pip_exit(app: AppHandle) -> Result<(), String> {
+pub fn window_pip_exit(app: AppHandle, state: State<AppState>) -> Result<(), String> {
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "主窗口不存在".to_string())?;
+
+    let snapshot = {
+        let mut pip = state.pip.lock().map_err(|error| error.to_string())?;
+        if !pip.active {
+            return Ok(());
+        }
+        pip.active = false;
+        pip.clone()
+    };
+
+    let _ = window.set_min_size(Some(LogicalSize::new(1024.0, 600.0)));
     window
-        .set_always_on_top(false)
+        .set_always_on_top(snapshot.prev_always_on_top)
         .map_err(|error| error.to_string())?;
     window
-        .set_size(tauri::PhysicalSize::new(1400, 900))
-        .map_err(|error| error.to_string())
+        .set_size(LogicalSize::new(
+            snapshot.prev_logical_width.max(1024.0),
+            snapshot.prev_logical_height.max(600.0),
+        ))
+        .map_err(|error| error.to_string())?;
+    let _ = window.set_position(PhysicalPosition::new(snapshot.prev_x, snapshot.prev_y));
+    if snapshot.prev_maximized {
+        let _ = window.maximize();
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn window_pip_is_active(app: AppHandle) -> Result<bool, String> {
-    app.get_webview_window("main")
-        .ok_or_else(|| "主窗口不存在".to_string())?
-        .is_always_on_top()
-        .map_err(|error| error.to_string())
+pub fn window_pip_is_active(state: State<AppState>) -> Result<bool, String> {
+    let pip = state.pip.lock().map_err(|error| error.to_string())?;
+    Ok(pip.active)
 }
 
 #[tauri::command]
@@ -403,4 +598,19 @@ pub fn window_set_always_on_top(app: AppHandle, enabled: bool) -> Result<(), Str
         .ok_or_else(|| "主窗口不存在".to_string())?
         .set_always_on_top(enabled)
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_external_http_url;
+
+    #[test]
+    fn rejects_non_http_and_injected_urls() {
+        assert!(validate_external_http_url("https://github.com/cropflre/nowen-video").is_ok());
+        assert!(validate_external_http_url("http://127.0.0.1:8080/play/1").is_ok());
+        assert!(validate_external_http_url("file:///etc/passwd").is_err());
+        assert!(validate_external_http_url("javascript:alert(1)").is_err());
+        assert!(validate_external_http_url("https://example.com\ncalc.exe").is_err());
+        assert!(validate_external_http_url("").is_err());
+    }
 }

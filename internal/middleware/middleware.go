@@ -30,8 +30,9 @@ func CORS(allowedOrigins ...string) gin.HandlerFunc {
 		// 判断是否允许该 Origin
 		if origin != "" && (allowAll || originSet[origin]) {
 			c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
-			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-			c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-ID, X-Client-Version, X-Client-Platform, X-Nowen-Desktop-Token")
+			c.Writer.Header().Set("Access-Control-Expose-Headers", "X-Request-ID")
 			c.Writer.Header().Set("Access-Control-Max-Age", "86400")
 			c.Writer.Header().Set("Vary", "Origin")
 		}

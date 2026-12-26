@@ -28,8 +28,8 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetModuleHandleW, 
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
     RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage, CS_OWNDC, MSG, PM_REMOVE, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_SHOWWINDOW, WINDOW_EX_STYLE,
-    WNDCLASSW, WM_ERASEBKGND, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_SHOWWINDOW, WINDOW_EX_STYLE, WNDCLASSW, WM_ERASEBKGND,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 const CLASS_NAME: windows::core::PCWSTR = w!("NowenVideoRenderSurface");
@@ -41,6 +41,12 @@ const RENDER_PARAM_API_TYPE: u32 = 1;
 const RENDER_PARAM_OPENGL_INIT_PARAMS: u32 = 2;
 const RENDER_PARAM_OPENGL_FBO: u32 = 3;
 const RENDER_PARAM_FLIP_Y: u32 = 4;
+
+// WGL_ARB_create_context 常量
+const WGL_CONTEXT_MAJOR_VERSION_ARB: i32 = 0x2091;
+const WGL_CONTEXT_MINOR_VERSION_ARB: i32 = 0x2092;
+const WGL_CONTEXT_PROFILE_MASK_ARB: i32 = 0x9126;
+const WGL_CONTEXT_CORE_PROFILE_BIT_ARB: i32 = 0x0000_0001;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct SurfaceLayout {
@@ -287,21 +293,22 @@ fn apply_layout(app: &AppHandle, layout: SurfaceLayout) -> Result<()> {
         .inner_position()
         .context("获取主窗口客户区屏幕坐标失败")?;
     let minimized = main.is_minimized().unwrap_or(false);
+    let main_visible = main.is_visible().unwrap_or(true);
 
     let bounds = SurfaceBounds {
         x: origin.x + layout.x,
         y: origin.y + layout.y,
         width: layout.width,
         height: layout.height,
-        visible: layout.visible && !minimized,
+        visible: layout.visible && !minimized && main_visible,
     };
 
     let slot = surface_slot()
         .lock()
         .map_err(|_| anyhow!("Player Surface 状态锁已损坏"))?;
-    let surface = slot
-        .as_ref()
-        .ok_or_else(|| anyhow!("Windows Player Surface 尚未创建"))?;
+    let Some(surface) = slot.as_ref() else {
+        return Ok(());
+    };
     surface.send(SurfaceCommand::SetBounds(bounds))
 }
 
@@ -319,12 +326,59 @@ pub fn destroy(_app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
+fn is_valid_wgl_proc(ptr: *mut c_void) -> bool {
+    let addr = ptr as usize;
+    addr != 0 && addr != 1 && addr != 2 && addr != 3 && addr != usize::MAX
+}
+
+unsafe fn try_upgrade_wgl_context(
+    hdc: windows::Win32::Graphics::Gdi::HDC,
+    legacy: HGLRC,
+) -> HGLRC {
+    type WglCreateContextAttribsArb = unsafe extern "system" fn(
+        windows::Win32::Graphics::Gdi::HDC,
+        HGLRC,
+        *const i32,
+    ) -> HGLRC;
+
+    let proc = wglGetProcAddress(PCSTR(b"wglCreateContextAttribsARB\0".as_ptr()))
+        .map(|f| f as *const () as *mut c_void)
+        .unwrap_or(null_mut());
+    if !is_valid_wgl_proc(proc) {
+        return legacy;
+    }
+    let create_attribs: WglCreateContextAttribsArb = std::mem::transmute(proc);
+    for &(major, minor) in &[(4, 5), (3, 3)] {
+        let attribs = [
+            WGL_CONTEXT_MAJOR_VERSION_ARB,
+            major,
+            WGL_CONTEXT_MINOR_VERSION_ARB,
+            minor,
+            WGL_CONTEXT_PROFILE_MASK_ARB,
+            WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
+            0,
+        ];
+        let modern = create_attribs(hdc, HGLRC(null_mut()), attribs.as_ptr());
+        if !modern.0.is_null() {
+            if wglMakeCurrent(hdc, modern).is_ok() {
+                let _ = wglDeleteContext(legacy);
+                log::info!("Windows Render Surface 已升级至 OpenGL {}.{} Core", major, minor);
+                return modern;
+            }
+            let _ = wglDeleteContext(modern);
+            let _ = wglMakeCurrent(hdc, legacy);
+        }
+    }
+    legacy
+}
+
 struct RenderThread {
     main_hwnd: HWND,
     hwnd: HWND,
     hdc: windows::Win32::Graphics::Gdi::HDC,
     glrc: HGLRC,
     bounds: SurfaceBounds,
+    force_redraw: bool,
     render_context: *mut mpv::mpv_render_context,
     callback_ctx: *mut c_void,
     wake: Arc<WakeState>,
@@ -386,8 +440,9 @@ impl RenderThread {
             }
             SetPixelFormat(hdc, pixel_format, &pfd).context("设置 OpenGL PixelFormat 失败")?;
 
-            let glrc = wglCreateContext(hdc).context("创建 WGL Context 失败")?;
-            wglMakeCurrent(hdc, glrc).context("激活 WGL Context 失败")?;
+            let legacy_glrc = wglCreateContext(hdc).context("创建 WGL Context 失败")?;
+            wglMakeCurrent(hdc, legacy_glrc).context("激活 WGL Context 失败")?;
+            let glrc = try_upgrade_wgl_context(hdc, legacy_glrc);
 
             Ok(Self {
                 main_hwnd,
@@ -395,6 +450,7 @@ impl RenderThread {
                 hdc,
                 glrc,
                 bounds: SurfaceBounds::default(),
+                force_redraw: false,
                 render_context: null_mut(),
                 callback_ctx: null_mut(),
                 wake,
@@ -410,8 +466,14 @@ impl RenderThread {
             while let Ok(command) = rx.try_recv() {
                 match command {
                     SurfaceCommand::SetBounds(bounds) => {
+                        let changed = self.bounds.width != bounds.width
+                            || self.bounds.height != bounds.height
+                            || self.bounds.visible != bounds.visible;
                         self.bounds = bounds;
                         self.apply_bounds();
+                        if changed && bounds.visible {
+                            self.force_redraw = true;
+                        }
                     }
                     SurfaceCommand::AttachRenderer { mpv_handle, reply } => {
                         let result = self.attach_renderer(mpv_handle as *mut mpv::mpv_handle);
@@ -432,7 +494,11 @@ impl RenderThread {
 
             self.pump_messages();
             let should_render = self.wake.take_pending();
-            if running && should_render && !self.render_context.is_null() && self.bounds.visible {
+            if running
+                && (should_render || self.force_redraw)
+                && !self.render_context.is_null()
+                && self.bounds.visible
+            {
                 if let Err(error) = self.render_frame() {
                     log::error!("Windows Player Render API 绘制失败: {}", error);
                 }
@@ -455,7 +521,7 @@ impl RenderThread {
                 return;
             }
 
-            // hWndInsertAfter=main：Surface 放在主窗口之后，透明 WebView/React 控件层
+            // hWndInsertAfter=main：Surface 放在主窗口正下方，透明 WebView/React 控件层
             // 保持在视频之上；坐标已在 Tauri 主线程换算为客户区的屏幕物理坐标。
             let _ = SetWindowPos(
                 self.hwnd,
@@ -466,7 +532,6 @@ impl RenderThread {
                 self.bounds.height.max(1) as i32,
                 SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
             );
-            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
     }
 
@@ -522,6 +587,7 @@ impl RenderThread {
             );
             self.render_context = context;
             self.callback_ctx = callback_ctx;
+            self.force_redraw = true;
             self.wake.wake();
         }
         Ok(())
@@ -541,10 +607,17 @@ impl RenderThread {
         }
     }
 
-    fn render_frame(&self) -> Result<()> {
+    fn render_frame(&mut self) -> Result<()> {
         if self.render_context.is_null() {
             return Ok(());
         }
+        let flags = unsafe { mpv::mpv_render_context_update(self.render_context) };
+        let has_frame = (flags & u64::from(mpv::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME)) != 0;
+        if !has_frame && !self.force_redraw {
+            return Ok(());
+        }
+        self.force_redraw = false;
+
         unsafe {
             wglMakeCurrent(self.hdc, self.glrc).context("激活渲染 WGL Context 失败")?;
             let mut fbo = mpv::mpv_opengl_fbo {
@@ -612,7 +685,10 @@ unsafe extern "C" fn gl_get_proc_address(_ctx: *mut c_void, name: *const c_char)
 
     unsafe {
         if let Some(proc) = wglGetProcAddress(PCSTR(name as *const u8)) {
-            return proc as *const () as *mut c_void;
+            let ptr = proc as *const () as *mut c_void;
+            if is_valid_wgl_proc(ptr) {
+                return ptr;
+            }
         }
         if let Ok(module) = GetModuleHandleA(PCSTR(b"opengl32.dll\0".as_ptr())) {
             if let Some(proc) = GetProcAddress(module, PCSTR(name as *const u8)) {

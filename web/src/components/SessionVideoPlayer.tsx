@@ -9,6 +9,7 @@ import { usePlaybackSessionSource } from '@/hooks/usePlaybackSessionSource'
 import { usePlayerStore } from '@/stores/player'
 import { clearPlaybackSessionRuntime, setPlaybackSessionRuntime } from '@/playback/sessionRuntime'
 import { shouldIgnorePlaybackShortcut, timelineKeyPosition } from '@/utils/playbackShortcuts'
+import { reportPlayerError } from '@/lib/errorReporter'
 
 interface SessionVideoPlayerProps {
   mediaId: string
@@ -57,6 +58,30 @@ export default function SessionVideoPlayer({
   const resumeAfterSeekRef = useRef(false)
   const playback = usePlaybackSessionSource({ enabled: true, mediaId, startPosition })
   const isSeeking = playback.loading && Boolean(playback.source)
+  const lastReportedSessionErrRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!playback.error) {
+      lastReportedSessionErrRef.current = null
+      return
+    }
+    if (lastReportedSessionErrRef.current === playback.error) return
+    lastReportedSessionErrRef.current = playback.error
+    reportPlayerError({
+      mediaId,
+      mediaTitle: title,
+      mode: 'hls_session',
+      errorCode: 'PLAYBACK_SESSION_ERROR',
+      title: '转码播放会话启动失败',
+      message: playback.error,
+      context: {
+        session_id: playback.sessionId,
+        generation_id: playback.generationId,
+        offset_seconds: playback.offsetSeconds,
+        is_strm: isStrm,
+      },
+    })
+  }, [playback.error, playback.sessionId, playback.generationId, playback.offsetSeconds, mediaId, title, isStrm])
 
   useEffect(() => {
     if (!playback.sessionId || playback.generationId <= 0) return

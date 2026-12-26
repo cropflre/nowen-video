@@ -19,8 +19,9 @@ import { episodeLabel, resumePosition } from '@/utils/viewing'
 import { isLowRemaining } from '@/utils/familyRating'
 import { Zap, Loader2, Cpu, Clapperboard, Clock } from 'lucide-react'
 import { detectWebCodecs, canUseWebCodecs, type WebCodecsCapability } from '@/utils/webcodecs'
-import { DesktopPlayer, useDesktop } from '@/desktop'
+import { DesktopPlayer, desktop as desktopBridge, useDesktop } from '@/desktop'
 import { getMediaCapabilities, type BrowserMediaCapability } from '@/utils/media-capabilities'
+import { reportPlayerError } from '@/lib/errorReporter'
 
 function playbackTitle(media: Media, locale: string) {
   return media.media_type === 'episode'
@@ -175,6 +176,14 @@ export default function PlayerPage() {
     const timeout = window.setTimeout(() => {
       cancelled = true
       progressRequest.abort()
+      reportPlayerError({
+        mediaId: id,
+        mode: systemPlayback ? 'system' : 'web',
+        errorCode: 'PLAYBACK_PREPARE_TIMEOUT',
+        title: '准备播放超过 30 秒超时',
+        message: '拉取媒体详情或播放计划超过 30 秒未响应',
+        context: { system_playback: systemPlayback, online: navigator.onLine },
+      })
       setLoadFailure({ kind: navigator.onLine ? 'timeout' : 'offline', detail: '准备播放超过 30 秒' })
       setLoadError(true)
       setLoading(false)
@@ -194,13 +203,22 @@ export default function PlayerPage() {
           .then((res) => { if (!cancelled) setNextEpisode(res.data.data || null) })
           .catch(() => {})
       }
-    }).catch((error: { response?: { status?: number } }) => {
+    }).catch((error: { response?: { status?: number }; message?: string }) => {
       if (cancelled) return
       const status = error?.response?.status
       const kind: PlaybackFailureKind = !navigator.onLine ? 'offline'
         : status === 401 || status === 403 || status === 404 ? 'unavailable'
           : status && status >= 500 ? 'source' : 'network'
-      setLoadFailure({ kind, detail: status ? `播放准备请求失败（HTTP ${status}）` : '无法读取播放信息' })
+      const detail = status ? `播放准备请求失败（HTTP ${status}）` : '无法读取播放信息'
+      reportPlayerError({
+        mediaId: id,
+        mode: systemPlayback ? 'system' : 'web',
+        errorCode: status ? `PLAYBACK_PREPARE_HTTP_${status}` : 'PLAYBACK_PREPARE_FAILED',
+        title: detail,
+        message: error?.message || detail,
+        context: { failure_kind: kind, http_status: status, system_playback: systemPlayback },
+      })
+      setLoadFailure({ kind, detail })
       setLoadError(true)
     }).finally(() => {
       window.clearTimeout(timeout)
@@ -216,6 +234,9 @@ export default function PlayerPage() {
       void mediaApi.detail(id).catch((error: { response?: { status?: number } }) => {
         if (disposed || ![403, 404].includes(error.response?.status || 0)) return
         document.querySelectorAll('video').forEach((video) => video.pause())
+        if (desktopBridge.isDesktop) {
+          void desktopBridge.playerStopAll()
+        }
         usePlayerStore.getState().setPlaying(false)
         setAccessRevoked(true)
         setLoadError(true)
@@ -424,7 +445,9 @@ export default function PlayerPage() {
       : 'var(--nv-player-accent)'
 
   return (
-    <div className="nv-player-page group/player relative h-full min-w-0 w-full overflow-hidden bg-[var(--nv-player-canvas)]">
+    <div
+      className={`nv-player-page group/player relative h-full min-w-0 w-full overflow-hidden ${useDesktopPlayer ? 'bg-transparent' : 'bg-[var(--nv-player-canvas)]'}`}
+    >
       {highlightMode && <div className="nv-player-runtime-status absolute z-50 flex flex-col items-end gap-2">
         {statusContent && (
           <div className="flex items-center gap-2 rounded-[var(--nv-player-radius-control)] border border-[var(--nv-player-border)] bg-[var(--nv-player-surface-soft)] px-3 py-1.5 text-xs shadow-[var(--nv-shadow-card)] backdrop-blur-md" style={{ color: statusColor }}>
@@ -460,6 +483,8 @@ export default function PlayerPage() {
         <DesktopPlayer
           key={id}
           mediaId={playInfo.is_strm ? undefined : id}
+          mediaYear={media.year}
+          mediaType={media.media_type}
           streamUrl={desktopSrc}
           initialVolume={prefs.mpvVolume}
           sessionId={`media-${id}`}
@@ -469,6 +494,8 @@ export default function PlayerPage() {
             sub_lang: preferredSubtitle === 'auto' || preferredSubtitle === 'off' ? undefined : preferredSubtitle,
           }}
           onBack={handleBack}
+          onNext={nextEpisode ? handleNext : undefined}
+          nextTitle={nextTitle}
           className="h-full w-full"
         />
       ) : mode === 'webcodecs' ? (

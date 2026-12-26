@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import {
+  Bug,
   Database,
   Download,
   FilePenLine,
+  Laptop,
   MonitorSmartphone,
   Palette,
   PlayCircle,
@@ -12,6 +14,7 @@ import {
   HardDrive,
   Info,
   Languages,
+  MessageSquareText,
   MonitorPlay,
   Rocket,
   SlidersHorizontal,
@@ -29,6 +32,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useTranslation } from '@/i18n'
 import { useServerProfileStore } from '@/stores/serverProfile'
 import { defaultPersonalSection, hasAccountSettings, type SettingsSectionId } from '@/stores/settingsModal'
+import { desktop, DesktopSettingsPanel } from '@/desktop'
 
 import NowenVideoAboutPanel from './NowenVideoAboutPanel'
 import MediaRenamePromptPanel from './MediaRenamePromptPanel'
@@ -50,6 +54,7 @@ const PERSONAL_SECTIONS: SettingsNavItem[] = [
   { id: 'viewing', labelKey: 'settings.viewing', icon: PlayCircle, accent: '#0d9488' },
   { id: 'appearance', labelKey: 'settings.appearance', icon: Palette, accent: '#9463ed' },
   { id: 'devices', labelKey: 'settings.devices', icon: MonitorSmartphone, accent: '#0284c7' },
+  ...(desktop.isDesktop ? [{ id: 'desktop' as const, labelKey: 'settings.desktop', icon: Laptop, accent: '#6366f1' }] : []),
 ]
 const availablePersonal = PERSONAL_SECTIONS.filter(({ id }) => hasAccountSettings || (id !== 'account' && id !== 'devices'))
 
@@ -60,11 +65,13 @@ const SYSTEM_SECTIONS: SettingsNavItem[] = [
   { id: 'playback', labelKey: 'admin.simple.playback', icon: MonitorPlay, accent: 'var(--color-playful-warm)' },
   { id: 'network', labelKey: 'admin.simple.network', icon: Wifi, accent: '#06b6d4' },
   { id: 'metadata', labelKey: 'admin.simple.metadataScraper', icon: Globe, accent: '#8b5cf6' },
+  { id: 'danmaku', labelKey: 'admin.simple.danmaku', icon: MessageSquareText, accent: '#ec4899' },
   { id: 'rename-prompt', labelKey: 'renamePrompt.title', icon: FilePenLine, accent: 'var(--color-primary)' },
   { id: 'jav', labelKey: 'admin.simple.javSources', icon: Database, accent: '#f43f5e' },
   { id: 'translate', labelKey: 'admin.simple.aiTranslate', icon: Languages, accent: '#f97316' },
   { id: 'ai', labelKey: 'admin.simple.aiSettings', icon: Sparkles, accent: '#10b981' },
   { id: 'diagnostics', labelKey: 'admin.simple.diagnostics', icon: Stethoscope, accent: '#0ea5e9' },
+  { id: 'error-logs', labelKey: 'admin.simple.errorLogs', icon: Bug, accent: '#ef4444' },
   { id: 'downloads', labelKey: 'about.downloads', icon: Download, accent: 'var(--color-accent)' },
   { id: 'ecosystem', labelKey: 'admin.simple.ecosystem', icon: Rocket, accent: 'var(--color-primary)' },
   { id: 'about', labelKey: 'admin.simple.about', icon: Info, accent: 'var(--color-accent)' },
@@ -262,6 +269,7 @@ export default function SettingsWorkspace({
                   <ViewingPreferences appearance={activeSection === 'appearance'} />
                 )}
                 {activeSection === 'devices' && <LoginDevices onPair={onClose} />}
+                {activeSection === 'desktop' && desktop.isDesktop && <DesktopSettingsPanel />}
               </div>
             )}
           </div>

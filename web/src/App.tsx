@@ -47,6 +47,7 @@ const LibrariesPage = lazyWithRetry(() => import('@/pages/LibrariesPage'))
 const LibraryPage = lazyWithRetry(() => import('@/pages/LibraryPage'))
 const MediaDetailPage = lazyWithRetry(() => import('@/pages/MediaDetailPage'))
 const PlayerPage = lazyWithRetry(() => import('@/pages/PlayerPage'))
+const LocalPlayerPage = lazyWithRetry(() => import('@/pages/LocalPlayerPage'))
 const SearchPage = lazyWithRetry(() => import('@/pages/SearchPage'))
 const AdminPage = lazyWithRetry(() => import('@/pages/AdminPage'))
 const SeriesDetailPage = lazyWithRetry(() => import('@/pages/SeriesDetailPage'))
@@ -170,6 +171,11 @@ export default function App() {
                   <Route path="/login" element={cloudflareMode ? <CloudflareLogin /> : demoMode ? <Navigate to="/" replace /> : <LoginPage />} />
                   <Route path="/pair" element={demoMode || cloudflareMode ? <Navigate to="/" replace /> : <DeviceApprovalRoute />} />
                   <Route path="/force-change-password" element={demoMode || cloudflareMode ? <Navigate to="/" replace /> : <ForceChangePasswordRoute />} />
+
+                  <Route
+                    path="/play/local"
+                    element={<LocalPlayerPage />}
+                  />
 
                   <Route
                     path="/play/:id"

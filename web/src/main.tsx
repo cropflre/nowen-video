@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client'
 import { LazyMotion, MotionConfig, domAnimation } from 'framer-motion'
 import App from './App'
 import FluentAppProvider from './components/FluentAppProvider'
+import GlobalErrorBoundary from './components/GlobalErrorBoundary'
+import { installGlobalErrorCapture, reportClientError } from './lib/errorReporter'
 import { initTheme } from './stores/theme'
 import { initI18n } from './i18n'
 import { installSubtitleTrackActivationGuard } from './utils/subtitleTrackActivation'
@@ -83,7 +85,17 @@ if (import.meta.env.MODE !== 'demo' && import.meta.env.MODE !== 'cloudflare' && 
 const CHUNK_RELOAD_AT_KEY = 'nowen-chunk-reload-at'
 
 // 构建或版本升级后，旧标签页引用过期分包时触发一次自动刷新以获取最新资源清单
-window.addEventListener('vite:preloadError', () => {
+window.addEventListener('vite:preloadError', (event) => {
+  const payload = (event as Event & { payload?: unknown }).payload
+  reportClientError({
+    source: 'frontend',
+    category: 'network',
+    level: 'warn',
+    error_code: 'VITE_PRELOAD_ERROR',
+    title: '前端分包资源加载失败（可能版本已更新）',
+    message: payload instanceof Error ? payload.message : String(payload || 'vite:preloadError'),
+    stack_trace: payload instanceof Error ? payload.stack || '' : '',
+  })
   try {
     const last = Number(sessionStorage.getItem(CHUNK_RELOAD_AT_KEY) || 0)
     if (Date.now() - last > 10_000) {
@@ -95,6 +107,7 @@ window.addEventListener('vite:preloadError', () => {
   }
 })
 
+installGlobalErrorCapture()
 installSubtitleTrackActivationGuard()
 
 initTheme()
@@ -105,7 +118,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
         <FluentAppProvider>
-          <App />
+          <GlobalErrorBoundary>
+            <App />
+          </GlobalErrorBoundary>
         </FluentAppProvider>
       </MotionConfig>
     </LazyMotion>

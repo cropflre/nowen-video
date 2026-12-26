@@ -2,8 +2,8 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core'
 import { desktop as platformDesktop } from '../platform/desktop/bridge'
 
 // Desktop 2.0 的正式平台实现位于 platform/desktop。
-// 本兼容入口只额外挂接 Media Compute Node V2 的无窗口稀疏抽帧能力，
-// 不恢复旧的 Web/mpv 双内核、外部 mpv 或播放器策略器。
+// 本兼容入口挂接 Media Compute Node V2 抽帧能力，并用串行生命周期队列保护
+// playerStart / playerStop / playerDestroy，彻底消除切集/换片时的并发竞态。
 export * from '../platform/desktop/bridge'
 
 export interface HighlightCaptureFrameRequest {
@@ -25,6 +25,17 @@ export interface MpvAvailability {
   embed_available: boolean
 }
 
+let lifecycleQueue: Promise<unknown> = Promise.resolve()
+
+function enqueueLifecycle<T>(task: () => Promise<T>): Promise<T> {
+  const next = lifecycleQueue.then(task, task)
+  lifecycleQueue = next.then(
+    () => undefined,
+    () => undefined,
+  )
+  return next
+}
+
 async function highlightCaptureFrame(
   request: HighlightCaptureFrameRequest,
 ): Promise<HighlightCaptureFrameResult | null> {
@@ -40,23 +51,31 @@ async function highlightCaptureFrame(
 export const desktop = {
   ...platformDesktop,
 
-  // Windows Render Surface 位于透明 Tauri WebView 下方。Mica/Acrylic 会继续占据
-  // 透明像素并遮住原生视频，因此原生播放生命周期内必须关闭窗口特效。
+  // Windows / macOS Render Surface 均位于透明 Tauri WebView 下方。
+  // Mica/Acrylic/Vibrancy 会占据透明像素并遮住原生视频，因此原生播放生命周期内必须关闭窗口特效。
   async playerStart(params: Parameters<typeof platformDesktop.playerStart>[0]) {
-    await platformDesktop.windowSetEffect(false)
-    const result = await platformDesktop.playerStart(params)
-    if (!result) {
-      await platformDesktop.windowSetEffect(true)
-    }
-    return result
+    return enqueueLifecycle(async () => {
+      await platformDesktop.windowSetEffect(false)
+      const result = await platformDesktop.playerStart(params)
+      if (!result) {
+        await platformDesktop.windowSetEffect(true)
+      }
+      return result
+    })
   },
 
-  async playerDestroy(): Promise<void> {
-    try {
-      await platformDesktop.playerDestroy()
-    } finally {
-      await platformDesktop.windowSetEffect(true)
-    }
+  async playerStop(sessionId: string): Promise<void> {
+    await enqueueLifecycle(() => platformDesktop.playerStop(sessionId))
+  },
+
+  async playerDestroy(sessionId?: string): Promise<boolean> {
+    return enqueueLifecycle(async () => {
+      const destroyed = await platformDesktop.playerDestroy(sessionId)
+      if (destroyed) {
+        await platformDesktop.windowSetEffect(true)
+      }
+      return destroyed
+    })
   },
 
   highlightCaptureFrame,

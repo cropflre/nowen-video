@@ -4,6 +4,9 @@
       "app",
       "dmg"
     ],
+    "resources": {
+      "resources/fonts/": "./resources/fonts/"
+    },
     "macOS": {
       "minimumSystemVersion": "12.0"
     }

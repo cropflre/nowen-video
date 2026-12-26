@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Heart, Link2, MoreHorizontal, Play, Share2, Trash2, Tv, Unlink } from 'lucide-react'
+import { Heart, Link2, MessageSquareText, MoreHorizontal, Play, Share2, Trash2, Tv, Unlink } from 'lucide-react'
 import type { Media, Series } from '@/types'
 import { streamApi } from '@/api'
 import { Button, Tag, buttonClassName } from '@/components/design-system'
@@ -19,6 +19,8 @@ interface SeriesHeroProps {
   onUnmatch: () => void
   onDelete: () => void
   onShare: () => void
+  onBatchMatchDanmaku?: () => void
+  matchingDanmaku?: boolean
 }
 
 export default function SeriesHero({
@@ -33,6 +35,8 @@ export default function SeriesHero({
   onUnmatch,
   onDelete,
   onShare,
+  onBatchMatchDanmaku,
+  matchingDanmaku = false,
 }: SeriesHeroProps) {
   const [imageLoaded, setImageLoaded] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -75,6 +79,13 @@ export default function SeriesHero({
         {isAdmin && (
           <>
             <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--nv-text-tertiary)]">剧集管理</div>
+            {onBatchMatchDanmaku && (
+              <MenuItem
+                icon={<MessageSquareText size={14} />}
+                label={matchingDanmaku ? '匹配弹幕中…' : '整季匹配弹幕'}
+                onClick={() => { if (!matchingDanmaku) closeAndRun(onBatchMatchDanmaku) }}
+              />
+            )}
             <MenuItem icon={<Link2 size={14} />} label="手动匹配剧集" onClick={() => closeAndRun(onManualMatch)} />
             <MenuItem icon={<Unlink size={14} />} label="解除匹配剧集" onClick={() => closeAndRun(onUnmatch)} />
             <MenuItem icon={<Trash2 size={14} />} label="删除剧集" onClick={() => closeAndRun(onDelete)} danger />

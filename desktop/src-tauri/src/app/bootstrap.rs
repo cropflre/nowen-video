@@ -1,14 +1,12 @@
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, LogicalSize, Manager};
 
-use crate::{file_assoc, runtime::AppState, settings, tray, updater, vibrancy};
+use crate::{file_assoc, player, runtime::AppState, settings, tray, updater, vibrancy};
 
 /// 完成 Desktop 2.0 应用级初始化。
-///
-/// main.rs 只负责组装 Tauri Builder；具体启动流程集中在这里，后续 Sidecar、
-/// Player Core、Updater 都可以独立演进，不再持续膨胀入口文件。
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
 
+    restore_window_size(&handle);
     vibrancy::apply_main_window_effect(&handle);
 
     #[cfg(target_os = "macos")]
@@ -32,6 +30,59 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     start_update_check(handle);
 
     Ok(())
+}
+
+/// 若启用了 `remember_size`，在启动阶段恢复上次记住的逻辑窗口尺寸。
+fn restore_window_size(handle: &tauri::AppHandle) {
+    let Some(window) = handle.get_webview_window("main") else {
+        return;
+    };
+    let state: tauri::State<AppState> = handle.state();
+    let window_cfg = match state.settings.lock() {
+        Ok(s) => s.window.clone(),
+        Err(_) => return,
+    };
+    if !window_cfg.remember_size {
+        return;
+    }
+    let width = f64::from(window_cfg.width.clamp(1024, 3840));
+    let height = f64::from(window_cfg.height.clamp(600, 2160));
+    if let Err(err) = window.set_size(LogicalSize::new(width, height)) {
+        log::warn!("恢复窗口尺寸失败: {}", err);
+    } else {
+        let _ = window.center();
+    }
+}
+
+/// 有序、幂等地释放所有 Desktop 运行时资源。
+///
+/// 顺序必须严格保证：
+/// 1. 先同步释放全部 Player Core 会话（触发 `detach_renderer()` 同步 ACK）；
+/// 2. 再销毁底层 Render Surface（关闭渲染线程与原生窗口）；
+/// 3. 最后终止内嵌 Go Media Core sidecar，防止留下孤儿进程。
+pub fn shutdown_runtime(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if !state.mark_shutting_down() {
+        return;
+    }
+
+    log::info!("开始有序释放 Desktop 运行时资源...");
+
+    if let Ok(mut mgr) = state.player.lock() {
+        mgr.stop_all();
+    }
+
+    if let Err(err) = player::surface::destroy(app) {
+        log::warn!("销毁 Player Surface 失败: {}", err);
+    }
+
+    if let Ok(mut sidecar) = state.sidecar.lock() {
+        sidecar.stop();
+    }
+
+    log::info!("Desktop 运行时资源释放完成");
 }
 
 fn configure_deep_link(handle: &tauri::AppHandle) {
@@ -60,7 +111,10 @@ fn start_sidecar(handle: tauri::AppHandle) {
         };
 
         if current_settings.server.mode != settings::ServerMode::Embedded {
-            log::info!("Desktop 使用远程服务器: {}", current_settings.server.remote_url);
+            log::info!(
+                "Desktop 使用远程服务器，跳过启动本地 Go Media Core: {}",
+                current_settings.server.remote_url
+            );
             return;
         }
 

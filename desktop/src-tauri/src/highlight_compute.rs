@@ -183,8 +183,8 @@ fn capture_frame_blocking(request: HighlightCaptureRequest) -> Result<HighlightC
     .map_err(|error| format!("初始化桌面 libmpv 抽帧器失败: {error:?}"))?;
 
     if !headers.is_empty() {
-        mpv.set_property("http-header-fields", headers.join("\r\n"))
-            .map_err(|error| format!("设置桌面媒体认证请求头失败: {error:?}"))?;
+        crate::player::set_string_list_property(&mpv, "http-header-fields", &headers)
+            .map_err(|error| format!("设置桌面媒体认证请求头失败: {error}"))?;
     }
 
     mpv.command("loadfile", &[parsed.as_str(), "replace"])

@@ -73,6 +73,8 @@ echo "产物: $OUT_PATH"
 
 cd "$PROJECT_ROOT"
 go build "${BUILD_ARGS[@]}"
+# 若 DEV_COPY 曾是指向 OUT_PATH 的符号链接，直接 cp 会因源目相同失败，先移除再复制。
+rm -f "$DEV_COPY"
 cp "$OUT_PATH" "$DEV_COPY"
 
 CONFIG_EXAMPLE="$PROJECT_ROOT/config.example.yaml"

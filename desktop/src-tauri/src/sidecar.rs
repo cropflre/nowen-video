@@ -1,8 +1,10 @@
 //! Go Media Core sidecar 生命周期管理。
 //!
-//! Desktop 2.0 不再占用固定端口。每次启动内嵌 Media Core 时选择一个
-//! 127.0.0.1 空闲端口，并通过 NOWEN_APP_PORT 传给官方 Go server runtime。
-//! 同时显式标记 NOWEN_DESKTOP_RUNTIME=1，使 Go 端只监听 loopback 且关闭 mDNS。
+//! Desktop 2.0 不再占用固定端口。每次启动内嵌 Media Core 时：
+//! 1. 在 `127.0.0.1` 分配动态空闲端口，通过 `NOWEN_APP_PORT` 传入；
+//! 2. 显式标记 `NOWEN_DESKTOP_RUNTIME=1`，使 Go 端仅监听 loopback 并关闭 mDNS；
+//! 3. 生成每次会话独立的随机 `NOWEN_DESKTOP_RUNTIME_TOKEN`，供受信任的 Tauri WebView
+//!    附带 `X-Nowen-Desktop-Token` 头访问本地 API，防止本机其他未授权进程滥用。
 
 use crate::settings::Settings;
 use anyhow::{anyhow, Context, Result};
@@ -18,6 +20,7 @@ pub struct SidecarManager {
     child: Option<Child>,
     started_at: Option<Instant>,
     runtime_port: u16,
+    runtime_token: Option<String>,
 }
 
 impl SidecarManager {
@@ -27,7 +30,12 @@ impl SidecarManager {
             child: None,
             started_at: None,
             runtime_port: 0,
+            runtime_token: None,
         }
+    }
+
+    pub fn update_settings(&mut self, settings: Settings) {
+        self.settings = settings;
     }
 
     pub fn is_running(&mut self) -> bool {
@@ -52,6 +60,7 @@ impl SidecarManager {
         }
 
         let port = reserve_runtime_port()?;
+        let runtime_token = generate_runtime_token();
         log::info!(
             "启动 Go Media Core: {}，监听 127.0.0.1:{}",
             bin_path.display(),
@@ -62,6 +71,7 @@ impl SidecarManager {
         command
             .env("NOWEN_APP_PORT", port.to_string())
             .env("NOWEN_DESKTOP_RUNTIME", "1")
+            .env("NOWEN_DESKTOP_RUNTIME_TOKEN", &runtime_token)
             // Desktop sidecar 的 stdout/stderr 不使用管道，避免无人消费管道导致日志量大时阻塞子进程。
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -81,6 +91,7 @@ impl SidecarManager {
         self.child = Some(child);
         self.started_at = Some(Instant::now());
         self.runtime_port = port;
+        self.runtime_token = Some(runtime_token);
         Ok(())
     }
 
@@ -92,6 +103,7 @@ impl SidecarManager {
         }
         self.started_at = None;
         self.runtime_port = 0;
+        self.runtime_token = None;
     }
 
     pub fn status(&mut self) -> SidecarStatus {
@@ -108,9 +120,15 @@ impl SidecarManager {
             port: self.runtime_port,
             mode: format!("{:?}", self.settings.server.mode).to_lowercase(),
             uptime_secs,
+            runtime_token: if running {
+                self.runtime_token.clone()
+            } else {
+                None
+            },
         }
     }
 
+    #[allow(dead_code)]
     pub async fn health_check(&self) -> bool {
         if self.runtime_port == 0 {
             return false;
@@ -135,6 +153,57 @@ pub struct SidecarStatus {
     pub port: u16,
     pub mode: String,
     pub uptime_secs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_token: Option<String>,
+}
+
+fn generate_runtime_token() -> String {
+    let mut bytes = [0u8; 32];
+    if !fill_os_random(&mut bytes) {
+        // 极端回退：混合纳秒时间戳与进程号
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let pid = std::process::id();
+        for chunk in bytes.chunks_mut(8).enumerate() {
+            let mut hasher = DefaultHasher::new();
+            nanos.hash(&mut hasher);
+            pid.hash(&mut hasher);
+            chunk.0.hash(&mut hasher);
+            let val = hasher.finish().to_le_bytes();
+            for (dst, src) in chunk.1.iter_mut().zip(val.iter()) {
+                *dst = *src;
+            }
+        }
+    }
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+#[cfg(unix)]
+fn fill_os_random(buf: &mut [u8]) -> bool {
+    use std::fs::File;
+    use std::io::Read;
+    File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(buf))
+        .is_ok()
+}
+
+#[cfg(windows)]
+fn fill_os_random(buf: &mut [u8]) -> bool {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn SystemFunction036(buffer: *mut u8, length: u32) -> u8;
+    }
+    unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len() as u32) != 0 }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn fill_os_random(_buf: &mut [u8]) -> bool {
+    false
 }
 
 fn reserve_runtime_port() -> Result<u16> {

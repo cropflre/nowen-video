@@ -1,6 +1,15 @@
 import axios, { AxiosError, AxiosRequestConfig } from 'axios'
 import { useAuthStore } from '@/stores/auth'
 import { desktop } from '@/platform/desktop/bridge'
+import {
+  addBreadcrumb,
+  generateClientId,
+  getClientPlatform,
+  reportApiError,
+  sanitizeUrlForLog,
+} from '@/lib/errorReporter'
+
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '0.1.0'
 
 let currentApiBaseURL = '/api'
 
@@ -52,6 +61,8 @@ const api = axios.create({
 type AuthRequestConfig = AxiosRequestConfig & {
   _retry?: boolean
   _authToken?: string | null
+  _requestId?: string
+  _startedAt?: number
 }
 
 api.interceptors.request.use(async (config) => {
@@ -64,6 +75,22 @@ api.interceptors.request.use(async (config) => {
   const token = useAuthStore.getState().token
   const authConfig = config as AuthRequestConfig
   authConfig._authToken = token
+  authConfig._startedAt = performance.now()
+  if (!authConfig._requestId) {
+    authConfig._requestId = generateClientId('req')
+  }
+  config.headers = config.headers || {}
+  config.headers['X-Request-ID'] = authConfig._requestId
+  config.headers['X-Client-Version'] = APP_VERSION
+  config.headers['X-Client-Platform'] = getClientPlatform()
+  if (desktop.isDesktop) {
+    const desktopToken = desktop.getCachedRuntimeToken() || await desktop.runtimeToken()
+    if (desktopToken) {
+      config.headers['X-Nowen-Desktop-Token'] = desktopToken
+    } else {
+      delete config.headers['X-Nowen-Desktop-Token']
+    }
+  }
   if (token && import.meta.env.MODE !== 'cloudflare') {
     config.headers.Authorization = `Bearer ${token}`
   } else if (config.headers) {
@@ -134,24 +161,78 @@ function doLogout(reason: string, expectedToken: string | null) {
 }
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const cfg = response.config as AuthRequestConfig | undefined
+    const method = (cfg?.method || 'GET').toUpperCase()
+    const rawUrl = cfg?.url || ''
+    if (rawUrl && !rawUrl.includes('/error-logs')) {
+      const latencyMs = cfg?._startedAt ? Math.round(performance.now() - cfg._startedAt) : 0
+      const reqId = (response.headers?.['x-request-id'] as string | undefined) || cfg?._requestId
+      addBreadcrumb('http', 'api', `${method} ${sanitizeUrlForLog(rawUrl)} → ${response.status} (${latencyMs}ms)`, reqId ? { request_id: reqId } : undefined)
+    }
+    return response
+  },
   async (error: AxiosError) => {
     const status = error.response?.status
     const url = error.config?.url || ''
     const isSafe = AUTH_SAFE_PATHS.some((path) => url.includes(path))
+    const cfg = error.config as AuthRequestConfig | undefined
+
+    const reportFailure = () => {
+      // 取消的请求（如页面切换 AbortController）不作为报错上报
+      if (axios.isCancel(error) || error.code === 'ERR_CANCELED') return
+      if (url.includes('/error-logs/report')) return
+      const latencyMs = cfg?._startedAt ? Math.round(performance.now() - cfg._startedAt) : 0
+      const headerReqId = (error.response?.headers as Record<string, string> | undefined)?.['x-request-id']
+      const requestId = headerReqId || cfg?._requestId
+      const respData = error.response?.data as Record<string, unknown> | string | undefined
+      let serverMsg = ''
+      let responseBody = ''
+      if (typeof respData === 'string') {
+        serverMsg = respData.slice(0, 300)
+        responseBody = respData
+      } else if (respData && typeof respData === 'object') {
+        serverMsg = String(respData.error || respData.message || '')
+        try {
+          responseBody = JSON.stringify(respData)
+        } catch {
+          /* ignore */
+        }
+      }
+      reportApiError({
+        method: (cfg?.method || 'GET').toUpperCase(),
+        url,
+        status,
+        latencyMs,
+        requestId,
+        errorCode: (typeof respData === 'object' && respData && typeof respData.code === 'string' ? respData.code : '') || error.code || (status ? `HTTP_${status}` : 'NETWORK_ERROR'),
+        message: serverMsg || error.message || '网络请求失败',
+        responseBody,
+        context: {
+          axios_code: error.code || '',
+          timeout_ms: cfg?.timeout,
+          online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        },
+      })
+      ;(error as AxiosError & { __nowenReported?: boolean }).__nowenReported = true
+    }
 
     if (status !== 401 || isSafe) {
+      reportFailure()
       return Promise.reject(error)
     }
 
-    const config = error.config as AuthRequestConfig | undefined
+    const config = cfg
     const failedToken = config?._authToken ?? null
     const currentToken = useAuthStore.getState().token
     const serverError = (error.response?.data as any)?.error || ''
     console.warn(`[auth] 401 on ${url}: ${serverError}`)
 
     if (config && currentToken && failedToken !== currentToken) {
-      if (config._retry) return Promise.reject(error)
+      if (config._retry) {
+        reportFailure()
+        return Promise.reject(error)
+      }
       config._retry = true
       config._authToken = currentToken
       config.headers = { ...(config.headers || {}), Authorization: `Bearer ${currentToken}` }
@@ -159,17 +240,20 @@ api.interceptors.response.use(
     }
 
     if (!config || config._retry) {
+      reportFailure()
       doLogout(serverError || '令牌无效', failedToken)
       return Promise.reject(error)
     }
 
     if (!currentToken) {
+      reportFailure()
       doLogout(serverError || '缺少登录凭证', failedToken)
       return Promise.reject(error)
     }
 
     const newToken = await refreshAccessToken(currentToken)
     if (!newToken) {
+      reportFailure()
       doLogout(serverError || '令牌刷新失败', currentToken)
       return Promise.reject(error)
     }

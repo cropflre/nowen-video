@@ -722,6 +722,124 @@ export interface DanmakuComment {
   created_at: string
 }
 
+export interface DanmakuBinding {
+  id: string
+  media_id: string
+  provider_id: string
+  provider_name: string
+  episode_id: string
+  anime_title: string
+  episode_title: string
+  offset_seconds: number
+  match_type: string
+  comment_count: number
+  last_synced_at: string
+  updated_at: string
+}
+
+export interface DanmakuListResponse {
+  data: DanmakuComment[]
+  total: number
+  raw_total?: number
+  binding?: DanmakuBinding | null
+  offset_seconds?: number
+  auto_matched?: boolean
+}
+
+export interface DanmakuSearchEpisode {
+  episode_id: string
+  episode_title: string
+  episode_num?: number
+}
+
+export interface DanmakuSearchAnime {
+  provider_id: string
+  provider_name: string
+  anime_id: string
+  anime_title: string
+  type?: string
+  episodes: DanmakuSearchEpisode[]
+}
+
+export interface DanmakuProviderView {
+  id: string
+  name: string
+  type: 'dandanplay_v2' | 'webhook' | string
+  base_url: string
+  app_id?: string
+  has_token: boolean
+  has_app_secret: boolean
+  enabled: boolean
+  priority: number
+  use_proxy: boolean
+  timeout_sec: number
+}
+
+export interface DanmakuProviderInput {
+  id?: string
+  name: string
+  type: 'dandanplay_v2' | 'webhook' | string
+  base_url: string
+  token?: string
+  clear_token?: boolean
+  app_id?: string
+  app_secret?: string
+  clear_app_secret?: boolean
+  enabled: boolean
+  priority: number
+  use_proxy: boolean
+  timeout_sec: number
+}
+
+export interface DanmakuSettingsView {
+  auto_match_on_play: boolean
+  auto_scan_sidecar: boolean
+  builtin_sources_enabled: boolean
+  review_danmaku_mode: 'always' | 'fallback' | 'off' | string
+  max_per_five_sec: number
+  max_comments: number
+  block_keywords: string[]
+  providers: DanmakuProviderView[]
+}
+
+export interface DanmakuSettingsUpdateRequest {
+  auto_match_on_play: boolean
+  auto_scan_sidecar: boolean
+  builtin_sources_enabled: boolean
+  review_danmaku_mode: 'always' | 'fallback' | 'off' | string
+  max_per_five_sec: number
+  max_comments: number
+  block_keywords: string[]
+  providers: DanmakuProviderInput[]
+}
+
+export interface DanmakuBatchItemResult {
+  media_id: string
+  title: string
+  season_num?: number
+  episode_num?: number
+  status: 'matched' | 'skipped' | 'failed'
+  provider_name?: string
+  match_type?: string
+  comment_count: number
+  error?: string
+}
+
+export interface DanmakuBatchResult {
+  total: number
+  matched: number
+  skipped: number
+  failed: number
+  items: DanmakuBatchItemResult[]
+}
+
+export interface DanmakuProviderTestResult {
+  ok: boolean
+  latency_ms: number
+  message: string
+  target: string
+}
+
 // ==================== 定时任务（已下线） ====================
 // ScheduledTask / CreateScheduledTaskRequest 已移除，面向用户的定时任务调度不再提供。
 // 扫描 / 刮削 / 缓存清理请使用各业务页面的手动入口。

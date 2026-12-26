@@ -216,6 +216,7 @@ func NewLiteServices(repos *repository.Repositories, cfg *config.Config, logger 
 		JavCommit:           javCommit,
 		JavQueue:            javQueue,
 		JavCatalog:          javCatalog,
+		ErrorLog:            NewErrorLogService(repos.ErrorLog, repos.Media),
 	}
 
 	svcs.Series.SetMediaPersonRepo(repos.MediaPerson)

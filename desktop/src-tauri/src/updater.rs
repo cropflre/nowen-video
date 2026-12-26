@@ -5,6 +5,7 @@
 
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::AppHandle;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -68,12 +69,22 @@ pub async fn download_and_install(app: &AppHandle) -> Result<()> {
         .ok_or_else(|| anyhow!("没有可用的更新"))?;
 
     log::info!("开始下载 Desktop 更新 v{}", update.version);
+    let downloaded = AtomicU64::new(0);
     update
         .download_and_install(
-            |chunk_len, content_len| {
+            move |chunk_len, content_len| {
+                let total_downloaded =
+                    downloaded.fetch_add(chunk_len as u64, Ordering::Relaxed) + chunk_len as u64;
                 if let Some(total) = content_len {
-                    let percent = chunk_len as f64 / total as f64 * 100.0;
-                    log::debug!("更新下载进度: {:.1}%", percent);
+                    if total > 0 {
+                        let percent = (total_downloaded as f64 / total as f64 * 100.0).min(100.0);
+                        log::debug!(
+                            "更新下载进度: {:.1}% ({}/{})",
+                            percent,
+                            total_downloaded,
+                            total
+                        );
+                    }
                 }
             },
             || log::info!("Desktop 更新下载完成，准备安装"),

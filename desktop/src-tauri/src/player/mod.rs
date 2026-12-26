@@ -7,8 +7,8 @@
 //! handle 执行；事件泵使用 `mpv_create_client` 创建独立 client，专门消费
 //! `observe_property` / `mpv_wait_event`，避免事件队列与同步控制互相干扰。
 //!
-//! Windows 使用 `vo=libmpv` + app-owned OpenGL Surface + libmpv Render API；
-//! HWND/WGL/Render Context 全部封装在 `player/surface/windows.rs`，不进入 IPC/React。
+//! Windows 与 macOS 统一使用 `vo=libmpv` + app-owned OpenGL Surface + libmpv Render API；
+//! 原生窗口/GL/Render Context 封装在 `player/surface/{windows,macos}.rs`，不进入 IPC/React。
 //!
 //! 轨道和章节列表不参与高频状态事件。它们通过 mpv 的标量子属性按需读取，
 //! 只在文件加载、轨道变化、章节变化以及用户主动切换时刷新。
@@ -20,20 +20,37 @@ use anyhow::{anyhow, Result};
 use std::collections::HashMap;
 
 pub struct PlayerManager {
+    settings: Settings,
     #[cfg(feature = "embed-mpv")]
     sessions: HashMap<String, native::NativePlayer>,
 }
 
 impl PlayerManager {
-    pub fn new(_settings: Settings) -> Self {
+    pub fn new(settings: Settings) -> Self {
         Self {
+            settings,
             #[cfg(feature = "embed-mpv")]
             sessions: HashMap::new(),
         }
     }
 
+    pub fn update_settings(&mut self, settings: Settings) {
+        self.settings = settings;
+    }
+
     pub fn is_available(&self) -> bool {
         cfg!(feature = "embed-mpv")
+    }
+
+    pub fn has_active_sessions(&self) -> bool {
+        #[cfg(feature = "embed-mpv")]
+        {
+            !self.sessions.is_empty()
+        }
+        #[cfg(not(feature = "embed-mpv"))]
+        {
+            false
+        }
     }
 
     pub fn stop(&mut self, session_id: &str) {
@@ -62,18 +79,15 @@ impl PlayerManager {
         surface: surface::PlayerSurface,
         options: PlayOptions,
     ) -> Result<()> {
-        // Windows 首发只有一个 app-owned Render Surface，一个 Surface 同时只绑定一个
-        // mpv_render_context；切换媒体时先完整释放旧会话。
-        #[cfg(target_os = "windows")]
+        // 统一释放旧会话，避免切换媒体时多会话叠加声音或竞争同一个 Render Surface。
         self.stop_all();
-        #[cfg(not(target_os = "windows"))]
-        self.stop(session_id);
 
         let player = native::NativePlayer::new(
             app.clone(),
             session_id,
             surface,
             &options,
+            &self.settings,
         )?;
         player.load(url)?;
         self.sessions.insert(session_id.to_string(), player);
@@ -207,11 +221,16 @@ pub struct PlayerVideoInfo {
     pub paused: bool,
     pub volume: f64,
     pub mute: bool,
+    pub speed: f64,
 }
+
+#[cfg(feature = "embed-mpv")]
+pub(crate) use native::set_string_list_property;
 
 #[cfg(feature = "embed-mpv")]
 mod native {
     use super::{surface, PlayOptions, PlayerChapter, PlayerMediaInfo, PlayerTrack};
+    use crate::settings::Settings;
     use anyhow::{anyhow, Result};
     use libmpv2::Mpv;
     use libmpv2_sys as sys;
@@ -243,6 +262,7 @@ mod native {
     const OBS_CHAPTER_SELECTION: u64 = 16;
     const OBS_TRACK_LIST: u64 = 17;
     const OBS_CHAPTER_LIST: u64 = 18;
+    const OBS_SPEED: u64 = 19;
 
     fn map_err<T>(
         result: std::result::Result<T, libmpv2::Error>,
@@ -251,12 +271,56 @@ mod native {
         result.map_err(|error| anyhow!("{}: {:?}", message, error))
     }
 
+    /// 使用 libmpv 原生 `MPV_FORMAT_NODE_ARRAY` 设置字符串列表属性（例如 `http-header-fields`），
+    /// 避免逗号或换行转义问题。
+    pub(crate) fn set_string_list_property(mpv: &Mpv, name: &str, items: &[String]) -> Result<()> {
+        let prop_name = CString::new(name).map_err(|e| anyhow!("无效属性名 {}: {}", name, e))?;
+        let c_items: Vec<CString> = items
+            .iter()
+            .filter_map(|item| CString::new(item.as_str()).ok())
+            .collect();
+        let mut nodes: Vec<sys::mpv_node> = c_items
+            .iter()
+            .map(|c| sys::mpv_node {
+                u: sys::mpv_node__bindgen_ty_1 {
+                    string: c.as_ptr() as *mut c_char,
+                },
+                format: sys::mpv_format_MPV_FORMAT_STRING,
+            })
+            .collect();
+        let mut list = sys::mpv_node_list {
+            num: nodes.len() as std::os::raw::c_int,
+            values: if nodes.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                nodes.as_mut_ptr()
+            },
+            keys: std::ptr::null_mut(),
+        };
+        let mut root = sys::mpv_node {
+            u: sys::mpv_node__bindgen_ty_1 { list: &mut list },
+            format: sys::mpv_format_MPV_FORMAT_NODE_ARRAY,
+        };
+        let rc = unsafe {
+            sys::mpv_set_property(
+                mpv.ctx.as_ptr(),
+                prop_name.as_ptr(),
+                sys::mpv_format_MPV_FORMAT_NODE,
+                &mut root as *mut _ as *mut c_void,
+            )
+        };
+        if rc < 0 {
+            return Err(anyhow!("设置列表属性 {} 失败，错误码 {}", name, rc));
+        }
+        Ok(())
+    }
+
     pub struct NativePlayer {
         mpv: Mpv,
         state: Arc<RwLock<NativeState>>,
         stop_events: Arc<AtomicBool>,
         event_thread: Option<JoinHandle<()>>,
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         surface: surface::PlayerSurface,
     }
 
@@ -266,8 +330,9 @@ mod native {
             session_id: &str,
             surface: surface::PlayerSurface,
             options: &PlayOptions,
+            settings: &Settings,
         ) -> Result<Self> {
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             let mpv = map_err(
                 Mpv::with_initializer(|init| {
                     // Render API 模式必须在 mpv_initialize 前选择 libmpv VO。
@@ -277,45 +342,48 @@ mod native {
                 "创建 libmpv Render API 实例失败",
             )?;
 
-            #[cfg(not(target_os = "windows"))]
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             let mpv = map_err(Mpv::new(), "创建 libmpv 实例失败")?;
 
-            #[cfg(not(target_os = "windows"))]
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             let _ = surface;
 
             mpv.set_property("keep-open", "yes").ok();
             mpv.set_property("osd-bar", "no").ok();
             mpv.set_property("osd-level", "0").ok();
-            #[cfg(target_os = "windows")]
             mpv.set_property("osc", "no").ok();
-            #[cfg(not(target_os = "windows"))]
-            {
-                mpv.set_property("osc", "no").ok();
-                mpv.set_property("border", "no").ok();
-                mpv.set_property("title", "Nowen Video Player").ok();
-            }
             mpv.set_property("idle", "yes").ok();
             mpv.set_property("msg-level", "all=warn").ok();
+            mpv.set_property("background-color", "#000000").ok();
 
-            #[cfg(target_os = "windows")]
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             {
-                // Render API 使用 OpenGL 输出；硬解保持 copy 模式以避免把 D3D11 纹理共享
-                // 复杂度带进第一版 Render Surface，后续可基于验证结果升级零拷贝路径。
-                mpv.set_property("hwdec", "d3d11va-copy").ok();
-            }
-
-            #[cfg(not(target_os = "windows"))]
-            {
+                mpv.set_property("border", "no").ok();
+                mpv.set_property("title", "Nowen Video Player").ok();
                 mpv.set_property("vo", "gpu-next").ok();
-                mpv.set_property("hwdec", "auto-safe").ok();
                 mpv.set_property("force-window", "yes").ok();
                 mpv.set_property("auto-window-resize", "no").ok();
                 mpv.set_property("keepaspect-window", "no").ok();
-                mpv.set_property("background-color", "#000000").ok();
-                mpv.set_property("border-background", "color").ok();
-                mpv.set_property("input-default-bindings", "yes").ok();
-                mpv.set_property("input-vo-keyboard", "yes").ok();
             }
+
+            // 按桌面端设置控制硬件解码，不再硬编码忽略用户配置。
+            let hwdec_value = if settings.player.hardware_accel {
+                #[cfg(target_os = "windows")]
+                {
+                    "d3d11va-copy"
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    "videotoolbox-copy"
+                }
+                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                {
+                    "auto-safe"
+                }
+            } else {
+                "no"
+            };
+            mpv.set_property("hwdec", hwdec_value).ok();
 
             mpv.set_property("target-colorspace-hint", "yes").ok();
             mpv.set_property("tone-mapping", "bt.2446a").ok();
@@ -340,10 +408,17 @@ mod native {
             }
 
             mpv.set_property("audio-channels", "auto-safe").ok();
-            mpv.set_property("audio-spdif", "ac3,dts,eac3,truehd,dts-hd").ok();
+            if settings.player.audio_passthrough {
+                mpv.set_property("audio-spdif", "ac3,dts,eac3,truehd,dts-hd")
+                    .ok();
+            } else {
+                mpv.set_property("audio-spdif", "").ok();
+            }
 
             if let Some(start) = options.start_time {
-                mpv.set_property("start", format!("+{}", start)).ok();
+                if start.is_finite() && start > 0.0 {
+                    mpv.set_property("start", format!("+{:.3}", start)).ok();
+                }
             }
             if let Some(language) = &options.audio_lang {
                 mpv.set_property("alang", language.clone()).ok();
@@ -355,33 +430,42 @@ mod native {
                 mpv.set_property("user-agent", user_agent.clone()).ok();
             }
             if !options.http_headers.is_empty() {
-                let headers = options
+                let header_list: Vec<String> = options
                     .http_headers
                     .iter()
-                    .map(|(key, value)| format!("{}: {}", key, value))
-                    .collect::<Vec<_>>()
-                    .join("\r\n");
-                mpv.set_property("http-header-fields", headers).ok();
-            }
-            for subtitle in &options.subtitles {
-                let _ = mpv.command("sub-add", &[subtitle, "auto"]);
+                    .filter(|(k, v)| {
+                        !k.contains('\r')
+                            && !k.contains('\n')
+                            && !v.contains('\r')
+                            && !v.contains('\n')
+                    })
+                    .map(|(key, value)| format!("{}: {}", key.trim(), value.trim()))
+                    .collect();
+                if let Err(err) = set_string_list_property(&mpv, "http-header-fields", &header_list)
+                {
+                    log::warn!("设置 http-header-fields 失败: {}", err);
+                }
             }
 
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             surface.attach_renderer(mpv.ctx.as_ptr())?;
 
-            let state = Arc::new(RwLock::new(NativeState::default()));
+            let mut initial_state = NativeState::default();
+            initial_state.info.speed = 1.0;
+            let state = Arc::new(RwLock::new(initial_state));
             let stop_events = Arc::new(AtomicBool::new(false));
+            let pending_subtitles = options.subtitles.clone();
             let event_thread = match spawn_event_pump(
                 &mpv,
                 app,
                 session_id.to_string(),
                 Arc::clone(&state),
                 Arc::clone(&stop_events),
+                pending_subtitles,
             ) {
                 Ok(thread) => thread,
                 Err(error) => {
-                    #[cfg(target_os = "windows")]
+                    #[cfg(any(target_os = "windows", target_os = "macos"))]
                     surface.detach_renderer();
                     return Err(error);
                 }
@@ -392,7 +476,7 @@ mod native {
                 state,
                 stop_events,
                 event_thread: Some(event_thread),
-                #[cfg(target_os = "windows")]
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
                 surface,
             })
         }
@@ -414,8 +498,13 @@ mod native {
                 self.mpv.set_property(name, value.to_string()),
                 format!("设置播放器属性 {} 失败", name),
             );
-            if name == "keepaspect" || name == "panscan" {
-                log::info!("player set_property {}={} -> {:?}", name, value, res.as_ref().map(|_| "ok"));
+            if name == "keepaspect" || name == "panscan" || name == "speed" {
+                log::debug!(
+                    "player set_property {}={} -> {:?}",
+                    name,
+                    value,
+                    res.as_ref().map(|_| "ok")
+                );
             }
             res
         }
@@ -526,12 +615,12 @@ mod native {
             if let Some(thread) = self.event_thread.take() {
                 let _ = thread.join();
             }
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             self.surface.detach_renderer();
         }
     }
 
-    #[derive(Debug, Clone, serde::Serialize, Default)]
+    #[derive(Debug, Clone, serde::Serialize)]
     pub struct VideoInfo {
         pub width: u32,
         pub height: u32,
@@ -546,6 +635,28 @@ mod native {
         pub paused: bool,
         pub volume: f64,
         pub mute: bool,
+        pub speed: f64,
+    }
+
+    impl Default for VideoInfo {
+        fn default() -> Self {
+            Self {
+                width: 0,
+                height: 0,
+                codec: String::new(),
+                container: String::new(),
+                duration: 0.0,
+                position: 0.0,
+                pixel_format: String::new(),
+                primaries: String::new(),
+                gamma: String::new(),
+                hdr: String::new(),
+                paused: false,
+                volume: 80.0,
+                mute: false,
+                speed: 1.0,
+            }
+        }
     }
 
     #[derive(Debug, Default)]
@@ -559,6 +670,10 @@ mod native {
         session_id: String,
         event: String,
         state: VideoInfo,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        end_reason: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        end_error: Option<i32>,
     }
 
     fn spawn_event_pump(
@@ -567,6 +682,7 @@ mod native {
         session_id: String,
         state: Arc<RwLock<NativeState>>,
         stop: Arc<AtomicBool>,
+        pending_subtitles: Vec<String>,
     ) -> Result<JoinHandle<()>> {
         let client_name = CString::new("nowen_player_state").expect("固定 client 名称无 NUL");
         let client = unsafe { sys::mpv_create_client(mpv.ctx.as_ptr(), client_name.as_ptr()) };
@@ -580,7 +696,7 @@ mod native {
             .name(format!("player-events-{}", session_id))
             .spawn(move || {
                 let client = client_addr as *mut sys::mpv_handle;
-                run_event_pump(client, app, session_id, state, stop);
+                run_event_pump(client, app, session_id, state, stop, pending_subtitles);
                 unsafe { sys::mpv_destroy(client) };
             })
         {
@@ -592,12 +708,27 @@ mod native {
         }
     }
 
+    unsafe fn add_external_subtitle(client: *mut sys::mpv_handle, sub: &str) {
+        let Ok(cmd) = CString::new("sub-add") else {
+            return;
+        };
+        let Ok(path) = CString::new(sub) else {
+            return;
+        };
+        let Ok(flag) = CString::new("auto") else {
+            return;
+        };
+        let mut args = [cmd.as_ptr(), path.as_ptr(), flag.as_ptr(), std::ptr::null()];
+        let _ = sys::mpv_command_async(client, 0, args.as_mut_ptr());
+    }
+
     fn run_event_pump(
         client: *mut sys::mpv_handle,
         app: AppHandle,
         session_id: String,
         state: Arc<RwLock<NativeState>>,
         stop: Arc<AtomicBool>,
+        mut pending_subtitles: Vec<String>,
     ) {
         register_observations(client);
 
@@ -605,6 +736,8 @@ mod native {
         let mut last_emit = Instant::now() - emit_interval;
         let mut dirty = true;
         let mut event_kind = "state";
+        let mut end_reason: Option<String> = None;
+        let mut end_error: Option<i32> = None;
 
         while !stop.load(Ordering::Acquire) {
             let event_ptr = unsafe { sys::mpv_wait_event(client, 0.05) };
@@ -627,8 +760,18 @@ mod native {
                     }
                 }
                 sys::mpv_event_id_MPV_EVENT_FILE_LOADED => {
+                    // 文件加载完成后再注入 PlayOptions.subtitles，确保 sub-add 真正生效。
+                    if !pending_subtitles.is_empty() {
+                        for sub in pending_subtitles.drain(..) {
+                            unsafe { add_external_subtitle(client, &sub) };
+                        }
+                    }
                     dirty = true;
                     event_kind = "file-loaded";
+                }
+                sys::mpv_event_id_MPV_EVENT_VIDEO_RECONFIG => {
+                    dirty = true;
+                    event_kind = "video-reconfig";
                 }
                 sys::mpv_event_id_MPV_EVENT_PLAYBACK_RESTART => {
                     dirty = true;
@@ -637,6 +780,23 @@ mod native {
                 sys::mpv_event_id_MPV_EVENT_END_FILE => {
                     if let Ok(mut current) = state.write() {
                         current.info.paused = true;
+                    }
+                    if !event.data.is_null() {
+                        let ef = unsafe { &*(event.data as *const sys::mpv_event_end_file) };
+                        end_reason = Some(
+                            match ef.reason {
+                                sys::mpv_end_file_reason_MPV_END_FILE_REASON_EOF => "eof",
+                                sys::mpv_end_file_reason_MPV_END_FILE_REASON_STOP => "stop",
+                                sys::mpv_end_file_reason_MPV_END_FILE_REASON_QUIT => "quit",
+                                sys::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR => "error",
+                                sys::mpv_end_file_reason_MPV_END_FILE_REASON_REDIRECT => "redirect",
+                                _ => "unknown",
+                            }
+                            .to_string(),
+                        );
+                        if ef.error < 0 {
+                            end_error = Some(ef.error);
+                        }
                     }
                     dirty = true;
                     event_kind = "end-file";
@@ -656,7 +816,14 @@ mod native {
                     || last_emit.elapsed() >= emit_interval
                     || event.event_id == sys::mpv_event_id_MPV_EVENT_NONE)
             {
-                emit_state(&app, &session_id, event_kind, &state);
+                emit_state(
+                    &app,
+                    &session_id,
+                    event_kind,
+                    &state,
+                    end_reason.take(),
+                    end_error.take(),
+                );
                 dirty = false;
                 event_kind = "state";
                 last_emit = Instant::now();
@@ -664,7 +831,14 @@ mod native {
         }
 
         if dirty {
-            emit_state(&app, &session_id, event_kind, &state);
+            emit_state(
+                &app,
+                &session_id,
+                event_kind,
+                &state,
+                end_reason.take(),
+                end_error.take(),
+            );
         }
     }
 
@@ -675,6 +849,7 @@ mod native {
             (OBS_PAUSE, "pause", sys::mpv_format_MPV_FORMAT_FLAG),
             (OBS_VOLUME, "volume", sys::mpv_format_MPV_FORMAT_DOUBLE),
             (OBS_MUTE, "mute", sys::mpv_format_MPV_FORMAT_FLAG),
+            (OBS_SPEED, "speed", sys::mpv_format_MPV_FORMAT_DOUBLE),
             (OBS_WIDTH, "video-params/w", sys::mpv_format_MPV_FORMAT_INT64),
             (OBS_HEIGHT, "video-params/h", sys::mpv_format_MPV_FORMAT_INT64),
             (OBS_CODEC, "video-codec-name", sys::mpv_format_MPV_FORMAT_STRING),
@@ -763,6 +938,10 @@ mod native {
                 current.info.volume = unsafe { read_double(property.data) }.unwrap_or(0.0)
             }
             OBS_MUTE => current.info.mute = unsafe { read_flag(property.data) }.unwrap_or(false),
+            OBS_SPEED => {
+                let spd = unsafe { read_double(property.data) }.unwrap_or(1.0);
+                current.info.speed = if spd.is_finite() && spd > 0.0 { spd } else { 1.0 };
+            }
             OBS_WIDTH => {
                 current.info.width = unsafe { read_i64(property.data) }.unwrap_or(0).max(0) as u32
             }
@@ -816,6 +995,8 @@ mod native {
         session_id: &str,
         event: &str,
         state: &Arc<RwLock<NativeState>>,
+        end_reason: Option<String>,
+        end_error: Option<i32>,
     ) {
         let Ok(current) = state.read() else {
             return;
@@ -824,6 +1005,8 @@ mod native {
             session_id: session_id.to_string(),
             event: event.to_string(),
             state: current.info.clone(),
+            end_reason,
+            end_error,
         };
         if let Err(error) = app.emit("player-state", payload) {
             log::debug!("发送 Player Core 状态事件失败: {}", error);

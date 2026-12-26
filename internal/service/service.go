@@ -98,6 +98,8 @@ type Services struct {
 	JavCommit  *JavCommitService
 	JavQueue   *JavQueueService
 	JavCatalog *JavCatalogService
+	// 全链路报错日志服务
+	ErrorLog *ErrorLogService
 }
 
 func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap.SugaredLogger) *Services {
@@ -309,7 +311,14 @@ func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap
 		Cast:                NewCastService(repos.Media, cfg, logger),
 		Bookmark:            NewBookmarkService(repos.Bookmark, repos.Media, logger),
 		Comment:             NewCommentService(repos.Comment, repos.Media, logger),
-		Danmaku:             func() *DanmakuService { d := NewDanmakuService(repos.Danmaku, repos.Media, logger); d.SetCommentRepo(repos.Comment); return d }(),
+		Danmaku: func() *DanmakuService {
+			d := NewDanmakuService(repos.Danmaku, repos.Media, logger)
+			d.SetCommentRepo(repos.Comment)
+			d.SetSettingRepo(repos.SystemSetting)
+			d.SetSeriesRepo(repos.Series)
+			d.SetConfig(cfg)
+			return d
+		}(),
 		Permission:          NewPermissionService(repos.UserPermission, repos.ContentRating, repos.WatchHistory, logger, repos.DB()),
 		FileWatcher:         fileWatcher,
 		NFO:                 nfoService,
@@ -350,6 +359,8 @@ func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap
 		Collection: NewCollectionService(repos.MovieCollection, repos.Media, logger),
 		// 番号刮削
 		AdultScraper: adultScraper,
+		// 全链路报错日志
+		ErrorLog: NewErrorLogService(repos.ErrorLog, repos.Media),
 	}
 
 	// ==================== P3~P5：番号刮削扩展服务 ====================

@@ -80,6 +80,7 @@ export default function MediaDetailPage() {
   const [enhancedLoading, setEnhancedLoading] = useState(false)
 
   const [scraping, setScraping] = useState(false)
+  const [matchingDanmaku, setMatchingDanmaku] = useState(false)
   const [showTrailer, setShowTrailer] = useState(false)
   const [posterVersion, setPosterVersion] = useState<number>(() => Date.now())
 
@@ -374,6 +375,19 @@ export default function MediaDetailPage() {
     setShowScrapeModeDialog(true)
   }
 
+  const handleMatchDanmaku = async () => {
+    if (!id || matchingDanmaku) return
+    setMatchingDanmaku(true)
+    try {
+      const { data } = await mediaApi.matchDanmaku(id, true)
+      toast.success(`弹幕同步完成，共 ${data.total} 条弹幕`)
+    } catch (err) {
+      toast.error(formatErrMsg(err, '未匹配到外部弹幕，可在播放器内手动搜索绑定或导入 XML'))
+    } finally {
+      setMatchingDanmaku(false)
+    }
+  }
+
   const handleScrapeWithMode = async (mode: ScrapeMode) => {
     if (!id) return
     setScraping(true)
@@ -498,8 +512,6 @@ export default function MediaDetailPage() {
         </div>
 
         <div className="nv-detail-toolbar-spacer" />
-
-
       </div>
 
       <HeroSection
@@ -512,6 +524,8 @@ export default function MediaDetailPage() {
         isAdmin={isAdmin}
         subtitleCount={hasSubtitleData ? embeddedSubtitleCount + externalSubtitleCount : enhancedLoading ? null : 0}
         onSubtitleClick={import.meta.env.MODE === 'cloudflare' ? undefined : hasSubtitleData ? (isAdmin ? () => setShowSubtitleManager(true) : undefined) : () => setShowSubtitleSearch(true)}
+        onMatchDanmaku={!isJavMedia && import.meta.env.MODE !== 'cloudflare' ? () => void handleMatchDanmaku() : undefined}
+        matchingDanmaku={matchingDanmaku}
         techLabel={[media.resolution, media.video_codec && String(media.video_codec).toUpperCase()].filter(Boolean).join(' · ') || undefined}
         onShowTech={() => setShowTech(true)}
         posterVersion={posterVersion}

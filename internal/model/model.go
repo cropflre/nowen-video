@@ -745,6 +745,32 @@ func (d *DanmakuComment) BeforeCreate(tx *gorm.DB) error {
 	return nil
 }
 
+// DanmakuBinding 记录每部影片/分集绑定的外部弹幕源及时间轴偏移。
+type DanmakuBinding struct {
+	ID            string    `json:"id" gorm:"primaryKey;type:text"`
+	MediaID       string    `json:"media_id" gorm:"uniqueIndex;type:text;not null"`
+	ProviderID    string    `json:"provider_id" gorm:"type:text"`    // 上游节点 ID，或 "xml"
+	ProviderName  string    `json:"provider_name" gorm:"type:text"`  // 展示名
+	EpisodeID     string    `json:"episode_id" gorm:"type:text"`     // 上游 episodeId 或 xml 文件名
+	AnimeTitle    string    `json:"anime_title" gorm:"type:text"`    // 匹配到的作品名
+	EpisodeTitle  string    `json:"episode_title" gorm:"type:text"`  // 匹配到的分集名
+	OffsetSeconds float64   `json:"offset_seconds" gorm:"default:0"` // 时间轴偏移（秒），正延后负提前
+	MatchType     string    `json:"match_type" gorm:"type:text"`     // auto_hash / auto_title / manual / xml_sidecar / xml_upload / webhook / unmatched
+	CommentCount  int       `json:"comment_count" gorm:"default:0"`
+	LastSyncedAt  time.Time `json:"last_synced_at"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+
+	Media Media `json:"-" gorm:"foreignKey:MediaID"`
+}
+
+func (b *DanmakuBinding) BeforeCreate(tx *gorm.DB) error {
+	if b.ID == "" {
+		b.ID = uuid.New().String()
+	}
+	return nil
+}
+
 // ScheduledTask 已下线（原为定时任务调度器的持久化记录）
 // 表 scheduled_tasks 在老数据库中可能仍存在，不会影响运行。如需彻底清理，手动 DROP TABLE scheduled_tasks 即可。
 
@@ -972,6 +998,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&Bookmark{},
 		&Comment{},
 		&DanmakuComment{},
+		&DanmakuBinding{},
 		&JavDanmakuRebuild{},
 		&ContentRating{},
 		&UserPermission{},
@@ -1004,6 +1031,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&WorkRelation{},
 		// 系统日志
 		&SystemLog{},
+		// 全链路详细报错日志
+		&ErrorLog{},
 		// 文件管理操作日志
 		&FileOperationLog{},
 		// SmartRename 智能扫描重命名子系统

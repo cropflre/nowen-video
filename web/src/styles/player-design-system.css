@@ -183,17 +183,72 @@
 }
 
 @keyframes nv-danmaku-scroll {
-  from {
+  0% {
     transform: translate3d(0, 0, 0);
+    opacity: 0;
   }
-  to {
-    transform: translate3d(calc(-100% - 100vw), 0, 0);
+  2.5% {
+    opacity: 1;
+  }
+  95.5% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(calc(-100% - var(--nv-dm-stage-w, 100vw) - 32px), 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes nv-danmaku-fixed-life {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 0, 0) scale(0.94);
+  }
+  9% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+  88% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, 0, 0) scale(0.97);
   }
 }
 
 .danmaku-item {
-  will-change: transform;
-  animation: nv-danmaku-scroll 10s linear forwards;
+  will-change: transform, opacity;
+  font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.018em;
+  line-height: 1.25;
+  animation-name: nv-danmaku-scroll;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.danmaku-fixed {
+  left: 50%;
+  will-change: transform, opacity;
+  font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.018em;
+  line-height: 1.25;
+  max-width: 80%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation-name: nv-danmaku-fixed-life;
+  animation-timing-function: ease-out;
+  animation-fill-mode: forwards;
+}
+
+.danmaku-stroke {
+  text-shadow:
+    1px 0 1px rgba(0, 0, 0, 0.86),
+    -1px 0 1px rgba(0, 0, 0, 0.86),
+    0 1px 1px rgba(0, 0, 0, 0.86),
+    0 -1px 1px rgba(0, 0, 0, 0.86),
+    0 2px 6px rgba(0, 0, 0, 0.72);
 }
 
 @media (prefers-reduced-motion: reduce) {

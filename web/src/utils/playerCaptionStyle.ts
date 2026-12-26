@@ -7,13 +7,13 @@ export interface CaptionAppearance {
   bgOpacity: number
 }
 
-export const DANMAKU_STYLE_STORAGE_KEY = 'nowen-player-danmaku-style'
+export const DANMAKU_STYLE_STORAGE_KEY = 'nowen-player-danmaku-style-v2'
 export const SUBTITLE_STYLE_STORAGE_KEY = 'nowen-player-subtitle-style'
 
 export const DEFAULT_DANMAKU_APPEARANCE: CaptionAppearance = {
   textColor: 'auto',
-  bgColor: '#111625',
-  bgOpacity: 0.68,
+  bgColor: '#0c101c',
+  bgOpacity: 0,
 }
 
 export const DEFAULT_SUBTITLE_APPEARANCE: CaptionAppearance = {

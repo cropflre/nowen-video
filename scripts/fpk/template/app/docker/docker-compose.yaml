@@ -3,9 +3,10 @@ services:
     image: {{DOCKERHUB_REPO}}:{{IMAGE_TAG}}
     container_name: nowen-video
     restart: unless-stopped
+    network_mode: bridge
     user: "0:0"
     ports:
-      - "28088:8080"
+      - "0.0.0.0:28088:8080"
     volumes:
       - "/var/apps/nowen-video/shares/nowen-video/data:/data"
       - "/var/apps/nowen-video/shares/nowen-video/cache:/cache"

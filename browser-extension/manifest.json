@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "弄文影视助手",
-  "version": "0.5.1",
-  "description": "参考 JavBoss 助手：支持 JavDB / JavBus / Minnano-AV / AV-Wiki / 维基百科一键回填影片与女优档案、浏览器直传封面与头像（零服务端翻墙）以及列表页批量标注「已拥有」。",
+  "version": "0.6.0",
+  "description": "支持 JavDB / JavBus / Minnano-AV / AV-Wiki / 维基百科一键回填，以及 B站弹幕直采、豆瓣短评转弹幕一键推送到 Nowen Video。",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -29,6 +29,10 @@
     "https://*.av-wiki.net/*",
     "https://zh.wikipedia.org/*",
     "https://ltxlib.dpdns.org/*",
+    "https://www.bilibili.com/*",
+    "https://api.bilibili.com/*",
+    "https://comment.bilibili.com/*",
+    "https://movie.douban.com/*",
     "http://127.0.0.1:*/*",
     "http://localhost:*/*"
   ],
@@ -61,6 +65,14 @@
       "matches": ["https://ltxlib.dpdns.org/*"],
       "js": ["src/ltx-owned.js"],
       "css": ["src/ltx-owned.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.bilibili.com/*",
+        "https://movie.douban.com/*"
+      ],
+      "js": ["src/danmaku-extractor.js"],
       "run_at": "document_idle"
     }
   ],

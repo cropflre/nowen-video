@@ -1029,9 +1029,9 @@ func (s *StreamService) RemuxStream(mediaID string, w http.ResponseWriter, r *ht
 	// pipe:1: 输出到 stdout
 	args := []string{}
 
-	// 如果有 start 参数，利用 FFmpeg 的 -ss 实现快速跳转（必须放在 -i 前面以实现 input seeking）
+	// 如果有 start 参数，利用 FFmpeg 的 -noaccurate_seek -ss 对齐关键帧，避免音画错位
 	if startTime != "" && startTime != "0" {
-		args = append(args, "-ss", startTime)
+		args = append(args, "-noaccurate_seek", "-ss", startTime)
 	}
 
 	args = append(args,
@@ -1042,7 +1042,8 @@ func (s *StreamService) RemuxStream(mediaID string, w http.ResponseWriter, r *ht
 		"-c:a", "copy", // 音频直接复制
 		"-sn", // 忽略字幕流（避免 ASS/SSA 等不兼容 MP4 的字幕导致失败）
 		"-dn", // 忽略数据流
-		"-movflags", "frag_mp4+empty_moov+default_base_moof",
+		"-movflags", "frag_keyframe+delay_moov+default_base_moof",
+		"-avoid_negative_ts", "make_zero",
 		"-f", "mp4",
 		"-y",
 		"pipe:1",

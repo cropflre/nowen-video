@@ -18,6 +18,12 @@ export interface SidecarStatus {
   port: number
   mode: string
   uptime_secs: number
+  runtime_token?: string
+}
+
+export interface PendingLaunchEvents {
+  open_files: string[]
+  deep_links: string[]
 }
 
 export interface DesktopSettings {
@@ -27,6 +33,8 @@ export interface DesktopSettings {
   }
   player: {
     hardware_accel: boolean
+    audio_passthrough: boolean
+    external_player: string
   }
   window: {
     width: number
@@ -69,6 +77,7 @@ export interface PlayerVideoInfo {
   paused: boolean
   volume: number
   mute: boolean
+  speed?: number
 }
 
 export interface PlayerTrack {
@@ -101,16 +110,25 @@ export interface PlayerStateEvent {
   event:
     | 'state'
     | 'file-loaded'
+    | 'video-reconfig'
     | 'playback-restart'
     | 'media-info-change'
     | 'end-file'
     | 'queue-overflow'
     | string
   state: PlayerVideoInfo
+  end_reason?: 'eof' | 'stop' | 'quit' | 'error' | 'redirect' | 'unknown' | string
+  end_error?: number
 }
 
 const IS_DESKTOP = typeof window !== 'undefined' && isTauri()
 let cachedEmbeddedServerBase: string | null = null
+let cachedRuntimeToken: string | null = null
+
+function clearRuntimeCache() {
+  cachedEmbeddedServerBase = null
+  cachedRuntimeToken = null
+}
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
   if (!IS_DESKTOP) return null
@@ -144,13 +162,17 @@ function localStorageServerBase(): string | null {
 
 async function resolveServerBase(): Promise<string | null> {
   const configured = localStorageServerBase()
-  if (configured) return configured
+  if (configured) {
+    cachedRuntimeToken = null
+    return configured
+  }
   if (!IS_DESKTOP) return null
   if (cachedEmbeddedServerBase) return cachedEmbeddedServerBase
 
   const settings = await invoke<DesktopSettings>('get_settings')
   if (settings?.server.mode === 'remote') {
     const remote = settings.server.remote_url.trim().replace(/\/+$/, '')
+    cachedRuntimeToken = null
     return /^https?:\/\//i.test(remote) ? remote : null
   }
 
@@ -158,6 +180,7 @@ async function resolveServerBase(): Promise<string | null> {
     const status = await invoke<SidecarStatus>('sidecar_status')
     if (status?.running && status.port > 0) {
       cachedEmbeddedServerBase = `http://127.0.0.1:${status.port}`
+      cachedRuntimeToken = status.runtime_token || null
       return cachedEmbeddedServerBase
     }
     await new Promise((resolve) => window.setTimeout(resolve, 100))
@@ -172,6 +195,23 @@ export const desktop = {
 
   async serverBaseUrl(): Promise<string | null> {
     return resolveServerBase()
+  },
+
+  /** 读取当前内嵌 Media Core 的运行时握手令牌（远程模式返回 null）。 */
+  getCachedRuntimeToken(): string | null {
+    if (!IS_DESKTOP || localStorageServerBase()) return null
+    return cachedRuntimeToken
+  },
+
+  async runtimeToken(): Promise<string | null> {
+    if (!IS_DESKTOP || localStorageServerBase()) return null
+    if (cachedRuntimeToken) return cachedRuntimeToken
+    await resolveServerBase()
+    return cachedRuntimeToken
+  },
+
+  clearServerCache(): void {
+    clearRuntimeCache()
   },
 
   async openSystemPlayer(url: string): Promise<boolean> {
@@ -196,6 +236,10 @@ export const desktop = {
 
   async playerStop(sessionId: string): Promise<void> {
     await invoke<void>('player_stop', { sessionId })
+  },
+
+  async playerStopAll(): Promise<void> {
+    await invoke<void>('player_stop_all')
   },
 
   async playerSyncSurface(params: {
@@ -227,8 +271,9 @@ export const desktop = {
     return result !== null
   },
 
-  async playerDestroy(): Promise<void> {
-    await invoke<void>('player_destroy')
+  async playerDestroy(sessionId?: string): Promise<boolean> {
+    const result = await invoke<boolean>('player_destroy', sessionId ? { sessionId } : {})
+    return result === true
   },
 
   /** 仅供启动 bootstrap / 诊断使用，正常状态同步请监听 onPlayerState。 */
@@ -239,6 +284,10 @@ export const desktop = {
   /** 音轨 / 字幕 / 章节按需读取，不参与高频状态事件。 */
   async playerMediaInfo(sessionId: string): Promise<PlayerMediaInfo | null> {
     return invoke<PlayerMediaInfo>('player_media_info', { sessionId })
+  },
+
+  async takePendingLaunchEvents(): Promise<PendingLaunchEvents | null> {
+    return invoke<PendingLaunchEvents>('take_pending_launch_events')
   },
 
   async checkUpdate(): Promise<UpdateInfo | null> {
@@ -255,8 +304,14 @@ export const desktop = {
   },
 
   async sidecarRestart(): Promise<boolean> {
-    cachedEmbeddedServerBase = null
+    clearRuntimeCache()
     const result = await invoke<void>('sidecar_restart')
+    return result !== null
+  },
+
+  async sidecarStop(): Promise<boolean> {
+    clearRuntimeCache()
+    const result = await invoke<void>('sidecar_stop')
     return result !== null
   },
 
@@ -265,7 +320,7 @@ export const desktop = {
   },
 
   async saveSettings(settings: DesktopSettings): Promise<boolean> {
-    cachedEmbeddedServerBase = null
+    clearRuntimeCache()
     const result = await invoke<void>('save_settings', { newSettings: settings })
     return result !== null
   },

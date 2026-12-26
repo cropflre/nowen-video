@@ -69,12 +69,14 @@ function reportAbsoluteProgressKeepalive(mediaId: string, position: number, dura
   }
 
   const token = useAuthStore.getState().token
+  const desktopToken = desktop.isDesktop ? desktop.getCachedRuntimeToken() : null
   const baseURL = getResolvedApiBaseURL().replace(/\/$/, '')
   void fetch(`${baseURL}/users/me/progress/${encodeURIComponent(mediaId)}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(desktopToken ? { 'X-Nowen-Desktop-Token': desktopToken } : {}),
     },
     body: JSON.stringify(payload),
     keepalive: true,

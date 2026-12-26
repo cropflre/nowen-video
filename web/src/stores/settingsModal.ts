@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-const personalSections = ['account', 'viewing', 'appearance', 'devices'] as const
+const personalSections = ['account', 'viewing', 'appearance', 'devices', 'desktop'] as const
 export type PersonalSectionId = typeof personalSections[number]
 export const hasAccountSettings = !['demo', 'cloudflare'].includes(import.meta.env.MODE)
 export const defaultPersonalSection = hasAccountSettings ? 'account' : 'viewing'
@@ -13,11 +13,13 @@ export type SettingsSectionId =
   | 'playback'
   | 'network'
   | 'metadata'
+  | 'danmaku'
   | 'rename-prompt'
   | 'jav'
   | 'translate'
   | 'ai'
   | 'diagnostics'
+  | 'error-logs'
   | 'downloads'
   | 'ecosystem'
   | 'about'
@@ -30,11 +32,13 @@ const VALID_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
   'playback',
   'network',
   'metadata',
+  'danmaku',
   'rename-prompt',
   'jav',
   'translate',
   'ai',
   'diagnostics',
+  'error-logs',
   'downloads',
   'ecosystem',
   'about',
@@ -48,6 +52,7 @@ export function resolveSettingsSection(raw?: string | null): SettingsSectionId {
   if (normalized === 'advanced') return 'storage'
   if (normalized === 'proxy') return 'network'
   if (normalized === 'dashboard') return 'diagnostics'
+  if (normalized === 'errors' || normalized === 'error_logs' || normalized === 'logs') return 'error-logs'
   return 'library'
 }
 

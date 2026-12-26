@@ -25,6 +25,7 @@ import {
   Image as ImageIcon,
   Info,
   MessageSquare,
+  MessageSquareText,
   Check,
   ChevronRight,
   Clapperboard,
@@ -58,6 +59,8 @@ interface HeroSectionProps {
   /** 字幕来源数；null=加载中（不显示），0=无字幕 */
   subtitleCount?: number | null
   onSubtitleClick?: () => void
+  onMatchDanmaku?: () => void
+  matchingDanmaku?: boolean
   /** 技术信息入口：label 如 “1080p · H.264”，点击由页面打开详情弹层 */
   techLabel?: string
   onShowTech?: () => void
@@ -100,6 +103,8 @@ export default function HeroSection({
   isAdmin,
   subtitleCount = null,
   onSubtitleClick,
+  onMatchDanmaku,
+  matchingDanmaku = false,
   techLabel,
   onShowTech,
   posterVersion,
@@ -634,7 +639,7 @@ export default function HeroSection({
                   {genre}
                 </Link>
               ))}
-              {(subtitleCount !== null || onShowTech || commentSummary || media.tmdb_id > 0 || media.douban_id || media.bangumi_id > 0) && (
+              {(subtitleCount !== null || onShowTech || commentSummary || onMatchDanmaku || media.tmdb_id > 0 || media.douban_id || media.bangumi_id > 0) && (
                 <div className="flex w-full flex-wrap items-center gap-2">
                   {subtitleCount !== null && (() => {
                     const label = subtitleCount > 0 ? `字幕 ${subtitleCount}` : '无字幕'
@@ -673,6 +678,18 @@ export default function HeroSection({
                     >
                       <MessageSquare size={12} aria-hidden="true" />
                       {commentSummary.total > 0 ? `评价 ${commentSummary.total}` : '写评价'}
+                    </button>
+                  )}
+                  {onMatchDanmaku && (
+                    <button
+                      type="button"
+                      onClick={onMatchDanmaku}
+                      disabled={matchingDanmaku}
+                      title="自动匹配或刷新外部弹幕"
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)]/65 px-2.5 py-0.5 text-xs text-[var(--nv-text-primary)]/85 backdrop-blur-sm transition-colors hover:border-[var(--nv-border-hover)] hover:text-[var(--nv-text-primary)] disabled:opacity-60"
+                    >
+                      <MessageSquareText size={12} className={matchingDanmaku ? 'animate-pulse' : undefined} aria-hidden="true" />
+                      {matchingDanmaku ? '匹配中…' : '匹配弹幕'}
                     </button>
                   )}
                   {media.tmdb_id > 0 && (

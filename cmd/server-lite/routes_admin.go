@@ -32,6 +32,17 @@ func registerAdminAPI(r *gin.Engine, cfg *config.Config, handlers *handler.Handl
 		extAuthed.POST("/import-idol", handlers.Jav.BrowserImportIdol)
 	}
 
+	// 浏览器扩展通用弹幕直采桥接 API（支持长期令牌 nvext_... 或管理员 JWT，支持扩展跨域）
+	if handlers.Danmaku != nil {
+		dmBridge := r.Group("/api/admin/danmaku/browser")
+		dmBridge.Use(handler.BrowserBridgeCORS())
+		dmBridge.OPTIONS("/*any", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		dmAuthed := dmBridge.Group("")
+		dmAuthed.Use(handlers.Danmaku.BrowserBridgeAuth(jwtMiddleware))
+		dmAuthed.GET("/media-search", handlers.Danmaku.BrowserMediaSearch)
+		dmAuthed.POST("/import", handlers.Danmaku.BrowserImport)
+	}
+
 	admin := r.Group("/api/admin")
 	admin.Use(jwtMiddleware, middleware.AdminOnly())
 
@@ -47,6 +58,18 @@ func registerAdminAPI(r *gin.Engine, cfg *config.Config, handlers *handler.Handl
 	admin.PUT("/users/:id/password", handlers.Admin.ResetUserPassword)
 	admin.GET("/login-logs", handlers.Admin.ListLoginLogs)
 	admin.GET("/audit-logs", handlers.Admin.ListAuditLogs)
+	if handlers.ErrorLog != nil {
+		admin.GET("/error-logs", handlers.ErrorLog.List)
+		admin.GET("/error-logs/groups", handlers.ErrorLog.ListGroups)
+		admin.GET("/error-logs/stats", handlers.ErrorLog.Stats)
+		admin.GET("/error-logs/export", handlers.ErrorLog.Export)
+		admin.POST("/error-logs/cleanup", handlers.ErrorLog.Cleanup)
+		admin.POST("/error-logs/test", handlers.ErrorLog.CreateTestError)
+		admin.PATCH("/error-logs/fingerprint/:fingerprint/status", handlers.ErrorLog.UpdateFingerprintStatus)
+		admin.GET("/error-logs/:id", handlers.ErrorLog.Detail)
+		admin.PATCH("/error-logs/:id/status", handlers.ErrorLog.UpdateStatus)
+		admin.DELETE("/error-logs/:id", handlers.ErrorLog.Delete)
+	}
 	admin.GET("/invite-codes", handlers.Admin.ListInviteCodes)
 	admin.POST("/invite-codes", handlers.Admin.CreateInviteCode)
 	admin.DELETE("/invite-codes/:id", handlers.Admin.DeleteInviteCode)
@@ -65,6 +88,11 @@ func registerAdminAPI(r *gin.Engine, cfg *config.Config, handlers *handler.Handl
 	admin.POST("/settings/tmdb/proxy/test", handlers.Admin.TestTMDbProxy)
 	admin.GET("/settings/system", handlers.Admin.GetSystemSettings)
 	admin.PUT("/settings/system", handlers.Admin.UpdateSystemSettings)
+	if handlers.Danmaku != nil {
+		admin.GET("/settings/danmaku", handlers.Danmaku.GetSettings)
+		admin.PUT("/settings/danmaku", handlers.Danmaku.UpdateSettings)
+		admin.POST("/settings/danmaku/test", handlers.Danmaku.TestProvider)
+	}
 	admin.GET("/strm/config", handlers.Admin.GetSTRMConfig)
 	admin.PUT("/strm/config", handlers.Admin.UpdateSTRMConfig)
 

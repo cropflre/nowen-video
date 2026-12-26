@@ -65,6 +65,8 @@ type Handlers struct {
 	LazyIngest *LazyIngestHandler
 	// AI 成本：模型列表 / 估价 / 累计花费
 	AICost *AICostHandler
+	// 全链路报错日志
+	ErrorLog *ErrorLogHandler
 }
 
 func NewHandlers(services *service.Services, repos *repository.Repositories, cfg *config.Config, logger *zap.SugaredLogger) *Handlers {
@@ -103,7 +105,7 @@ func NewHandlers(services *service.Services, repos *repository.Repositories, cfg
 		WS:        &WSHandler{hub: services.WSHub, users: services.User, auth: services.Auth, logger: logger},
 		Bookmark:  &BookmarkHandler{bookmarkService: services.Bookmark, logger: logger},
 		Comment:   &CommentHandler{commentService: services.Comment, logger: logger},
-		Danmaku:   &DanmakuHandler{danmakuService: services.Danmaku, logger: logger},
+		Danmaku:   &DanmakuHandler{danmakuService: services.Danmaku, settingRepo: repos.SystemSetting, logger: logger},
 		Stats:     &StatsHandler{statsService: services.Stats, logger: logger},
 		AI: &AIHandler{
 			aiService:   services.AI,
@@ -149,6 +151,8 @@ func NewHandlers(services *service.Services, repos *repository.Repositories, cfg
 		LazyIngest: NewLazyIngestHandler(services.LazyIngest, logger),
 		// AI 成本：模型列表 / 估价 / 累计花费
 		AICost: NewAICostHandler(services.AICost, logger),
+		// 全链路报错日志
+		ErrorLog: NewErrorLogHandler(services.ErrorLog, cfg, logger),
 	}
 
 	// P3~P5：注入番号刮削扩展服务

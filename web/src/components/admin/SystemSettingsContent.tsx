@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from '@/i18n'
-import { Database, ChevronRight, MonitorPlay } from 'lucide-react'
+import { Bug, Database, ChevronRight, MonitorPlay } from 'lucide-react'
 import type { User } from '@/types'
 import type { SettingsSectionId } from '@/stores/settingsModal'
 import AdminLibraries from '@/components/admin/AdminLibraries'
@@ -8,7 +8,9 @@ import AdvancedSystemSettings from '@/components/admin/AdvancedSystemSettings'
 import AITab from '@/components/admin/AITab'
 import AITranslateTab from '@/components/admin/AITranslateTab'
 import { AdminPanel } from '@/components/admin/AdminPrimitives'
+import ErrorLogsPanel from '@/components/admin/ErrorLogsPanel'
 import MetadataSettings from '@/components/admin/MetadataSettings'
+import DanmakuSettings from '@/components/admin/DanmakuSettings'
 import NowenEcosystemPanel from '@/components/admin/NowenEcosystemPanel'
 import NetworkProxyTab from '@/components/admin/NetworkProxyTab'
 import StorageTab from '@/components/admin/StorageTab'
@@ -55,6 +57,9 @@ export default function SystemSettingsContent({ activeSection, onSectionChange, 
       {activeSection === 'metadata' && (
         <MetadataSettings onOpenNetwork={() => onSectionChange('network')} />
       )}
+      {activeSection === 'danmaku' && (
+        <DanmakuSettings onOpenNetwork={() => onSectionChange('network')} />
+      )}
       {activeSection === 'jav' && (
         <>
           <JavBrowserExtensionPanel />
@@ -76,8 +81,14 @@ export default function SystemSettingsContent({ activeSection, onSectionChange, 
       {activeSection === 'ai' && <AITab />}
       {activeSection === 'ecosystem' && <NowenEcosystemPanel />}
       {activeSection === 'diagnostics' && (
-        <AdvancedSystemSettings section="diagnostics" />
+        <>
+          <button type="button" className="nv-player-engine" onClick={() => onSectionChange('error-logs')}>
+            <Bug size={16} />{t('admin.simple.errorLogs')}<ChevronRight size={14} />
+          </button>
+          <AdvancedSystemSettings section="diagnostics" />
+        </>
       )}
+      {activeSection === 'error-logs' && <ErrorLogsPanel />}
     </>
   )
 }

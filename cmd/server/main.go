@@ -49,9 +49,17 @@ func main() {
 	if lvl, parseErr := zapcore.ParseLevel(strings.TrimSpace(cfg.Logging.Level)); parseErr == nil {
 		zapCfg.Level = zap.NewAtomicLevelAt(lvl)
 	}
-	logger, err := zapCfg.Build()
+	var attachZapErrorLog func(*service.ErrorLogService)
+	logger, err := zapCfg.Build(zap.WrapCore(func(core zapcore.Core) zapcore.Core {
+		wrapped, attachFn := service.NewErrorLogZapCore(core)
+		attachZapErrorLog = attachFn
+		return wrapped
+	}))
 	if err != nil {
 		logger, _ = zap.NewProduction()
+	}
+	if attachZapErrorLog == nil {
+		attachZapErrorLog = func(*service.ErrorLogService) {}
 	}
 	defer logger.Sync()
 	sugar := logger.Sugar()
@@ -65,7 +73,7 @@ func main() {
 	case "silent", "off":
 		gormLevel = gormlogger.Silent
 	}
-	gormLog := gormlogger.New(
+	baseGormLog := gormlogger.New(
 		log.Default(),
 		gormlogger.Config{
 			SlowThreshold:             200 * time.Millisecond,
@@ -74,6 +82,7 @@ func main() {
 			Colorful:                  false,
 		},
 	)
+	gormLog, attachGormErrorLog := service.NewGormErrorLogger(baseGormLog)
 	db, err := gorm.Open(sqlite.Open(cfg.GetDBDSN()), &gorm.Config{
 		Logger: gormLog,
 	})
@@ -112,6 +121,8 @@ func main() {
 	// 初始化各层
 	repos := repository.NewRepositories(db)
 	services := service.NewServices(repos, cfg, sugar)
+	attachZapErrorLog(services.ErrorLog)
+	attachGormErrorLog(services.ErrorLog)
 	handlers := handler.NewHandlers(services, repos, cfg, sugar)
 	runtimeHistoryHandler := handler.NewRuntimeHistoryHandler(
 		service.NewRuntimeHistoryService(repository.NewRuntimeHistoryRepo(repos.DB()), sugar),
@@ -145,7 +156,12 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
-	r.Use(middleware.RequestLoggerWithLevel(gin.DefaultWriter, cfg.Logging.Level), gin.Recovery())
+	r.Use(
+		middleware.RequestID(),
+		middleware.RequestLoggerWithLevel(gin.DefaultWriter, cfg.Logging.Level),
+		middleware.ErrorRecovery(services.ErrorLog, sugar),
+		middleware.ErrorCapture(services.ErrorLog),
+	)
 
 	// 全局中间件
 	// 默认放行 Tauri 桌面端的两种 webview origin：
@@ -191,17 +207,26 @@ func main() {
 		services.Auth.ValidateDeviceSession,
 	)
 
-	// 登录日志清理定时任务：保留90天
+	// 登录日志与报错日志清理定时任务
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		_ = repos.LoginLog.CleanOlderThan(90)
+		if services.ErrorLog != nil {
+			services.ErrorLog.RunMaintenance()
+		}
 		for range ticker.C {
 			_ = repos.LoginLog.CleanOlderThan(90)
+			if services.ErrorLog != nil {
+				services.ErrorLog.RunMaintenance()
+			}
 		}
 	}()
 
 	// 公开路由（无需认证）
+	if handlers.ErrorLog != nil {
+		r.POST("/api/error-logs/report", middleware.RateLimit(120), handlers.ErrorLog.Report)
+	}
 	handlers.Auth.RegisterDevicePairing(r)
 	auth := r.Group("/api/auth")
 	{
@@ -443,11 +468,21 @@ func main() {
 		api.PUT("/bookmarks/:id", handlers.Bookmark.Update)
 		api.DELETE("/bookmarks/:id", handlers.Bookmark.Delete)
 
-		// 评论与评分
+		// 评论与评分 / 弹幕
 		api.GET("/media/:id/comments", handlers.Comment.ListByMedia)
 		api.POST("/media/:id/comments", handlers.Comment.Create)
 		api.DELETE("/comments/:id", handlers.Comment.Delete)
-		api.GET("/media/:id/danmaku", handlers.Danmaku.ListByMedia)
+		api.GET("/media/:id/danmaku", guardByMediaID, handlers.Danmaku.ListByMedia)
+		api.POST("/media/:id/danmaku", guardByMediaID, handlers.Danmaku.Create)
+		api.POST("/media/:id/danmaku/match", guardByMediaID, handlers.Danmaku.AutoMatch)
+		api.POST("/media/:id/danmaku/bind", guardByMediaID, handlers.Danmaku.Bind)
+		api.PATCH("/media/:id/danmaku/offset", guardByMediaID, handlers.Danmaku.UpdateOffset)
+		api.POST("/media/:id/danmaku/import-xml", guardByMediaID, handlers.Danmaku.ImportXML)
+		api.GET("/media/:id/danmaku/export-xml", guardByMediaID, handlers.Danmaku.ExportXML)
+		api.DELETE("/media/:id/danmaku/binding", guardByMediaID, handlers.Danmaku.Unbind)
+		api.GET("/danmaku/search", handlers.Danmaku.Search)
+		api.POST("/series/:id/danmaku/match", middleware.AdminOnly(), handlers.Danmaku.BatchMatchSeries)
+		api.POST("/danmaku/batch-match", middleware.AdminOnly(), handlers.Danmaku.BatchMatch)
 
 		// 播放统计
 		api.POST("/stats/playback", handlers.Stats.RecordPlayback)
@@ -506,6 +541,17 @@ func main() {
 	r.OPTIONS("/api/admin/settings/douban/import", handler.DoubanImportCORS(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	r.POST("/api/admin/settings/douban/import", handler.DoubanImportCORS(), handlers.Admin.ImportDoubanCookie)
 
+	// 浏览器扩展通用弹幕直采桥接 API（支持长期令牌 nvext_... 或管理员 JWT，支持扩展跨域）
+	if handlers.Danmaku != nil {
+		dmBridge := r.Group("/api/admin/danmaku/browser")
+		dmBridge.Use(handler.BrowserBridgeCORS())
+		dmBridge.OPTIONS("/*any", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		dmAuthed := dmBridge.Group("")
+		dmAuthed.Use(handlers.Danmaku.BrowserBridgeAuth(jwtMiddleware))
+		dmAuthed.GET("/media-search", handlers.Danmaku.BrowserMediaSearch)
+		dmAuthed.POST("/import", handlers.Danmaku.BrowserImport)
+	}
+
 	// 管理路由
 	admin := r.Group("/api/admin")
 	admin.Use(jwtMiddleware, middleware.AdminOnly())
@@ -517,9 +563,21 @@ func main() {
 		admin.DELETE("/users/:id", handlers.Admin.DeleteUser)
 		admin.PUT("/users/:id/password", handlers.Admin.ResetUserPassword)
 
-		// 登录日志 / 审计日志
+		// 登录日志 / 审计日志 / 报错日志
 		admin.GET("/login-logs", handlers.Admin.ListLoginLogs)
 		admin.GET("/audit-logs", handlers.Admin.ListAuditLogs)
+		if handlers.ErrorLog != nil {
+			admin.GET("/error-logs", handlers.ErrorLog.List)
+			admin.GET("/error-logs/groups", handlers.ErrorLog.ListGroups)
+			admin.GET("/error-logs/stats", handlers.ErrorLog.Stats)
+			admin.GET("/error-logs/export", handlers.ErrorLog.Export)
+			admin.POST("/error-logs/cleanup", handlers.ErrorLog.Cleanup)
+			admin.POST("/error-logs/test", handlers.ErrorLog.CreateTestError)
+			admin.PATCH("/error-logs/fingerprint/:fingerprint/status", handlers.ErrorLog.UpdateFingerprintStatus)
+			admin.GET("/error-logs/:id", handlers.ErrorLog.Detail)
+			admin.PATCH("/error-logs/:id/status", handlers.ErrorLog.UpdateStatus)
+			admin.DELETE("/error-logs/:id", handlers.ErrorLog.Delete)
+		}
 
 		// 邀请码管理
 		admin.GET("/invite-codes", handlers.Admin.ListInviteCodes)
@@ -548,6 +606,11 @@ func main() {
 		// 系统全局设置
 		admin.GET("/settings/system", handlers.Admin.GetSystemSettings)
 		admin.PUT("/settings/system", handlers.Admin.UpdateSystemSettings)
+
+		// 弹幕源与策略设置
+		admin.GET("/settings/danmaku", handlers.Danmaku.GetSettings)
+		admin.PUT("/settings/danmaku", handlers.Danmaku.UpdateSettings)
+		admin.POST("/settings/danmaku/test", handlers.Danmaku.TestProvider)
 
 		// STRM 远程流全局配置
 		admin.GET("/strm/config", handlers.Admin.GetSTRMConfig)
@@ -1098,6 +1161,10 @@ func main() {
 
 	// 停止 Python 番号刮削微服务子进程
 	pythonLauncher.Stop()
+
+	if services != nil && services.ErrorLog != nil {
+		services.ErrorLog.Close()
+	}
 
 	sugar.Info("服务器已优雅关闭")
 }

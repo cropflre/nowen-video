@@ -93,6 +93,39 @@
 
       <div id="workView" class="view">
         <p id="connectionSummary" class="connection-summary" role="status">未配置连接，点击右上角「设置」。</p>
+        <section class="card" aria-label="影视弹幕直采">
+          <div class="card-title">影视弹幕直采（B站 / 豆瓣短评）</div>
+          <p class="connection-summary">打开 B站视频/番剧页或豆瓣条目页，利用真实浏览器会话抓取弹幕或短评并回填到 Nowen 对应影片。</p>
+          <div class="actions">
+            <button id="dmExtractBtn" type="button">读取当前页弹幕 / 短评</button>
+          </div>
+          <section id="dmSummary" class="summary empty">
+            尚未读取弹幕页面。点击上方按钮开始抓取。
+          </section>
+          <div id="dmTargetBox" class="target-box" hidden>
+            <label>
+              搜索目标库内影片 / 分集
+              <div class="inline-row">
+                <input id="dmMediaSearch" type="search" placeholder="输入片名或剧名搜索" autocomplete="off" />
+                <button id="dmMediaSearchBtn" type="button" class="btn-secondary">搜索</button>
+              </div>
+            </label>
+            <label>
+              选择目标影片
+              <select id="dmMediaSelect">
+                <option value="">请先搜索并选择目标影片</option>
+              </select>
+            </label>
+            <label class="toggle-item">
+              <input id="dmAppendMode" type="checkbox" />
+              <span>追加合并（不覆盖已有外部弹幕）</span>
+            </label>
+            <div class="actions">
+              <button id="dmPushBtn" type="button">推送弹幕到 Nowen</button>
+            </div>
+          </div>
+          <p id="dmStatus" class="connection-summary" role="status"></p>
+        </section>
         <section class="card">
           <div class="card-title">补齐未刮削影片</div>
           <p class="connection-summary">在一个来源标签页逐部处理，只补空字段。请先配置连接。</p>
@@ -192,6 +225,7 @@
     </main>
     <script src="src/mirrors.js"></script>
     <script src="src/popup.js"></script>
+    <script src="src/danmaku-popup.js"></script>
     <script src="src/batch-popup.js"></script>
   </body>
 </html>

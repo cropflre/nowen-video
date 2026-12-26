@@ -1320,3 +1320,308 @@
   border-radius: 10px;
   background: white;
 }
+
+/* ==================== 弹幕源：灵动飘窗与 Q 弹拨动开关 ==================== */
+.nv-danmaku-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, #ec4899 18%, var(--nv-border-subtle));
+  background:
+    radial-gradient(circle at 12% 18%, color-mix(in srgb, #ec4899 13%, transparent), transparent 48%),
+    radial-gradient(circle at 88% 82%, color-mix(in srgb, var(--color-primary) 14%, transparent), transparent 52%),
+    var(--nv-bg-surface);
+  padding: 16px 18px;
+}
+
+.nv-danmaku-marquee {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0.72;
+}
+
+.nv-danmaku-stage:hover .nv-danmaku-float {
+  animation-play-state: paused;
+}
+
+@keyframes nv-danmaku-banner-glide {
+  0% {
+    transform: translate3d(100%, 0, 0);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-120%, 0, 0);
+    opacity: 0;
+  }
+}
+
+.nv-danmaku-float {
+  position: absolute;
+  right: 0;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--nv-text-secondary) 82%, #ec4899);
+  background: color-mix(in srgb, var(--nv-bg-surface) 78%, transparent);
+  border: 1px solid color-mix(in srgb, #ec4899 16%, var(--nv-border-subtle));
+  animation: nv-danmaku-banner-glide 14s linear infinite;
+}
+
+.nv-danmaku-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 22px;
+  flex: 0 0 38px;
+  border-radius: 999px;
+  border: 1px solid var(--nv-border-subtle);
+  background: color-mix(in srgb, var(--nv-text-tertiary) 22%, transparent);
+  padding: 2px;
+  cursor: pointer;
+  transition: background-color 220ms var(--nowen-ease-playful), border-color 220ms var(--nowen-ease-playful);
+}
+
+.nv-danmaku-toggle[aria-checked="true"] {
+  border-color: color-mix(in srgb, #ec4899 45%, var(--color-primary));
+  background: linear-gradient(135deg, #ec4899, var(--color-primary));
+}
+
+.nv-danmaku-toggle-knob {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+  transform: translateX(0);
+  transition: transform 260ms var(--nowen-ease-playful);
+}
+
+.nv-danmaku-toggle[aria-checked="true"] .nv-danmaku-toggle-knob {
+  transform: translateX(16px);
+}
+
+.nv-danmaku-card {
+  border-radius: 14px;
+  border: 1px solid var(--nv-border-subtle);
+  background: var(--nv-bg-surface-soft);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 220ms var(--nowen-ease-playful);
+}
+
+.nv-danmaku-card:hover {
+  border-color: color-mix(in srgb, #ec4899 28%, var(--nv-border-subtle));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-danmaku-float,
+  .nv-errlog-pulse,
+  .nv-errlog-bob {
+    animation: none;
+  }
+  .nv-danmaku-float {
+    opacity: 0.4;
+    transform: none;
+    right: 16px;
+  }
+}
+
+/* ==================== 报错日志：灵动雷达卡片与折叠面板 ==================== */
+.nv-errlog-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--nv-status-success) 24%, var(--nv-border-subtle));
+  background:
+    radial-gradient(circle at 8% 15%, color-mix(in srgb, var(--nv-status-success) 14%, transparent), transparent 46%),
+    radial-gradient(circle at 92% 85%, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 52%),
+    var(--nv-bg-surface);
+  padding: 16px 18px;
+  transition: border-color 240ms ease, background 240ms ease;
+}
+
+.nv-errlog-stage[data-mood="alert"] {
+  border-color: color-mix(in srgb, var(--nv-status-danger) 28%, var(--nv-border-subtle));
+  background:
+    radial-gradient(circle at 8% 15%, color-mix(in srgb, var(--nv-status-danger) 14%, transparent), transparent 48%),
+    radial-gradient(circle at 92% 85%, color-mix(in srgb, var(--nv-status-warning) 13%, transparent), transparent 52%),
+    var(--nv-bg-surface);
+}
+
+.nv-errlog-stage[data-mood="offline"] {
+  border-color: color-mix(in srgb, var(--nv-status-warning) 28%, var(--nv-border-subtle));
+  background:
+    radial-gradient(circle at 12% 18%, color-mix(in srgb, var(--nv-status-warning) 13%, transparent), transparent 48%),
+    radial-gradient(circle at 88% 82%, color-mix(in srgb, var(--color-primary) 10%, transparent), transparent 50%),
+    var(--nv-bg-surface);
+}
+
+@keyframes nv-errlog-pulse-ring {
+  0% { transform: scale(0.95); opacity: 0.7; }
+  70% { transform: scale(1.75); opacity: 0; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+
+@keyframes nv-errlog-gentle-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+
+.nv-errlog-emblem {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--nv-bg-elevated) 84%, transparent);
+  border: 1px solid var(--nv-border-subtle);
+  box-shadow: 0 6px 18px -10px rgba(15, 23, 42, 0.25);
+}
+
+.nv-errlog-bob {
+  animation: nv-errlog-gentle-bob 3.2s ease-in-out infinite;
+}
+
+.nv-errlog-pulse {
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: nv-errlog-pulse-ring 2.1s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+
+.nv-errlog-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--nv-border-subtle);
+  background: var(--nv-bg-surface-soft);
+  color: var(--nv-text-secondary);
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: transform 200ms var(--nowen-ease-playful), background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.nv-errlog-pill:hover {
+  transform: translateY(-1px);
+  background: var(--nv-fill-hover);
+  color: var(--nv-text-primary);
+}
+
+.nv-errlog-pill[data-active="true"] {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--nv-border-default));
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--nv-bg-elevated));
+  color: var(--nv-text-primary);
+  font-weight: 640;
+}
+
+.nv-errlog-searchbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--nv-border-default);
+  background: var(--nv-bg-surface-soft);
+  color: var(--nv-text-secondary);
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.nv-errlog-searchbox:focus-within {
+  border-color: var(--color-primary);
+  background: var(--nv-bg-elevated);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 14%, transparent);
+}
+
+.nv-errlog-searchbox input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--nv-text-primary);
+  font-size: 13px;
+}
+
+.nv-errlog-searchbox input::placeholder {
+  color: var(--nv-text-tertiary);
+}
+
+.nv-errlog-card {
+  border-radius: 14px;
+  border: 1px solid var(--nv-border-subtle);
+  background: var(--nv-bg-surface-soft);
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: transform 220ms var(--nowen-ease-playful), border-color 180ms ease, background-color 180ms ease, box-shadow 200ms ease;
+}
+
+.nv-errlog-card:hover {
+  transform: translateY(-1.5px);
+  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--nv-border-default));
+  background: var(--nv-bg-elevated);
+  box-shadow: 0 10px 26px -18px rgba(15, 23, 42, 0.35);
+}
+
+.nv-errlog-fold {
+  border-radius: 13px;
+  border: 1px solid var(--nv-border-subtle);
+  background: var(--nv-bg-surface-soft);
+  overflow: hidden;
+}
+
+.nv-errlog-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 13px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--nv-text-primary);
+  user-select: none;
+}
+
+.nv-errlog-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.nv-errlog-fold > summary:hover {
+  background: var(--nv-fill-hover);
+}
+
+.nv-errlog-fold-chevron {
+  transition: transform 220ms var(--nowen-ease-playful);
+  color: var(--nv-text-tertiary);
+}
+
+.nv-errlog-fold[open] .nv-errlog-fold-chevron {
+  transform: rotate(90deg);
+}
+
+.nv-errlog-fold-body {
+  border-top: 1px solid var(--nv-border-subtle);
+  padding: 12px 13px;
+}

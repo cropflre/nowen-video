@@ -46,6 +46,7 @@ export { seriesApi } from './series'
 
 // 管理模块
 export { adminApi } from './admin'
+export { errorLogsApi } from './errorLogs'
 export { scrapeApi, fileManagerApi } from './scrape'
 export { notificationApi, batchMetadataApi, importExportApi } from './backup'
 export { embyCompatApi } from './emby'

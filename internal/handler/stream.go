@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -68,8 +69,19 @@ func (h *StreamHandler) Direct(c *gin.Context) {
 
 // Remux 统一进入受资源治理的 Managed Remux。兼容音频直接 copy，
 // DTS/TrueHD/FLAC/Opus 等不兼容音频只转 AAC，视频保持 bit-for-bit copy。
+// 当携带 ?probe_anchor=1&start=秒 时，仅快速返回目标点前最近的关键帧时间戳供前端对齐字幕与弹幕。
 func (h *StreamHandler) Remux(c *gin.Context) {
 	id := c.Param("id")
+	if c.Query("probe_anchor") == "1" {
+		targetSec, _ := strconv.ParseFloat(strings.TrimSpace(c.Query("start")), 64)
+		actualStart, seekStart, probed := h.streamService.ResolveRemuxSeekAnchor(c.Request.Context(), id, targetSec)
+		c.JSON(http.StatusOK, gin.H{
+			"actual_start": actualStart,
+			"seek_start":   seekStart,
+			"probed":       probed,
+		})
+		return
+	}
 	h.logger.Debugf("Managed Remux 播放请求: %s", id)
 	if err := h.streamService.ManagedRemuxStream(id, c.Writer, c.Request); err != nil {
 		h.logger.Warnf("Managed Remux 播放失败: %s, 错误: %v", id, err)

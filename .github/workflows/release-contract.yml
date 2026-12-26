@@ -107,7 +107,11 @@ jobs:
             '.[".url"]["nowen-video.Application"] | .title == "弄文影视" and .port == $port'
           tar -xOzf app-payload.tgz docker/docker-compose.yaml > compose.yaml
           grep -Fx "    image: ${DOCKERHUB_REPO}:${FPK_IMAGE_TAG}" compose.yaml
-          grep -Fx "      - \"${service_port}:8080\"" compose.yaml
+          docker compose -f compose.yaml config --format json | jq -e --arg port "$service_port" '
+            (.networks | length) == 0 and
+            (.services["nowen-video"] |
+              .network_mode == "bridge" and (.ports | length) == 1 and
+              (.ports[0] | .host_ip == "0.0.0.0" and .published == $port and .target == 8080 and .protocol == "tcp"))'
           if grep -Eq '^[[:space:]]*platform:' compose.yaml; then
             echo 'Compose must let Docker select the host architecture.' >&2
             exit 1

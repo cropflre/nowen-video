@@ -88,11 +88,58 @@ export const mediaApi = {
   scrape: (id: string, mode?: 'fill-missing' | 'replace') =>
     api.post(`/media/${id}/scrape`, mode ? { mode } : undefined),
 
-  danmaku: (id: string, limit = 200) =>
-    api.get<{ data: DanmakuComment[]; total: number }>(`/media/${id}/danmaku`, { params: { limit } }),
+  danmaku: (id: string, params?: number | { limit?: number; auto_match?: boolean }) => {
+    const query = typeof params === 'number'
+      ? { limit: params }
+      : {
+          ...(params?.limit ? { limit: params.limit } : {}),
+          ...(params?.auto_match ? { auto_match: 1 } : {}),
+        }
+    return api.get<import('@/types').DanmakuListResponse>(`/media/${id}/danmaku`, { params: query })
+  },
 
-  sendDanmaku: (id: string, payload: { content: string; position: number; color?: string }) =>
+  sendDanmaku: (id: string, payload: { content: string; position: number; color?: string; mode?: string }) =>
     api.post<{ data: DanmakuComment }>(`/media/${id}/danmaku`, payload),
+
+  matchDanmaku: (id: string, force = true) =>
+    api.post<import('@/types').DanmakuListResponse>(`/media/${id}/danmaku/match`, { force }),
+
+  searchDanmaku: (keyword: string, episode?: string, providerId?: string) =>
+    api.get<{ data: import('@/types').DanmakuSearchAnime[]; total: number }>('/danmaku/search', {
+      params: {
+        keyword,
+        ...(episode ? { episode } : {}),
+        ...(providerId ? { provider_id: providerId } : {}),
+      },
+    }),
+
+  bindDanmaku: (id: string, payload: { provider_id: string; episode_id: string; anime_title?: string; episode_title?: string }) =>
+    api.post<import('@/types').DanmakuListResponse>(`/media/${id}/danmaku/bind`, payload),
+
+  updateDanmakuOffset: (id: string, offsetSeconds: number) =>
+    api.patch<{ binding: import('@/types').DanmakuBinding; offset_seconds: number }>(`/media/${id}/danmaku/offset`, {
+      offset_seconds: offsetSeconds,
+    }),
+
+  importDanmakuXML: (id: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return api.post<import('@/types').DanmakuListResponse>(`/media/${id}/danmaku/import-xml`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+
+  exportDanmakuXML: (id: string) =>
+    api.get<Blob>(`/media/${id}/danmaku/export-xml`, { responseType: 'blob' }),
+
+  unbindDanmaku: (id: string) =>
+    api.delete<import('@/types').DanmakuListResponse>(`/media/${id}/danmaku/binding`),
+
+  batchMatchSeriesDanmaku: (seriesId: string, force = false) =>
+    api.post<{ data: import('@/types').DanmakuBatchResult }>(`/series/${seriesId}/danmaku/match`, { force }),
+
+  batchMatchDanmaku: (mediaIds: string[], force = false) =>
+    api.post<{ data: import('@/types').DanmakuBatchResult }>('/danmaku/batch-match', { media_ids: mediaIds, force }),
 }
 
 // ==================== 演员 ====================

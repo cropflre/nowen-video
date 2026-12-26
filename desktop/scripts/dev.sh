@@ -17,6 +17,13 @@ PROJECT_ROOT="$(cd "$DESKTOP_ROOT/.." && pwd)"
 TAURI_ROOT="$DESKTOP_ROOT/src-tauri"
 DEV_WEB_PORT=28889
 
+# 确保 Rust 工具链与 macOS Homebrew libmpv 路径可用
+export PATH="$HOME/.cargo/bin:$PATH"
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    export PKG_CONFIG_PATH="/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/mpv/lib/pkgconfig:/opt/homebrew/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+    export DYLD_FALLBACK_LIBRARY_PATH="/opt/homebrew/lib:/opt/homebrew/opt/mpv/lib:${DYLD_FALLBACK_LIBRARY_PATH:-}"
+fi
+
 normalize_version() {
     local raw="${1:-}"
     raw="${raw#refs/tags/}"
@@ -58,7 +65,7 @@ if [[ "$REBUILD_SIDECAR" == "true" || ! -f "$SIDECAR" ]]; then
     echo "[1/3] 构建 Go Media Core..."
     bash "$SCRIPT_DIR/build-sidecar.sh"
 else
-    echo "[1/3] ✅ Media Core 已存在，跳过构建"
+    echo "[1/3] ✅ Media Core 已存在，跳过构建（传入 --rebuild-sidecar 可强制重建）"
 fi
 
 WEB_ROOT="$PROJECT_ROOT/web"
@@ -72,7 +79,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-(cd "$WEB_ROOT" && npm run dev -- --port "$DEV_WEB_PORT" --strictPort) &
+(cd "$WEB_ROOT" && CI=true npm run dev -- --port "$DEV_WEB_PORT" --strictPort < /dev/null) &
 VITE_PID=$!
 
 for _ in $(seq 1 30); do
@@ -82,4 +89,9 @@ done
 
 echo "[3/3] 启动 Tauri Desktop 2.0..."
 cd "$TAURI_ROOT"
-cargo tauri dev
+if command -v cargo-tauri >/dev/null 2>&1; then
+    cargo tauri dev
+else
+    echo "提示：未检测到 cargo-tauri，已自动使用 cargo run 启动开发模式（连接 Vite 热更新端口 $DEV_WEB_PORT）"
+    RUST_LOG="${RUST_LOG:-info}" cargo run
+fi

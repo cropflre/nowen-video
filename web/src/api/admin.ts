@@ -378,4 +378,14 @@ export const adminApi = {
   // 手动转码单个媒体（通过预处理提交）
   submitTranscode: (mediaId: string) =>
     api.post<{ message: string }>('/admin/preprocess/submit', { media_id: mediaId, force: true }),
+
+  // 弹幕源与策略配置
+  getDanmakuSettings: () =>
+    api.get<{ data: import('@/types').DanmakuSettingsView }>('/admin/settings/danmaku'),
+
+  updateDanmakuSettings: (payload: import('@/types').DanmakuSettingsUpdateRequest) =>
+    api.put<{ message: string; data: import('@/types').DanmakuSettingsView }>('/admin/settings/danmaku', payload),
+
+  testDanmakuProvider: (payload: import('@/types').DanmakuProviderInput) =>
+    api.post<{ data: import('@/types').DanmakuProviderTestResult }>('/admin/settings/danmaku/test', payload),
 }
