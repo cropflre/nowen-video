@@ -75,6 +75,49 @@ func (r *PersonRepo) Search(keyword string, limit int) ([]model.Person, error) {
 	return people, err
 }
 
+// ListPaged 按当前仓储作用域（含 LibraryCatalog 分库范围）分页列出演职员并返回真实总数。
+func (r *PersonRepo) ListPaged(offset, limit int) ([]model.Person, int64, error) {
+	var total int64
+	query := r.db.Model(&model.Person{})
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var people []model.Person
+	q := query.Order("name ASC")
+	if offset > 0 {
+		q = q.Offset(offset)
+	}
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	err := q.Find(&people).Error
+	return people, total, err
+}
+
+// SearchPaged 按关键字在当前仓储作用域内分页搜索演职员并返回真实总数。
+func (r *PersonRepo) SearchPaged(keyword string, offset, limit int) ([]model.Person, int64, error) {
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" {
+		return r.ListPaged(offset, limit)
+	}
+	pattern := "%" + keyword + "%"
+	var total int64
+	query := r.db.Model(&model.Person{}).Where("name LIKE ? OR orig_name LIKE ?", pattern, pattern)
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var people []model.Person
+	q := query.Order("name ASC")
+	if offset > 0 {
+		q = q.Offset(offset)
+	}
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	err := q.Find(&people).Error
+	return people, total, err
+}
+
 // ==================== MediaPersonRepo ====================
 
 type MediaPersonRepo struct {

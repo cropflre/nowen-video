@@ -14,47 +14,46 @@ import (
 //
 // Infuse / VidHub / Hills / Yamby / SenPlayer / Fileball / Emby 在真正播放之前，
 // 会调用 `/Items/{id}/PlaybackInfo` 获取：
-//   - 所有可用的 MediaSources（支持多版本、直通/remux/HLS）
+//   - 所有可用的 MediaSources（支持多版本、基于 DeviceProfile 的直放/直通/转码协商）
 //   - 每个 source 的 MediaStreams（视频/多音轨/外挂字幕轨道与 DeliveryUrl）
 //   - 一个 PlaySessionId（随后上报进度/转码拉流时携带）
-//
-// 官方 Emby 同时支持 GET（query string）和 POST（body 含 DeviceProfile）。
 
 // PlaybackInfoRequest Emby 官方 POST body 字段（布尔开关用指针以区分"未传"与"显式 false"）。
 type PlaybackInfoRequest struct {
-	UserId               string `json:"UserId"`
-	MaxStreamingBitrate  int    `json:"MaxStreamingBitrate"`
-	StartTimeTicks       int64  `json:"StartTimeTicks"`
-	AudioStreamIndex     *int   `json:"AudioStreamIndex"`
-	SubtitleStreamIndex  *int   `json:"SubtitleStreamIndex"`
-	MediaSourceId        string `json:"MediaSourceId"`
-	LiveStreamId         string `json:"LiveStreamId"`
-	EnableDirectPlay     *bool  `json:"EnableDirectPlay"`
-	EnableDirectStream   *bool  `json:"EnableDirectStream"`
-	EnableTranscoding    *bool  `json:"EnableTranscoding"`
-	AllowVideoStreamCopy *bool  `json:"AllowVideoStreamCopy"`
-	AllowAudioStreamCopy *bool  `json:"AllowAudioStreamCopy"`
-	IsPlayback           *bool  `json:"IsPlayback"`
-	AutoOpenLiveStream   *bool  `json:"AutoOpenLiveStream"`
+	UserId               string                `json:"UserId"`
+	MaxStreamingBitrate  int                   `json:"MaxStreamingBitrate"`
+	StartTimeTicks       int64                 `json:"StartTimeTicks"`
+	AudioStreamIndex     *int                  `json:"AudioStreamIndex"`
+	SubtitleStreamIndex  *int                  `json:"SubtitleStreamIndex"`
+	MediaSourceId        string                `json:"MediaSourceId"`
+	LiveStreamId         string                `json:"LiveStreamId"`
+	EnableDirectPlay     *bool                 `json:"EnableDirectPlay"`
+	EnableDirectStream   *bool                 `json:"EnableDirectStream"`
+	EnableTranscoding    *bool                 `json:"EnableTranscoding"`
+	AllowVideoStreamCopy *bool                 `json:"AllowVideoStreamCopy"`
+	AllowAudioStreamCopy *bool                 `json:"AllowAudioStreamCopy"`
+	IsPlayback           *bool                 `json:"IsPlayback"`
+	AutoOpenLiveStream   *bool                 `json:"AutoOpenLiveStream"`
+	DeviceProfile        *DeviceProfileRequest `json:"DeviceProfile"`
 }
 
 // PlaybackInfoHandler 对应 GET/POST /Items/{id}/PlaybackInfo。
 func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
+	scoped := h.browse(c)
 	embyID := c.Param("id")
-	uuid := h.resolveID(embyID)
+	uuid := scoped.resolveID(embyID)
 	if uuid == "" {
 		c.JSON(http.StatusNotFound, gin.H{"Error": "Item not found"})
 		return
 	}
 
-	m, err := h.mediaRepo.FindByID(uuid)
+	m, err := scoped.mediaRepo.FindByID(uuid)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"Error": "Media not found"})
 		return
 	}
 
-	// 按需即探：两阶段快扫下刚入库的媒体可能尚未被后台 Worker 探测，
-	// Emby/Infuse/VidHub 等客户端请求播放前立即单飞探测一次并落库，确保编码与时长准确。
+	// 按需即探：两阶段快扫下刚入库的媒体可能尚未被后台 Worker 探测
 	if h.stream != nil && m.VideoCodec == "" && m.Duration == 0 && m.FilePath != "" {
 		h.stream.EnsureMediaProbed(m)
 	}
@@ -82,16 +81,50 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 		requestedSourceID = strings.TrimSpace(queryInsensitive(c, "MediaSourceId"))
 	}
 
-	// 客户端显式禁用直连/直通，或显式请求低于原片码率的转码时，确保提供 TranscodingUrl
-	forceTranscode := (req.EnableDirectPlay != nil && !*req.EnableDirectPlay &&
-		req.EnableDirectStream != nil && !*req.EnableDirectStream) ||
-		strings.EqualFold(queryInsensitive(c, "EnableDirectPlay"), "false")
+	// 解析显式布尔开关（POST body 优先，其次 query）
+	enableDirectPlay := req.EnableDirectPlay
+	if enableDirectPlay == nil {
+		enableDirectPlay = optionalBoolQuery(c, "EnableDirectPlay")
+	}
+	enableDirectStream := req.EnableDirectStream
+	if enableDirectStream == nil {
+		enableDirectStream = optionalBoolQuery(c, "EnableDirectStream")
+	}
+	enableTranscoding := req.EnableTranscoding
+	if enableTranscoding == nil {
+		enableTranscoding = optionalBoolQuery(c, "EnableTranscoding")
+	}
 
-	sources := h.buildMediaSources(m, c)
+	// 解析指定音轨 / 字幕轨
+	audioStreamIdx := req.AudioStreamIndex
+	if audioStreamIdx == nil {
+		audioStreamIdx = optionalIntQuery(c, "AudioStreamIndex")
+	}
+	subtitleStreamIdx := req.SubtitleStreamIndex
+	if subtitleStreamIdx == nil {
+		subtitleStreamIdx = optionalIntQuery(c, "SubtitleStreamIndex")
+	}
+
+	// 选取生效的 DeviceProfile：优先使用本次 PlaybackInfo 携带的，其次回退到
+	// /Sessions/Capabilities/Full 上报的设备能力缓存。
+	activeProfile := req.DeviceProfile
+	if activeProfile == nil && h.caps != nil {
+		deviceID := c.GetString("emby_device_id")
+		if deviceID == "" {
+			deviceID = extractAuthHeader(c).DeviceId
+		}
+		if cached, ok := h.caps.get(deviceID); ok && cached.DeviceProfile != nil {
+			activeProfile = cached.DeviceProfile
+		}
+	}
+	if maxStreamingBitrate <= 0 && activeProfile != nil && activeProfile.MaxStreamingBitrate > 0 {
+		maxStreamingBitrate = activeProfile.MaxStreamingBitrate
+	}
+
+	sources := scoped.buildMediaSources(m, c)
 	if requestedSourceID != "" && len(sources) > 1 {
-		// 将客户端选中的版本置于首位（同时保留全部版本以便客户端切换）
 		for i := range sources {
-			if sources[i].Id == requestedSourceID || h.resolveID(requestedSourceID) == h.resolveID(sources[i].Id) {
+			if sources[i].Id == requestedSourceID || scoped.resolveID(requestedSourceID) == scoped.resolveID(sources[i].Id) {
 				if i > 0 {
 					sources[0], sources[i] = sources[i], sources[0]
 				}
@@ -105,12 +138,53 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 
 	for i := range sources {
 		src := &sources[i]
-		if forceTranscode || (maxStreamingBitrate > 0 && src.Bitrate > 0 && maxStreamingBitrate < src.Bitrate) {
+
+		// 1. 应用客户端显式指定的音轨/字幕轨
+		if audioStreamIdx != nil && hasStreamOfType(src.MediaStreams, "Audio", *audioStreamIdx) {
+			idx := *audioStreamIdx
+			src.DefaultAudioStreamIndex = &idx
+		}
+		if subtitleStreamIdx != nil {
+			if *subtitleStreamIdx < 0 {
+				src.DefaultSubtitleStreamIndex = nil
+			} else if hasStreamOfType(src.MediaStreams, "Subtitle", *subtitleStreamIdx) {
+				idx := *subtitleStreamIdx
+				src.DefaultSubtitleStreamIndex = &idx
+			}
+		}
+
+		// 2. 基于 DeviceProfile 评估直放（DirectPlay）与直通（DirectStream）能力
+		if activeProfile != nil && len(activeProfile.DirectPlayProfiles) > 0 {
+			canDirectPlay, canDirectStream := evaluateDeviceProfile(activeProfile, src)
+			if !canDirectPlay {
+				src.SupportsDirectPlay = false
+				src.SupportsTranscoding = true
+			}
+			if !canDirectStream {
+				src.SupportsDirectStream = false
+				src.DirectStreamUrl = ""
+				src.SupportsTranscoding = true
+			}
+		}
+
+		// 3. 应用客户端显式开关（EnableDirectPlay / EnableDirectStream / EnableTranscoding）
+		if enableDirectPlay != nil && !*enableDirectPlay {
+			src.SupportsDirectPlay = false
+		}
+		if enableDirectStream != nil && !*enableDirectStream {
+			src.SupportsDirectStream = false
+			src.DirectStreamUrl = ""
+		}
+
+		// 4. 码率超限或双直连均被禁用时，启用转码路径
+		if (!src.SupportsDirectPlay && !src.SupportsDirectStream) ||
+			(maxStreamingBitrate > 0 && src.Bitrate > 0 && maxStreamingBitrate < src.Bitrate) {
 			src.SupportsTranscoding = true
 		}
-		if req.EnableTranscoding != nil && !*req.EnableTranscoding {
+		if enableTranscoding != nil && !*enableTranscoding {
 			src.SupportsTranscoding = false
 		}
+
 		if src.SupportsTranscoding {
 			if src.TranscodingUrl == "" {
 				src.TranscodingUrl = fmt.Sprintf("/Videos/%s/master.m3u8", src.Id)
@@ -127,6 +201,12 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 				values.Set("maxBitrate", strconv.Itoa(maxStreamingBitrate))
 				src.Bitrate = maxStreamingBitrate
 			}
+			if src.DefaultAudioStreamIndex != nil {
+				values.Set("AudioStreamIndex", strconv.Itoa(*src.DefaultAudioStreamIndex))
+			}
+			if src.DefaultSubtitleStreamIndex != nil {
+				values.Set("SubtitleStreamIndex", strconv.Itoa(*src.DefaultSubtitleStreamIndex))
+			}
 			if token != "" {
 				values.Set("api_key", token)
 			}
@@ -138,6 +218,166 @@ func (h *Handler) PlaybackInfoHandler(c *gin.Context) {
 		MediaSources:  sources,
 		PlaySessionId: playSessionID,
 	})
+}
+
+// evaluateDeviceProfile 根据客户端上报的 DirectPlayProfiles 判断当前媒体源是否可直放 / 可容器封装直通。
+func evaluateDeviceProfile(profile *DeviceProfileRequest, src *MediaSourceInfo) (canDirectPlay, canDirectStream bool) {
+	if profile == nil || len(profile.DirectPlayProfiles) == 0 || src == nil {
+		return true, true
+	}
+
+	videoCodec := ""
+	audioCodec := ""
+	selectedAudioIdx := -1
+	if src.DefaultAudioStreamIndex != nil {
+		selectedAudioIdx = *src.DefaultAudioStreamIndex
+	}
+	for _, st := range src.MediaStreams {
+		switch st.Type {
+		case "Video":
+			if videoCodec == "" {
+				videoCodec = normalizeCodecName(st.Codec)
+			}
+		case "Audio":
+			if selectedAudioIdx >= 0 && st.Index == selectedAudioIdx {
+				audioCodec = normalizeCodecName(st.Codec)
+			} else if audioCodec == "" {
+				audioCodec = normalizeCodecName(st.Codec)
+			}
+		}
+	}
+	container := normalizeContainerName(src.Container)
+
+	hasVideoProfile := false
+	videoCodecSupported := false
+	audioCodecSupported := audioCodec == ""
+
+	for _, dp := range profile.DirectPlayProfiles {
+		if dp.Type != "" && !strings.EqualFold(dp.Type, "Video") {
+			continue
+		}
+		hasVideoProfile = true
+
+		cMatch := container == "" || matchCodecList(dp.Container, container, normalizeContainerName)
+		vMatch := videoCodec == "" || matchCodecList(dp.VideoCodec, videoCodec, normalizeCodecName)
+		aMatch := audioCodec == "" || matchCodecList(dp.AudioCodec, audioCodec, normalizeCodecName)
+
+		if vMatch {
+			videoCodecSupported = true
+		}
+		if aMatch {
+			audioCodecSupported = true
+		}
+		if cMatch && vMatch && aMatch {
+			return true, true
+		}
+	}
+
+	if !hasVideoProfile {
+		return true, true
+	}
+	// 容器不匹配但视频和音频编码均受客户端支持时，允许走 DirectStream（remux）
+	return false, videoCodecSupported && audioCodecSupported
+}
+
+func matchCodecList(rawList, target string, norm func(string) string) bool {
+	rawList = strings.TrimSpace(rawList)
+	if rawList == "" || rawList == "*" {
+		return true
+	}
+	want := norm(target)
+	for _, entry := range strings.Split(rawList, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.HasPrefix(entry, "-") {
+			if norm(strings.TrimPrefix(entry, "-")) == want {
+				return false
+			}
+			continue
+		}
+		if norm(entry) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeCodecName(c string) string {
+	switch strings.ToLower(strings.TrimSpace(c)) {
+	case "h264", "avc", "avc1", "x264":
+		return "h264"
+	case "hevc", "h265", "hev1", "hvc1", "x265":
+		return "hevc"
+	case "av1", "av01":
+		return "av1"
+	case "vp9", "vp09":
+		return "vp9"
+	case "mpeg4", "mp4v":
+		return "mpeg4"
+	case "aac", "mp4a":
+		return "aac"
+	case "ac3", "a52":
+		return "ac3"
+	case "eac3", "ec3", "ec-3":
+		return "eac3"
+	case "dts", "dca", "dts-hd", "dtshd":
+		return "dts"
+	case "truehd", "mlp":
+		return "truehd"
+	default:
+		return strings.ToLower(strings.TrimSpace(c))
+	}
+}
+
+func normalizeContainerName(c string) string {
+	switch strings.ToLower(strings.TrimSpace(strings.TrimPrefix(c, "."))) {
+	case "matroska", "mkv":
+		return "mkv"
+	case "mp4", "m4v":
+		return "mp4"
+	case "mov", "quicktime":
+		return "mov"
+	case "mpegts", "ts", "m2ts":
+		return "ts"
+	default:
+		return strings.ToLower(strings.TrimSpace(strings.TrimPrefix(c, ".")))
+	}
+}
+
+func hasStreamOfType(streams []MediaStream, streamType string, index int) bool {
+	for _, s := range streams {
+		if s.Type == streamType && s.Index == index {
+			return true
+		}
+	}
+	return false
+}
+
+func optionalBoolQuery(c *gin.Context, key string) *bool {
+	raw := strings.ToLower(strings.TrimSpace(queryInsensitive(c, key)))
+	if raw == "true" || raw == "1" {
+		v := true
+		return &v
+	}
+	if raw == "false" || raw == "0" {
+		v := false
+		return &v
+	}
+	return nil
+}
+
+func optionalIntQuery(c *gin.Context, key string) *int {
+	raw := strings.TrimSpace(queryInsensitive(c, key))
+	if raw == "" {
+		return nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return nil
+	}
+	return &n
 }
 
 func appendPlaybackQuery(raw string, values url.Values) string {

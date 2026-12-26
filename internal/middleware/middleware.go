@@ -30,9 +30,9 @@ func CORS(allowedOrigins ...string) gin.HandlerFunc {
 		// 判断是否允许该 Origin
 		if origin != "" && (allowAll || originSet[origin]) {
 			c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
-			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-ID, X-Client-Version, X-Client-Platform, X-Nowen-Desktop-Token")
-			c.Writer.Header().Set("Access-Control-Expose-Headers", "X-Request-ID")
+			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Range, X-Request-ID, X-Client-Version, X-Client-Platform, X-Nowen-Desktop-Token, X-Application-Version, X-Emby-Authorization, X-Emby-Token, X-Emby-ApiKey, X-Emby-Client, X-Emby-Client-Version, X-Emby-Device-Id, X-Emby-Device-Name, X-Emby-Language, X-MediaBrowser-Token")
+			c.Writer.Header().Set("Access-Control-Expose-Headers", "X-Request-ID, Content-Length, Content-Range, Accept-Ranges, ETag, Last-Modified, X-Application-Error-Code")
 			c.Writer.Header().Set("Access-Control-Max-Age", "86400")
 			c.Writer.Header().Set("Vary", "Origin")
 		}

@@ -47,6 +47,9 @@ type Handler struct {
 	// 懒加载预热节流（服务重启或新扫描入库后，避免客户端持旧数字 ID 404）
 	warmupMu   *sync.Mutex
 	lastWarmup *time.Time
+
+	// WebSocket 集线器（用于推送播放状态与媒体库变更）
+	wsHub *WSHub
 }
 
 // NewHandler 构造 Emby 兼容层。
@@ -135,12 +138,49 @@ func (h *Handler) WarmupAllFromDB() {
 			}
 			seasonCount = len(pairs)
 		}
+		// 预热 Media 的 Genre / Studio 派生 ID（确保重启后 GenreIds / StudioIds 筛选不失效）
+		type mediaMeta struct {
+			Genres string
+			Studio string
+		}
+		var mMeta []mediaMeta
+		if err := h.mediaRepo.DB().Model(&model.Media{}).
+			Select("genres, studio").
+			Where("genres != '' OR studio != ''").
+			Scan(&mMeta).Error; err == nil {
+			for _, mm := range mMeta {
+				for _, g := range splitGenres(mm.Genres) {
+					_ = h.idMap.ToEmbyID("genre:" + g)
+				}
+				if st := strings.TrimSpace(mm.Studio); st != "" {
+					_ = h.idMap.ToEmbyID("studio:" + st)
+				}
+			}
+		}
 	}
 	if h.seriesRepo != nil && h.seriesRepo.DB() != nil {
 		var ids []string
 		if err := h.seriesRepo.DB().Model(&model.Series{}).Pluck("id", &ids).Error; err == nil {
 			h.idMap.RegisterMany(ids)
 			seriesCount = len(ids)
+		}
+		type seriesMeta struct {
+			Genres string
+			Studio string
+		}
+		var sMeta []seriesMeta
+		if err := h.seriesRepo.DB().Model(&model.Series{}).
+			Select("genres, studio").
+			Where("genres != '' OR studio != ''").
+			Scan(&sMeta).Error; err == nil {
+			for _, sm := range sMeta {
+				for _, g := range splitGenres(sm.Genres) {
+					_ = h.idMap.ToEmbyID("genre:" + g)
+				}
+				if st := strings.TrimSpace(sm.Studio); st != "" {
+					_ = h.idMap.ToEmbyID("studio:" + st)
+				}
+			}
 		}
 	}
 	if h.personRepo != nil && h.userRepo != nil && h.userRepo.DB() != nil {

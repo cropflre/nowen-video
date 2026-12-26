@@ -147,6 +147,9 @@ func (h *Handler) parseItemsQuery(c *gin.Context) itemsQuery {
 			resolved := h.resolveID(gid)
 			if strings.HasPrefix(resolved, "genre:") {
 				q.genres = append(q.genres, strings.ToLower(strings.TrimPrefix(resolved, "genre:")))
+			} else {
+				// 未能反解为有效 genre 时写入不可匹配哨兵，避免静默忽略筛选而返回全库
+				q.genres = append(q.genres, "\x00unresolved-genre:"+gid)
 			}
 		}
 	}
@@ -175,6 +178,8 @@ func (h *Handler) parseItemsQuery(c *gin.Context) itemsQuery {
 			resolved := h.resolveID(sid)
 			if strings.HasPrefix(resolved, "studio:") {
 				q.studios = append(q.studios, strings.ToLower(strings.TrimPrefix(resolved, "studio:")))
+			} else {
+				q.studios = append(q.studios, "\x00unresolved-studio:"+sid)
 			}
 		}
 	}
@@ -262,8 +267,11 @@ func (h *Handler) ItemsHandler(c *gin.Context) {
 func (h *Handler) listItemsByIDs(c *gin.Context, userID string, q itemsQuery) {
 	items := make([]BaseItemDto, 0, len(q.ids))
 	for _, uuid := range q.ids {
+		if q.excludeUUIDs[uuid] {
+			continue
+		}
 		if dto, ok := h.loadSingleItemDTO(c, userID, uuid, false); ok {
-			if h.matchesPostFilters(dto, q) {
+			if h.matchesPostFilters(dto, uuid, q) {
 				items = append(items, dto)
 			}
 		}
@@ -365,28 +373,26 @@ func (h *Handler) listPlaylistChildren(c *gin.Context, userID string, q itemsQue
 	h.writeItemsResult(c, items, q)
 }
 
-// listLibraryChildren 列出指定媒体库下的子条目。
+// listLibraryChildren 列出指定媒体库下的子条目（无固定上限截断）。
 func (h *Handler) listLibraryChildren(c *gin.Context, userID string, q itemsQuery) {
 	want := h.decideTypes(q.includeTypes)
 	var items []BaseItemDto
 
 	if want.movie || len(q.includeTypes) == 0 {
-		list, _, err := h.mediaRepo.ListNonEpisode(1, 5000, q.parentUUID)
-		if err == nil {
+		if list, err := h.listAllNonEpisodeMedia(q.parentUUID); err == nil {
 			items = append(items, h.filterAndMapMedia(list, userID, q)...)
 		}
 	}
 	if want.series || len(q.includeTypes) == 0 {
-		seriesList, err := h.seriesRepo.ListByLibraryID(q.parentUUID)
-		if err == nil {
+		if seriesList, err := h.listAllSeries(q.parentUUID); err == nil {
 			items = append(items, h.filterAndMapSeries(seriesList, userID, q)...)
 		}
 	}
 	if want.season && q.recursive {
-		if seriesList, err := h.seriesRepo.ListByLibraryID(q.parentUUID); err == nil {
+		if seriesList, err := h.listAllSeries(q.parentUUID); err == nil {
 			for i := range seriesList {
 				for _, dto := range h.buildSeasonDTOs(userID, &seriesList[i]) {
-					if h.matchesPostFilters(dto, q) {
+					if h.matchesPostFilters(dto, virtualSeasonUUID(seriesList[i].ID, dto.IndexNumber), q) {
 						items = append(items, dto)
 					}
 				}
@@ -406,11 +412,11 @@ func (h *Handler) listLibraryChildren(c *gin.Context, userID string, q itemsQuer
 		}
 	}
 	if want.boxSet && h.collectionRepo != nil {
-		if colls, _, err := h.collectionRepo.ForLibrary(q.parentUUID).ListLibraryCollections(1, 500, 0, 0, ""); err == nil {
+		if colls, _, err := h.collectionRepo.ForLibrary(q.parentUUID).ListLibraryCollections(0, 0, 0, 0, ""); err == nil {
 			for i := range colls {
 				dto := h.mapCollectionToItem(&colls[i].MovieCollection)
 				dto.ParentId = h.idMap.ToEmbyID(q.parentUUID)
-				if h.matchesPostFilters(dto, q) {
+				if h.matchesPostFilters(dto, colls[i].ID, q) {
 					items = append(items, dto)
 				}
 			}
@@ -434,40 +440,38 @@ func (h *Handler) listSeriesEpisodes(c *gin.Context, userID string, q itemsQuery
 	h.writeItemsResult(c, items, q)
 }
 
-// listGlobalItems 跨所有媒体库查询。
+// listGlobalItems 跨所有媒体库查询（对完整结果集计数和排序后再分页，不提前截断）。
 func (h *Handler) listGlobalItems(c *gin.Context, userID string, q itemsQuery) {
 	want := h.decideTypes(q.includeTypes)
 	var items []BaseItemDto
 
-	// 搜索快路径
+	// 搜索路径（完整检索后统一过滤、排序、分页）
 	if q.searchTerm != "" {
 		if want.movie || want.episode || len(q.includeTypes) == 0 {
-			res, _, err := h.mediaRepo.Search(q.searchTerm, 1, 200)
-			if err == nil {
+			if res, err := h.searchAllMedia(q.searchTerm); err == nil {
 				items = append(items, h.filterAndMapMedia(res, userID, q)...)
 			}
 		}
 		if want.series || len(q.includeTypes) == 0 {
-			res, _, err := h.seriesRepo.SearchSeries(q.searchTerm, 1, 200)
-			if err == nil {
+			if res, err := h.searchAllSeries(q.searchTerm); err == nil {
 				items = append(items, h.filterAndMapSeries(res, userID, q)...)
 			}
 		}
 		if want.boxSet && h.collectionRepo != nil {
-			if colls, err := h.collectionRepo.Search(q.searchTerm, 50); err == nil {
+			if colls, err := h.collectionRepo.Search(q.searchTerm, 500); err == nil {
 				for i := range colls {
 					dto := h.mapCollectionToItem(&colls[i])
-					if h.matchesPostFilters(dto, q) {
+					if h.matchesPostFilters(dto, colls[i].ID, q) {
 						items = append(items, dto)
 					}
 				}
 			}
 		}
 		if want.person && h.personRepo != nil {
-			if people, err := h.personRepo.Search(q.searchTerm, 50); err == nil {
+			if people, _, err := h.personRepo.SearchPaged(q.searchTerm, 0, 0); err == nil {
 				for i := range people {
 					dto := h.mapPersonToItem(&people[i])
-					if h.matchesPostFilters(dto, q) {
+					if h.matchesPostFilters(dto, people[i].ID, q) {
 						items = append(items, dto)
 					}
 				}
@@ -478,22 +482,20 @@ func (h *Handler) listGlobalItems(c *gin.Context, userID string, q itemsQuery) {
 	}
 
 	if want.movie || len(q.includeTypes) == 0 {
-		res, _, err := h.mediaRepo.ListNonEpisode(1, 5000, "")
-		if err == nil {
+		if res, err := h.listAllNonEpisodeMedia(""); err == nil {
 			items = append(items, h.filterAndMapMedia(res, userID, q)...)
 		}
 	}
 	if want.series || len(q.includeTypes) == 0 {
-		res, _, err := h.seriesRepo.List(1, 5000, "")
-		if err == nil {
+		if res, err := h.listAllSeries(""); err == nil {
 			items = append(items, h.filterAndMapSeries(res, userID, q)...)
 		}
 	}
 	if want.season {
-		if res, _, err := h.seriesRepo.List(1, 2000, ""); err == nil {
+		if res, err := h.listAllSeries(""); err == nil {
 			for i := range res {
 				for _, dto := range h.buildSeasonDTOs(userID, &res[i]) {
-					if h.matchesPostFilters(dto, q) {
+					if h.matchesPostFilters(dto, virtualSeasonUUID(res[i].ID, dto.IndexNumber), q) {
 						items = append(items, dto)
 					}
 				}
@@ -510,7 +512,7 @@ func (h *Handler) listGlobalItems(c *gin.Context, userID string, q itemsQuery) {
 		if colls, err := h.collectionRepo.ListAll(); err == nil {
 			for i := range colls {
 				dto := h.mapCollectionToItem(&colls[i])
-				if h.matchesPostFilters(dto, q) {
+				if h.matchesPostFilters(dto, colls[i].ID, q) {
 					items = append(items, dto)
 				}
 			}
@@ -520,7 +522,7 @@ func (h *Handler) listGlobalItems(c *gin.Context, userID string, q itemsQuery) {
 		if pls, err := h.playlistRepo.ListByUserID(userID); err == nil {
 			for i := range pls {
 				dto := h.mapPlaylistToItem(&pls[i])
-				if h.matchesPostFilters(dto, q) {
+				if h.matchesPostFilters(dto, pls[i].ID, q) {
 					items = append(items, dto)
 				}
 			}
@@ -535,6 +537,52 @@ func (h *Handler) listGlobalItems(c *gin.Context, userID string, q itemsQuery) {
 	}
 
 	h.writeItemsResult(c, items, q)
+}
+
+func (h *Handler) listAllNonEpisodeMedia(libraryID string) ([]model.Media, error) {
+	if h.mediaRepo == nil {
+		return nil, nil
+	}
+	return h.mediaRepo.RecentNonEpisodeAll(libraryID)
+}
+
+func (h *Handler) listAllSeries(libraryID string) ([]model.Series, error) {
+	if h.seriesRepo == nil {
+		return nil, nil
+	}
+	var list []model.Series
+	query := h.seriesRepo.DB().Model(&model.Series{})
+	if libraryID != "" {
+		query = query.Where("library_id = ?", libraryID)
+	}
+	err := query.Order("title ASC, id ASC").Find(&list).Error
+	return list, err
+}
+
+func (h *Handler) searchAllMedia(keyword string) ([]model.Media, error) {
+	if h.mediaRepo == nil || h.mediaRepo.DB() == nil {
+		return nil, nil
+	}
+	pattern := "%" + keyword + "%"
+	var list []model.Media
+	err := h.mediaRepo.DB().Model(&model.Media{}).
+		Where("title LIKE ? OR orig_title LIKE ? OR episode_title LIKE ? OR genres LIKE ?", pattern, pattern, pattern, pattern).
+		Order("created_at DESC, id ASC").
+		Find(&list).Error
+	return list, err
+}
+
+func (h *Handler) searchAllSeries(keyword string) ([]model.Series, error) {
+	if h.seriesRepo == nil || h.seriesRepo.DB() == nil {
+		return nil, nil
+	}
+	pattern := "%" + keyword + "%"
+	var list []model.Series
+	err := h.seriesRepo.DB().Model(&model.Series{}).
+		Where("title LIKE ? OR orig_title LIKE ? OR genres LIKE ?", pattern, pattern, pattern).
+		Order("created_at DESC, id ASC").
+		Find(&list).Error
+	return list, err
 }
 
 // ItemPrefixesHandler 对应 /Items/Prefixes。
@@ -558,22 +606,14 @@ func (h *Handler) ItemPrefixesHandler(c *gin.Context) {
 	}
 
 	if want.movie || len(q.includeTypes) == 0 {
-		list, _, err := h.mediaRepo.ListNonEpisode(1, 5000, q.parentUUID)
-		if err == nil {
+		if list, err := h.listAllNonEpisodeMedia(q.parentUUID); err == nil {
 			for i := range list {
 				addPrefix(list[i].Title)
 			}
 		}
 	}
 	if want.series || len(q.includeTypes) == 0 {
-		var list []model.Series
-		var err error
-		if q.parentUUID != "" {
-			list, err = h.seriesRepo.ListByLibraryID(q.parentUUID)
-		} else {
-			list, _, err = h.seriesRepo.List(1, 5000, "")
-		}
-		if err == nil {
+		if list, err := h.listAllSeries(q.parentUUID); err == nil {
 			for i := range list {
 				addPrefix(list[i].Title)
 			}
@@ -635,8 +675,63 @@ func (h *Handler) decideTypes(types []string) itemTypeFlags {
 	return f
 }
 
+type userStateCache struct {
+	watches map[string]*model.WatchHistory
+	favs    map[string]bool
+}
+
+func (h *Handler) loadUserStateCache(userID string) *userStateCache {
+	cache := &userStateCache{
+		watches: make(map[string]*model.WatchHistory),
+		favs:    make(map[string]bool),
+	}
+	if userID == "" {
+		return cache
+	}
+	if h.watchRepo != nil {
+		if all, err := h.watchRepo.GetAllByUserID(userID); err == nil {
+			for i := range all {
+				rec := all[i]
+				cache.watches[rec.MediaID] = &rec
+			}
+		}
+	}
+	if h.favoriteRepo != nil && h.mediaRepo != nil && h.mediaRepo.DB() != nil {
+		var favMediaIDs []string
+		if err := h.userRepo.DB().Model(&model.Favorite{}).
+			Where("user_id = ?", userID).
+			Pluck("media_id", &favMediaIDs).Error; err == nil {
+			for _, id := range favMediaIDs {
+				cache.favs[id] = true
+			}
+		}
+	}
+	return cache
+}
+
+func (c *userStateCache) userDataForMedia(m *model.Media) *UserItemData {
+	if m == nil {
+		return nil
+	}
+	ud := &UserItemData{Key: m.ID}
+	if hst, ok := c.watches[m.ID]; ok && hst != nil {
+		ud.PlaybackPositionTicks = secondsToTicks(hst.Position)
+		ud.Played = hst.Completed
+		if hst.Duration > 0 {
+			ud.PlayedPercentage = hst.Position / hst.Duration * 100.0
+		}
+		ud.LastPlayedDate = formatEmbyTime(hst.UpdatedAt)
+		if hst.Completed || hst.Position > 0 {
+			ud.PlayCount = 1
+		}
+	}
+	ud.IsFavorite = c.favs[m.ID]
+	return ud
+}
+
 func (h *Handler) filterAndMapMedia(list []model.Media, userID string, q itemsQuery) []BaseItemDto {
 	want := h.decideTypes(q.includeTypes)
+	state := h.loadUserStateCache(userID)
 	out := make([]BaseItemDto, 0, len(list))
 	for i := range list {
 		m := &list[i]
@@ -693,7 +788,7 @@ func (h *Handler) filterAndMapMedia(list []model.Media, userID string, q itemsQu
 			continue
 		}
 
-		ud := h.buildUserItemData(userID, m)
+		ud := state.userDataForMedia(m)
 		if q.filterIsFav && (ud == nil || !ud.IsFavorite) {
 			continue
 		}
@@ -762,17 +857,68 @@ func (h *Handler) filterAndMapSeries(list []model.Series, userID string, q items
 	return out
 }
 
-func (h *Handler) matchesPostFilters(dto BaseItemDto, q itemsQuery) bool {
+func (h *Handler) matchesPostFilters(dto BaseItemDto, uuid string, q itemsQuery) bool {
+	if uuid != "" && q.excludeUUIDs[uuid] {
+		return false
+	}
+	if len(q.includeTypes) > 0 {
+		matchedType := false
+		dtoTypeLower := strings.ToLower(dto.Type)
+		for _, wantType := range q.includeTypes {
+			wt := strings.ToLower(wantType)
+			if wt == dtoTypeLower || (wt == "video" && (dtoTypeLower == "movie" || dtoTypeLower == "episode")) {
+				matchedType = true
+				break
+			}
+		}
+		if !matchedType {
+			return false
+		}
+	}
 	if q.excludeTypes[strings.ToLower(dto.Type)] {
+		return false
+	}
+	if len(q.years) > 0 && !q.years[dto.ProductionYear] {
+		return false
+	}
+	if q.minRating > 0 && dto.CommunityRating < q.minRating {
+		return false
+	}
+	if len(q.genres) > 0 && !matchesAnyGenre(strings.Join(dto.Genres, ","), q.genres) {
+		return false
+	}
+	if len(q.studios) > 0 {
+		studioNames := make([]string, 0, len(dto.Studios))
+		for _, st := range dto.Studios {
+			studioNames = append(studioNames, st.Name)
+		}
+		if !matchesAnyStudio(strings.Join(studioNames, ","), q.studios) {
+			return false
+		}
+	}
+	if len(q.officialRatings) > 0 && !q.officialRatings[strings.ToLower(strings.TrimSpace(dto.OfficialRating))] {
+		return false
+	}
+	if q.hasSubtitles != nil && dto.HasSubtitles != *q.hasSubtitles {
 		return false
 	}
 	if q.isFolder != nil && dto.IsFolder != *q.isFolder {
 		return false
 	}
+	if q.searchTerm != "" {
+		needle := strings.ToLower(q.searchTerm)
+		if !strings.Contains(strings.ToLower(dto.Name), needle) &&
+			!strings.Contains(strings.ToLower(dto.OriginalTitle), needle) {
+			return false
+		}
+	}
 	if !matchesNameBounds(dto.Name, q.nameStartsWith, q.nameStartsOrGt, q.nameLessThan) {
 		return false
 	}
 	if q.filterIsFav && (dto.UserData == nil || !dto.UserData.IsFavorite) {
+		return false
+	}
+	if q.filterIsResume && (dto.UserData == nil || dto.UserData.PlaybackPositionTicks <= 0 || dto.UserData.Played) {
 		return false
 	}
 	if q.filterIsPlayed != nil {
@@ -1512,21 +1658,18 @@ func (h *Handler) GenresHandler(c *gin.Context) {
 	limit := getIntQuery(c, "Limit", 500)
 
 	set := make(map[string]struct{}, 64)
-	medias, _, _ := h.mediaRepo.List(1, 3000, parentUUID)
-	for _, m := range medias {
-		for _, g := range splitGenres(m.Genres) {
-			set[g] = struct{}{}
+	if medias, err := h.listAllNonEpisodeMedia(parentUUID); err == nil {
+		for _, m := range medias {
+			for _, g := range splitGenres(m.Genres) {
+				set[g] = struct{}{}
+			}
 		}
 	}
-	var seriesList []model.Series
-	if parentUUID != "" {
-		seriesList, _ = h.seriesRepo.ListByLibraryID(parentUUID)
-	} else {
-		seriesList, _, _ = h.seriesRepo.List(1, 2000, "")
-	}
-	for _, s := range seriesList {
-		for _, g := range splitGenres(s.Genres) {
-			set[g] = struct{}{}
+	if seriesList, err := h.listAllSeries(parentUUID); err == nil {
+		for _, s := range seriesList {
+			for _, g := range splitGenres(s.Genres) {
+				set[g] = struct{}{}
+			}
 		}
 	}
 

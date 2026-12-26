@@ -82,9 +82,11 @@ func TestEmbyCannotBypassChildPolicyOrFetchAnonymousArtwork(t *testing.T) {
 	}
 
 	// 开启严格模式 RequireImageAuth=true 时，匿名图片必须返回 401
-	strictCfg := *cfg
+	strictCfg := &config.Config{}
+	strictCfg.Secrets.JWTSecret = cfg.Secrets.JWTSecret
+	strictCfg.Emby.PublicUserListEnabled = cfg.Emby.PublicUserListEnabled
 	strictCfg.Emby.RequireImageAuth = true
-	strictH := NewHandler(&strictCfg, zap.NewNop().Sugar(), auth, nil, repos)
+	strictH := NewHandler(strictCfg, zap.NewNop().Sugar(), auth, nil, repos)
 	strictR := gin.New()
 	RegisterRoutes(strictR, strictH, strictCfg.Secrets.JWTSecret)
 	for _, prefix := range []string{"", "/emby"} {

@@ -649,3 +649,102 @@ func TestThirdPartyCollectionsPlaylistsAndDisplayPreferences(t *testing.T) {
 		t.Fatalf("read display prefs failed: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// TestThirdPartyRestrictedUserLibraryIsolationWithRealAssets 验证受限用户的图片（真实海报文件）、多版本、MediaSourceId 覆盖与演职员列表严格隔离。
+func TestThirdPartyRestrictedUserLibraryIsolationWithRealAssets(t *testing.T) {
+	env := setupThirdPartyTestEnv(t)
+
+	// 创建受限用户（仅允许访问 movieLibID，不能访问 secretLib）
+	secretLibID := "lib-secret"
+	secretPoster := filepath.Join(env.tempDir, "secret-poster.jpg")
+	secretVideo := filepath.Join(env.tempDir, "secret-video.mkv")
+	writeTestJPEG(t, secretPoster, 200, 300)
+	if err := os.WriteFile(secretVideo, []byte("top-secret-video-bytes"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	secretMediaID := "media-secret-1"
+	secretPersonID := "person-secret"
+	restrictedUserID := "user-restricted"
+	for _, row := range []any{
+		&model.User{ID: restrictedUserID, Username: "bob", Password: "unused", Role: "user"},
+		&model.UserPermission{UserID: restrictedUserID, AllowedLibraries: env.movieLibID},
+		&model.Library{ID: secretLibID, Name: "Secret", Path: env.tempDir, Type: "movie"},
+		&model.Media{
+			ID: secretMediaID, LibraryID: secretLibID, Title: "Secret Cut",
+			FilePath: secretVideo, FileSize: 22, MediaType: "movie",
+			PosterPath: secretPoster, VersionGroup: "vg-inception", VersionTag: "Secret 8K",
+		},
+		&model.Person{ID: secretPersonID, Name: "Hidden Actor"},
+		&model.MediaPerson{ID: "mp-secret", MediaID: secretMediaID, PersonID: secretPersonID, Role: "actor"},
+	} {
+		if err := env.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.h.WarmupAllFromDB()
+
+	claims := middleware.Claims{
+		UserID: restrictedUserID, Username: "bob", Role: "user",
+		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+	}
+	bobToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(env.cfg.Secrets.JWTSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobHeaders := map[string]string{"X-Emby-Token": bobToken}
+
+	secretEmbyID := env.h.idMap.ToEmbyID(secretMediaID)
+	visibleEmbyID := env.h.idMap.ToEmbyID(env.movie1ID)
+
+	// 1. 携带受限用户 Token 访问隐藏库真实海报文件，必须被 libraryAccess 在 ImageHandler 之前拦截为 404
+	imgResp := env.do(http.MethodGet, "/emby/Items/"+secretEmbyID+"/Images/Primary", "", bobHeaders)
+	if imgResp.Code != http.StatusNotFound {
+		t.Fatalf("restricted user fetched hidden real poster: status=%d len=%d", imgResp.Code, imgResp.Body.Len())
+	}
+
+	// 2. 多版本 PlaybackInfo 不得泄露隐藏库中的同 VersionGroup 版本
+	pbResp := env.do(http.MethodGet, "/emby/Items/"+visibleEmbyID+"/PlaybackInfo", "", bobHeaders)
+	if pbResp.Code != http.StatusOK || strings.Contains(pbResp.Body.String(), "Secret 8K") || strings.Contains(pbResp.Body.String(), secretEmbyID) {
+		t.Fatalf("PlaybackInfo leaked hidden library version: %d %s", pbResp.Code, pbResp.Body.String())
+	}
+
+	// 3. Videos/:visibleId/stream?MediaSourceId={secretId} 不得绕过分库权限
+	streamResp := env.do(http.MethodGet, "/emby/Videos/"+visibleEmbyID+"/stream?Static=true&MediaSourceId="+secretEmbyID, "", bobHeaders)
+	if streamResp.Code != http.StatusNotFound || strings.Contains(streamResp.Body.String(), "top-secret") {
+		t.Fatalf("MediaSourceId bypassed library visibility: %d %s", streamResp.Code, streamResp.Body.String())
+	}
+
+	// 4. Persons 列表不得暴露仅存在于隐藏库的演职员
+	personsResp := env.do(http.MethodGet, "/emby/Persons", "", bobHeaders)
+	if personsResp.Code != http.StatusOK || strings.Contains(personsResp.Body.String(), "Hidden Actor") {
+		t.Fatalf("Persons leaked hidden library actor: %d %s", personsResp.Code, personsResp.Body.String())
+	}
+}
+
+// TestThirdPartySubtitleVTTToSRTAndStartOffset 验证 VTT→SRT 反向转换与 startPositionTicks 时间偏移裁剪。
+func TestThirdPartySubtitleVTTToSRTAndStartOffset(t *testing.T) {
+	env := setupThirdPartyTestEnv(t)
+
+	vttPath := filepath.Join(env.tempDir, "sample.eng.vtt")
+	vttData := "WEBVTT\n\n00:00:02.000 --> 00:00:04.000\nEarly line\n\n00:00:10.000 --> 00:00:15.500\nTarget line\n"
+	if err := os.WriteFile(vttPath, []byte(vttData), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.db.Model(&model.Media{}).Where("id = ?", env.movie1V2ID).Update("subtitle_paths", vttPath).Error; err != nil {
+		t.Fatal(err)
+	}
+	v2EmbyID := env.h.idMap.ToEmbyID(env.movie1V2ID)
+
+	// 1. VTT -> SRT 转换
+	srtResp := env.do(http.MethodGet, "/emby/Videos/"+v2EmbyID+"/"+v2EmbyID+"/Subtitles/2/Stream.srt", "", env.authHeaders())
+	if srtResp.Code != http.StatusOK || !strings.Contains(srtResp.Body.String(), "00:00:02,000 --> 00:00:04,000") {
+		t.Fatalf("VTT->SRT failed: %d %s", srtResp.Code, srtResp.Body.String())
+	}
+
+	// 2. startPositionTicks=5s (50_000_000 ticks) 裁剪早于 5s 的字幕并将后续字幕前移 5s
+	shiftedResp := env.do(http.MethodGet, "/emby/Videos/"+v2EmbyID+"/"+v2EmbyID+"/Subtitles/2/50000000/Stream.vtt", "", env.authHeaders())
+	body := shiftedResp.Body.String()
+	if shiftedResp.Code != http.StatusOK || strings.Contains(body, "Early line") || !strings.Contains(body, "00:00:05.000 --> 00:00:10.500") {
+		t.Fatalf("startPositionTicks offset failed: %d %s", shiftedResp.Code, body)
+	}
+}

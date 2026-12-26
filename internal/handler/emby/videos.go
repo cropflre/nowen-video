@@ -36,23 +36,27 @@ func queryStaticFlag(c *gin.Context) (val string, present bool) {
 }
 
 func (h *Handler) serveVideoStream(c *gin.Context, forceOriginal bool) {
+	scoped := h.browse(c)
 	embyID := c.Param("id")
-	uuid := h.resolveID(embyID)
+	uuid := scoped.resolveID(embyID)
 	if uuid == "" {
 		c.JSON(http.StatusNotFound, gin.H{"Error": "Item not found"})
 		return
 	}
 
-	// 支持通过 MediaSourceId 指定多版本中的具体文件
+	// 支持通过 MediaSourceId 指定多版本中的具体文件（严格在当前用户可见库作用域内校验）
 	if sourceID := strings.TrimSpace(queryInsensitive(c, "MediaSourceId")); sourceID != "" {
-		if resolvedSource := h.resolveID(sourceID); resolvedSource != "" && resolvedSource != uuid {
-			if _, err := h.mediaRepo.FindByID(resolvedSource); err == nil {
+		if resolvedSource := scoped.resolveID(sourceID); resolvedSource != "" && resolvedSource != uuid {
+			if _, err := scoped.mediaRepo.FindByID(resolvedSource); err == nil {
 				uuid = resolvedSource
+			} else {
+				c.JSON(http.StatusNotFound, gin.H{"Error": "Media not found"})
+				return
 			}
 		}
 	}
 
-	media, err := h.mediaRepo.FindByID(uuid)
+	media, err := scoped.mediaRepo.FindByID(uuid)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"Error": "Media not found"})
 		return

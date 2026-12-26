@@ -40,17 +40,19 @@ func RegisterRoutes(r *gin.Engine, h *Handler, jwtSecret string) {
 	var wsHub *WSHub
 	if h.cfg.Emby.EnableWebSocket {
 		wsHub = NewWSHub(h.logger)
+		h.wsHub = wsHub
 	}
 
 	authMW := EmbyAuthWithValidator(jwtSecret, validator, deviceValidator)
-	imageAuthMW := embyImageAuthMiddleware(h, authMW)
+	imageAuthMW := embyImageOptionalAuthMiddleware(h, authMW)
+	imageAccessMW := embyImageLibraryAccessMiddleware(h)
 
 	// 1. 挂载标准 PascalCase 路由到主 gin.Engine（快路径）
-	mountBothPrefixes(r, h, corsMW, authMW, imageAuthMW, wsHub, jwtSecret, validator, deviceValidator, false)
+	mountBothPrefixes(r, h, corsMW, authMW, imageAuthMW, imageAccessMW, wsHub, jwtSecret, validator, deviceValidator, false)
 
 	// 2. 构建内部全小写 Emby 子路由器，兜底所有非标准大小写 / /Emby/ / 双斜杠变体
 	subRouter := gin.New()
-	mountBothPrefixes(subRouter, h, corsMW, authMW, imageAuthMW, wsHub, jwtSecret, validator, deviceValidator, true)
+	mountBothPrefixes(subRouter, h, corsMW, authMW, imageAuthMW, imageAccessMW, wsHub, jwtSecret, validator, deviceValidator, true)
 	matcher := buildEmbyRouteMatcher(subRouter.Routes())
 
 	// 3. 在主引擎上注册全局未命中拦截器（早于后续挂载的 SPAFallback 执行）
@@ -125,7 +127,7 @@ func splitCleanPath(p string) []string {
 func mountBothPrefixes(
 	engine *gin.Engine,
 	h *Handler,
-	corsMW, authMW, imageAuthMW gin.HandlerFunc,
+	corsMW, authMW, imageAuthMW, imageAccessMW gin.HandlerFunc,
 	wsHub *WSHub,
 	jwtSecret string,
 	validator middleware.TokenVersionProvider,
@@ -140,7 +142,7 @@ func mountBothPrefixes(
 			grp = engine.Group(prefix, corsMW)
 		}
 		registerEmbyPublic(grp, h, lowercase)
-		registerEmbyImages(grp, h, imageAuthMW, lowercase)
+		registerEmbyImages(grp, h, imageAuthMW, imageAccessMW, lowercase)
 
 		secured := grp.Group("", authMW, h.libraryAccess)
 		registerEmbyAuthedWithOptions(secured, h, lowercase, prefix != "")
@@ -152,12 +154,15 @@ func mountBothPrefixes(
 	}
 }
 
-// embyImageAuthMiddleware 实现方案 A 的图片鉴权逻辑：
-//   - 若 emby.require_image_auth=true：强制要求有效 Token 与分库校验；
-//   - 若 emby.require_image_auth=false（默认）：
-//       * 未携带 Token → 放行匿名拉图（标准 Emby/Jellyfin 行为）；
-//       * 携带了 Token → 仍严格校验 Token 有效性、设备撤权、儿童账号拦截与分库隔离。
-func embyImageAuthMiddleware(h *Handler, authMW gin.HandlerFunc) gin.HandlerFunc {
+// embyImageOptionalAuthMiddleware 与 embyImageLibraryAccessMiddleware 串联在 Gin 中间件链中：
+// 必须拆分为两个顺序中间件，避免在单个中间件内调用 authMW（其内部会 c.Next() 直接执行 handler）
+// 导致 libraryAccess 落到 ImageHandler 之后。
+//
+// 方案 A 策略：
+//   - emby.require_image_auth=true：强制要求有效 Token；
+//   - emby.require_image_auth=false（默认）：未带 Token 时放行匿名拉图；
+//     带了 Token 时先完整校验 Token/撤权/儿童账号，再由下一个中间件强制执行分库权限隔离。
+func embyImageOptionalAuthMiddleware(h *Handler, authMW gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, _ := extractToken(c)
 		if !h.cfg.Emby.RequireImageAuth && token == "" {
@@ -165,7 +170,13 @@ func embyImageAuthMiddleware(h *Handler, authMW gin.HandlerFunc) gin.HandlerFunc
 			return
 		}
 		authMW(c)
-		if c.IsAborted() {
+	}
+}
+
+func embyImageLibraryAccessMiddleware(h *Handler) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetString("user_id") == "" {
+			c.Next()
 			return
 		}
 		h.libraryAccess(c)
@@ -362,10 +373,10 @@ func registerEmbyPublic(g *gin.RouterGroup, h *Handler, lc bool) {
 	g.GET(p("/QuickConnect/Enabled"), h.QuickConnectEnabledHandler)
 }
 
-// registerEmbyImages 注册图片端点（方案 A：默认支持匿名拉图，带 Token 时严格校验）。
-func registerEmbyImages(g *gin.RouterGroup, h *Handler, imageAuthMW gin.HandlerFunc, lc bool) {
+// registerEmbyImages 注册图片端点（方案 A：默认支持匿名拉图，带 Token 时严格校验并先执行分库隔离）。
+func registerEmbyImages(g *gin.RouterGroup, h *Handler, imageAuthMW, imageAccessMW gin.HandlerFunc, lc bool) {
 	p := func(s string) string { return routePath(s, lc) }
-	img := g.Group("", imageAuthMW)
+	img := g.Group("", imageAuthMW, imageAccessMW)
 
 	img.GET(p("/Items/:id/Images/:type"), h.ImageHandler)
 	img.GET(p("/Items/:id/Images/:type/:index"), h.ImageHandler)
@@ -456,8 +467,8 @@ func registerEmbyAuthedWithOptions(g *gin.RouterGroup, h *Handler, lc bool, unde
 	g.GET(p("/Users/:userId/Items/Resume"), h.ResumeHandler)
 	g.GET(p("/Users/:userId/Items/:id/UserData"), h.GetUserDataHandler)
 	g.POST(p("/Users/:userId/Items/:id/UserData"), h.UpdateUserDataHandler)
-	g.GET(p("/Users/:userId/Items/:id"), wrapItemIDParam(h.ItemHandler))
-	g.GET(p("/Items/:id"), h.ItemHandler)
+	g.GET(p("/Users/:userId/Items/:id"), wrapItemIDParam(h))
+	g.GET(p("/Items/:id"), wrapItemIDParam(h))
 
 	// 分类 / 演职员 / 厂商 / 推荐
 	g.GET(p("/Genres"), h.GenresHandler)
@@ -475,7 +486,7 @@ func registerEmbyAuthedWithOptions(g *gin.RouterGroup, h *Handler, lc bool, unde
 	g.POST(p("/Playlists/:id/Items"), h.AddToPlaylistHandler)
 	g.DELETE(p("/Playlists/:id/Items"), h.RemoveFromPlaylistHandler)
 	if underEmbyPrefix {
-		g.GET(p("/Playlists"), h.ItemsHandler)
+		g.GET(p("/Playlists"), h.ListPlaylistsHandler)
 	}
 
 	// Shows / Seasons / Episodes
@@ -547,14 +558,41 @@ func (h *Handler) SubtitleStreamHandlerNoSource(c *gin.Context) {
 	h.SubtitleStreamHandler(c)
 }
 
-func wrapItemIDParam(h gin.HandlerFunc) gin.HandlerFunc {
+func wrapItemIDParam(h *Handler) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id := c.Param("id")
-		switch strings.ToLower(id) {
-		case "latest", "resume":
-			c.Status(http.StatusNotFound)
+		if dispatchItemLiteralKeyword(c, h) {
 			return
 		}
-		h(c)
+		h.ItemHandler(c)
 	}
+}
+
+// dispatchItemLiteralKeyword 处理混写大小写命中的动态 :id 路由（如 /emby/Items/latest、
+// /emby/Items/counts、/emby/Items/resume、/emby/Users/:u/Items/latest 等），
+// 防止因 Gin 静态段大小写敏感而被 :id 通配符误吞为 404。
+func dispatchItemLiteralKeyword(c *gin.Context, h *Handler) bool {
+	switch strings.ToLower(strings.TrimSpace(c.Param("id"))) {
+	case "latest":
+		h.LatestItemsHandler(c)
+		return true
+	case "resume":
+		h.ResumeHandler(c)
+		return true
+	case "counts":
+		h.ItemCountsHandler(c)
+		return true
+	case "prefixes":
+		h.ItemPrefixesHandler(c)
+		return true
+	case "filters":
+		h.FiltersHandler(c)
+		return true
+	case "filters2":
+		h.Filters2Handler(c)
+		return true
+	case "suggestions":
+		h.SuggestionsHandler(c)
+		return true
+	}
+	return false
 }

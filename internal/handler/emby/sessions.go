@@ -111,6 +111,9 @@ func (h *Handler) recordProgress(c *gin.Context, isStop bool) {
 	}
 	if err := h.watchRepo.Upsert(hist); err != nil {
 		h.logger.Warnf("[emby] upsert watch history failed user=%s media=%s err=%v", userID, uuid, err)
+	} else if h.wsHub != nil {
+		ud := h.buildUserItemData(userID, m)
+		h.wsHub.BroadcastUserDataChanged(userID, h.idMap.ToEmbyID(userID), h.idMap.ToEmbyID(uuid), ud)
 	}
 
 	if runtime := h.playbackSessionRuntime(); runtime != nil {

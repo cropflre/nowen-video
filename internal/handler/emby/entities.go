@@ -15,6 +15,7 @@ import (
 
 // PersonsHandler 对应 GET /Persons。
 // Infuse / VidHub / Hills / Yamby / SenPlayer / Tsukimi / Kodi 浏览演职员列表与搜索演员使用。
+// 通过 PersonRepo 分页查询：既严格遵循 LibraryCatalog 分库范围，也返回真实的 SQL TotalRecordCount。
 func (h *Handler) PersonsHandler(c *gin.Context) {
 	h = h.browse(c)
 	if h.personRepo == nil {
@@ -23,39 +24,36 @@ func (h *Handler) PersonsHandler(c *gin.Context) {
 	}
 	searchTerm := strings.TrimSpace(queryInsensitive(c, "SearchTerm"))
 	startIndex := getIntQuery(c, "StartIndex", 0)
+	if startIndex < 0 {
+		startIndex = 0
+	}
 	limit := getIntQuery(c, "Limit", 100)
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 
-	var people []model.Person
+	var (
+		people []model.Person
+		total  int64
+		err    error
+	)
 	if searchTerm != "" {
-		people, _ = h.personRepo.Search(searchTerm, limit+startIndex)
-	} else if h.userRepo != nil && h.userRepo.DB() != nil {
-		_ = h.userRepo.DB().Model(&model.Person{}).
-			Order("name ASC").
-			Limit(limit + startIndex).
-			Find(&people).Error
+		people, total, err = h.personRepo.SearchPaged(searchTerm, startIndex, limit)
+	} else {
+		people, total, err = h.personRepo.ListPaged(startIndex, limit)
+	}
+	if err != nil {
+		c.JSON(http.StatusOK, QueryResult[BaseItemDto]{Items: []BaseItemDto{}, TotalRecordCount: 0, StartIndex: startIndex})
+		return
 	}
 
 	items := make([]BaseItemDto, 0, len(people))
 	for i := range people {
 		items = append(items, h.mapPersonToItem(&people[i]))
 	}
-	total := len(items)
-	if startIndex < 0 {
-		startIndex = 0
-	}
-	if startIndex > total {
-		startIndex = total
-	}
-	end := startIndex + limit
-	if end > total {
-		end = total
-	}
 	c.JSON(http.StatusOK, QueryResult[BaseItemDto]{
-		Items:            items[startIndex:end],
-		TotalRecordCount: total,
+		Items:            items,
+		TotalRecordCount: int(total),
 		StartIndex:       startIndex,
 	})
 }
@@ -92,21 +90,18 @@ func (h *Handler) StudiosHandler(c *gin.Context) {
 	limit := getIntQuery(c, "Limit", 200)
 
 	set := make(map[string]struct{}, 64)
-	medias, _, _ := h.mediaRepo.List(1, 3000, parentUUID)
-	for _, m := range medias {
-		if s := strings.TrimSpace(m.Studio); s != "" {
-			set[s] = struct{}{}
+	if medias, err := h.listAllNonEpisodeMedia(parentUUID); err == nil {
+		for _, m := range medias {
+			if s := strings.TrimSpace(m.Studio); s != "" {
+				set[s] = struct{}{}
+			}
 		}
 	}
-	var seriesList []model.Series
-	if parentUUID != "" {
-		seriesList, _ = h.seriesRepo.ListByLibraryID(parentUUID)
-	} else {
-		seriesList, _, _ = h.seriesRepo.List(1, 2000, "")
-	}
-	for _, s := range seriesList {
-		if st := strings.TrimSpace(s.Studio); st != "" {
-			set[st] = struct{}{}
+	if seriesList, err := h.listAllSeries(parentUUID); err == nil {
+		for _, s := range seriesList {
+			if st := strings.TrimSpace(s.Studio); st != "" {
+				set[st] = struct{}{}
+			}
 		}
 	}
 
@@ -314,6 +309,31 @@ func (h *Handler) SuggestionsHandler(c *gin.Context) {
 }
 
 // ==================== Playlists ====================
+
+// ListPlaylistsHandler 对应 GET /emby/Playlists，仅返回当前用户的播放列表。
+func (h *Handler) ListPlaylistsHandler(c *gin.Context) {
+	h = h.browse(c)
+	if h.playlistRepo == nil {
+		c.JSON(http.StatusOK, QueryResult[BaseItemDto]{Items: []BaseItemDto{}})
+		return
+	}
+	userID := c.GetString("user_id")
+	q := h.parseItemsQuery(c)
+	q.includeTypes = []string{"Playlist"}
+	pls, err := h.playlistRepo.ListByUserID(userID)
+	if err != nil {
+		c.JSON(http.StatusOK, QueryResult[BaseItemDto]{Items: []BaseItemDto{}})
+		return
+	}
+	items := make([]BaseItemDto, 0, len(pls))
+	for i := range pls {
+		dto := h.mapPlaylistToItem(&pls[i])
+		if h.matchesPostFilters(dto, pls[i].ID, q) {
+			items = append(items, dto)
+		}
+	}
+	h.writeItemsResult(c, items, q)
+}
 
 // CreatePlaylistHandler 对应 POST /Playlists。
 func (h *Handler) CreatePlaylistHandler(c *gin.Context) {

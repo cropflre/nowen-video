@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/nowen-video/nowen-video/internal/model"
 )
 
 // ==================== 兼容性补齐端点 ====================
@@ -51,39 +50,34 @@ func (h *Handler) Filters2Handler(c *gin.Context) {
 	c.JSON(http.StatusOK, h.buildQueryFilters(parentUUID))
 }
 
-// buildQueryFilters 聚合当前媒体库（或全库）可用的筛选维度（覆盖电影与剧集）。
+// buildQueryFilters 聚合当前媒体库（或全库）可用的筛选维度（覆盖完整可见电影与剧集）。
 func (h *Handler) buildQueryFilters(parentUUID string) gin.H {
-	medias, _, _ := h.mediaRepo.List(1, 3000, parentUUID)
-
 	genres := make(map[string]struct{})
 	ratings := make(map[string]struct{})
 	years := make(map[int]struct{})
-	for i := range medias {
-		m := &medias[i]
-		for _, g := range splitGenres(m.Genres) {
-			genres[g] = struct{}{}
-		}
-		if m.MPAA != "" {
-			ratings[m.MPAA] = struct{}{}
-		}
-		if m.Year > 0 {
-			years[m.Year] = struct{}{}
+	if medias, err := h.listAllNonEpisodeMedia(parentUUID); err == nil {
+		for i := range medias {
+			m := &medias[i]
+			for _, g := range splitGenres(m.Genres) {
+				genres[g] = struct{}{}
+			}
+			if m.MPAA != "" {
+				ratings[m.MPAA] = struct{}{}
+			}
+			if m.Year > 0 {
+				years[m.Year] = struct{}{}
+			}
 		}
 	}
-
-	var seriesList []model.Series
-	if parentUUID != "" {
-		seriesList, _ = h.seriesRepo.ListByLibraryID(parentUUID)
-	} else {
-		seriesList, _, _ = h.seriesRepo.List(1, 2000, "")
-	}
-	for i := range seriesList {
-		s := &seriesList[i]
-		for _, g := range splitGenres(s.Genres) {
-			genres[g] = struct{}{}
-		}
-		if s.Year > 0 {
-			years[s.Year] = struct{}{}
+	if seriesList, err := h.listAllSeries(parentUUID); err == nil {
+		for i := range seriesList {
+			s := &seriesList[i]
+			for _, g := range splitGenres(s.Genres) {
+				genres[g] = struct{}{}
+			}
+			if s.Year > 0 {
+				years[s.Year] = struct{}{}
+			}
 		}
 	}
 

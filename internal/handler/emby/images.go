@@ -2,6 +2,7 @@ package emby
 
 import (
 	"bytes"
+	"container/list"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -12,10 +13,77 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-video/nowen-video/internal/model"
 )
+
+// ==================== 服务端缩略图复用缓存 ====================
+
+type cachedThumb struct {
+	key         string
+	contentType string
+	data        []byte
+}
+
+type thumbLRUCache struct {
+	mu       sync.Mutex
+	maxBytes int
+	maxItems int
+	curBytes int
+	items    map[string]*list.Element
+	order    *list.List
+}
+
+var globalThumbCache = &thumbLRUCache{
+	maxBytes: 16 * 1024 * 1024, // 16 MiB 上限
+	maxItems: 256,
+	items:    make(map[string]*list.Element, 64),
+	order:    list.New(),
+}
+
+func (c *thumbLRUCache) get(key string) ([]byte, string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.items[key]
+	if !ok {
+		return nil, "", false
+	}
+	c.order.MoveToFront(el)
+	entry := el.Value.(*cachedThumb)
+	return entry.data, entry.contentType, true
+}
+
+func (c *thumbLRUCache) set(key, contentType string, data []byte) {
+	if len(data) == 0 || len(data) > c.maxBytes/4 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		entry := el.Value.(*cachedThumb)
+		c.curBytes -= len(entry.data)
+		entry.data = data
+		entry.contentType = contentType
+		c.curBytes += len(data)
+		c.order.MoveToFront(el)
+		return
+	}
+	el := c.order.PushFront(&cachedThumb{key: key, contentType: contentType, data: data})
+	c.items[key] = el
+	c.curBytes += len(data)
+	for (c.curBytes > c.maxBytes || c.order.Len() > c.maxItems) && c.order.Len() > 0 {
+		back := c.order.Back()
+		if back == nil {
+			break
+		}
+		evicted := back.Value.(*cachedThumb)
+		delete(c.items, evicted.key)
+		c.curBytes -= len(evicted.data)
+		c.order.Remove(back)
+	}
+}
 
 // ==================== Images ====================
 //
@@ -152,9 +220,20 @@ func (h *Handler) serveImageFile(c *gin.Context, imgPath string) {
 	}
 
 	ext := strings.ToLower(filepath.Ext(imgPath))
-	// 按需缩放（移动端 / Apple TV / Android TV 缩略图优化，避免加载原图导致内存暴涨）
+	// 按需缩放 + 服务端 LRU 缩略图复用缓存
 	if (maxW > 0 || maxH > 0) && (ext == ".jpg" || ext == ".jpeg" || ext == ".png") {
+		if cached, contentType, hit := globalThumbCache.get(etag); hit {
+			c.Header("Content-Type", contentType)
+			c.Header("Content-Length", strconv.Itoa(len(cached)))
+			if c.Request.Method == http.MethodHead {
+				c.Status(http.StatusOK)
+				return
+			}
+			c.Data(http.StatusOK, contentType, cached)
+			return
+		}
 		if resized, contentType, ok := resizeImageFile(imgPath, ext, maxW, maxH, quality); ok {
+			globalThumbCache.set(etag, contentType, resized)
 			c.Header("Content-Type", contentType)
 			c.Header("Content-Length", strconv.Itoa(len(resized)))
 			if c.Request.Method == http.MethodHead {

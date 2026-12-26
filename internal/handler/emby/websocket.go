@@ -230,6 +230,62 @@ func (c *wsClient) writeJSON(v interface{}) error {
 	return c.conn.WriteJSON(v)
 }
 
+// BroadcastUserDataChanged 向指定用户的活跃 Emby WebSocket 客户端推送观看进度/收藏变更。
+func (h *WSHub) BroadcastUserDataChanged(userID, embyUserID, embyItemID string, ud *UserItemData) {
+	if h == nil || userID == "" || ud == nil {
+		return
+	}
+	payload := gin.H{
+		"MessageType": "UserDataChanged",
+		"Data": gin.H{
+			"UserId": embyUserID,
+			"UserDataList": []gin.H{
+				{
+					"ItemId":                embyItemID,
+					"PlaybackPositionTicks": ud.PlaybackPositionTicks,
+					"PlayCount":             ud.PlayCount,
+					"IsFavorite":            ud.IsFavorite,
+					"Played":                ud.Played,
+					"Key":                   ud.Key,
+					"LastPlayedDate":        ud.LastPlayedDate,
+				},
+			},
+		},
+	}
+	h.broadcastToUser(userID, payload)
+}
+
+// BroadcastLibraryChanged 向所有活跃 Emby WebSocket 客户端广播媒体库增删改事件。
+func (h *WSHub) BroadcastLibraryChanged(added, updated, removed []string) {
+	if h == nil {
+		return
+	}
+	payload := gin.H{
+		"MessageType": "LibraryChanged",
+		"Data": gin.H{
+			"ItemsAdded":   added,
+			"ItemsUpdated": updated,
+			"ItemsRemoved": removed,
+		},
+	}
+	h.broadcastToUser("", payload)
+}
+
+func (h *WSHub) broadcastToUser(userID string, payload interface{}) {
+	h.mu.RLock()
+	targets := make([]*wsClient, 0, len(h.clients))
+	for c := range h.clients {
+		if userID == "" || c.userID == userID {
+			targets = append(targets, c)
+		}
+	}
+	h.mu.RUnlock()
+
+	for _, c := range targets {
+		_ = c.writeJSON(payload)
+	}
+}
+
 // contains 避免引入 strings 包——本文件里只用这一处。
 func contains(haystack, needle string) bool {
 	if len(needle) == 0 {

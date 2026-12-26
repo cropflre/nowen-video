@@ -60,7 +60,11 @@ func (h *Handler) libraryAccess(c *gin.Context) {
 	case strings.Contains(path, "/videos/:id"):
 		visible = catalog.CanViewMedia(id)
 	case strings.Contains(path, "/items/:id"):
-		visible = canViewItem(id)
+		if isEmbyItemLiteralKeyword(c.Param("id")) {
+			visible = true
+		} else {
+			visible = canViewItem(id)
+		}
 	case c.Param("seriesId") != "":
 		visible = catalog.CanViewSeries(h.resolveID(c.Param("seriesId")))
 	case c.Param("itemId") != "":
@@ -91,4 +95,12 @@ func (h *Handler) browse(c *gin.Context) *Handler {
 		return scoped.(*Handler)
 	}
 	return h
+}
+
+func isEmbyItemLiteralKeyword(id string) bool {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "latest", "resume", "counts", "prefixes", "filters", "filters2", "suggestions":
+		return true
+	}
+	return false
 }

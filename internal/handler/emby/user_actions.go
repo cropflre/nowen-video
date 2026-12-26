@@ -202,17 +202,25 @@ func (h *Handler) setItemPlayedState(userID, uuid string, played bool, positionS
 	return nil
 }
 
-// writeUserData 统一返回最新的 UserItemData（兼容 Media / Series / Season）。
+// writeUserData 统一返回最新的 UserItemData（兼容 Media / Series / Season），并推送 WebSocket 事件。
 func (h *Handler) writeUserData(c *gin.Context, userID, uuid string) {
+	emit := func(ud *UserItemData) {
+		if h.wsHub != nil && c.Request.Method != http.MethodGet && ud != nil {
+			h.wsHub.BroadcastUserDataChanged(userID, h.idMap.ToEmbyID(userID), h.idMap.ToEmbyID(uuid), ud)
+		}
+	}
 	if seriesUUID, seasonNum, ok := parseVirtualSeasonUUID(uuid); ok {
 		if s, err := h.seriesRepo.FindByIDOnly(seriesUUID); err == nil {
 			dto := h.buildSingleSeasonDTO(userID, s, seasonNum)
+			emit(dto.UserData)
 			c.JSON(http.StatusOK, dto.UserData)
 			return
 		}
 	}
 	if s, err := h.seriesRepo.FindByIDOnly(uuid); err == nil {
-		c.JSON(http.StatusOK, h.buildSeriesUserItemData(userID, s))
+		ud := h.buildSeriesUserItemData(userID, s)
+		emit(ud)
+		c.JSON(http.StatusOK, ud)
 		return
 	}
 	if m, err := h.mediaRepo.FindByID(uuid); err == nil {
@@ -220,11 +228,14 @@ func (h *Handler) writeUserData(c *gin.Context, userID, uuid string) {
 		if ud == nil {
 			ud = &UserItemData{Key: uuid}
 		}
+		emit(ud)
 		c.JSON(http.StatusOK, ud)
 		return
 	}
-	c.JSON(http.StatusOK, &UserItemData{
+	ud := &UserItemData{
 		Key:        uuid,
 		IsFavorite: h.favoriteRepo.Exists(userID, uuid),
-	})
+	}
+	emit(ud)
+	c.JSON(http.StatusOK, ud)
 }

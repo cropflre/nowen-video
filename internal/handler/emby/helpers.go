@@ -38,12 +38,13 @@ func atoiSafe(s string) int {
 // ==================== MediaSource 构造 ====================
 
 // buildMediaSources 为单个媒体构造 MediaSource 列表（支持多版本 grouping）。
-// 第一个元素始终是当前请求的媒体本身，随后附加同 DuplicateOf/DuplicateGroup 或
-// 同 VersionGroup 的其他版本，供 Infuse / VidHub / SenPlayer / Hills / Yamby 等选择版本。
+// 第一个元素始终是当前请求的媒体本身，随后附加当前用户可见范围内的其他版本，
+// 防止受限账号通过多版本分组看到无权限媒体库中的文件。
 func (h *Handler) buildMediaSources(m *model.Media, c *gin.Context) []MediaSourceInfo {
-	primary := h.buildMediaSource(m, c)
+	scoped := h.browse(c)
+	primary := scoped.buildMediaSource(m, c)
 	out := []MediaSourceInfo{primary}
-	if m == nil || h.mediaRepo == nil {
+	if m == nil || scoped.mediaRepo == nil {
 		return out
 	}
 	seen := map[string]bool{m.ID: true}
@@ -54,17 +55,17 @@ func (h *Handler) buildMediaSources(m *model.Media, c *gin.Context) []MediaSourc
 				continue
 			}
 			seen[v.ID] = true
-			out = append(out, h.buildMediaSource(v, c))
+			out = append(out, scoped.buildMediaSource(v, c))
 		}
 	}
 	if m.DuplicateOf != "" || m.DuplicateGroup != "" {
-		if versions, err := h.mediaRepo.ListVersionsForMedia(m); err == nil && len(versions) > 1 {
+		if versions, err := scoped.mediaRepo.ListVersionsForMedia(m); err == nil && len(versions) > 1 {
 			appendVersions(versions)
 		}
 	}
-	if vg := strings.TrimSpace(m.VersionGroup); vg != "" && h.mediaRepo.DB() != nil {
+	if vg := strings.TrimSpace(m.VersionGroup); vg != "" && scoped.mediaRepo.DB() != nil {
 		var grouped []model.Media
-		if err := h.mediaRepo.DB().Where("version_group = ?", vg).Find(&grouped).Error; err == nil && len(grouped) > 1 {
+		if err := scoped.mediaRepo.DB().Where("version_group = ?", vg).Find(&grouped).Error; err == nil && len(grouped) > 1 {
 			appendVersions(grouped)
 		}
 	}
@@ -128,16 +129,26 @@ func (h *Handler) buildMediaSource(m *model.Media, c *gin.Context) MediaSourceIn
 	}
 
 	var defaultAudioIdx *int
+	var firstAudioIdx *int
 	var defaultSubIdx *int
 	for i := range streams {
-		if streams[i].Type == "Audio" && defaultAudioIdx == nil && (streams[i].IsDefault || i == 1) {
-			idx := streams[i].Index
-			defaultAudioIdx = &idx
+		if streams[i].Type == "Audio" {
+			if firstAudioIdx == nil {
+				idx := streams[i].Index
+				firstAudioIdx = &idx
+			}
+			if defaultAudioIdx == nil && streams[i].IsDefault {
+				idx := streams[i].Index
+				defaultAudioIdx = &idx
+			}
 		}
 		if streams[i].Type == "Subtitle" && defaultSubIdx == nil && streams[i].IsDefault {
 			idx := streams[i].Index
 			defaultSubIdx = &idx
 		}
+	}
+	if defaultAudioIdx == nil {
+		defaultAudioIdx = firstAudioIdx
 	}
 
 	src := MediaSourceInfo{
@@ -255,7 +266,15 @@ func (h *Handler) buildMediaStreamsWithContext(m *model.Media, probe *model.Medi
 	// 2. Audio Streams (Index 1..N)
 	audioCount := 0
 	if probe != nil {
-		for i, a := range probe.AudioStreams() {
+		audios := probe.AudioStreams()
+		hasExplicitDefault := false
+		for _, a := range audios {
+			if a.Default {
+				hasExplicitDefault = true
+				break
+			}
+		}
+		for i, a := range audios {
 			codec := strings.ToLower(strings.TrimSpace(a.Codec))
 			if codec == "" {
 				codec = "aac"
@@ -271,7 +290,7 @@ func (h *Handler) buildMediaStreamsWithContext(m *model.Media, probe *model.Medi
 				Codec:                  codec,
 				Type:                   "Audio",
 				Index:                  1 + i,
-				IsDefault:              a.Default || i == 0,
+				IsDefault:              a.Default || (!hasExplicitDefault && i == 0),
 				Language:               langCode,
 				DisplayLanguage:        displayLang,
 				Title:                  title,

@@ -326,11 +326,20 @@ func (h *Handler) GetCurrentUserHandler(c *gin.Context) {
 }
 
 // GetUserByIDHandler 对应 /Users/{userId}。
+// 同时兼容混写大小写（如 /emby/Users/me 或 /emby/Users/public）被 :userId 动态路由命中的情况。
 // 对于非本人查询，非管理员返回 403。
 func (h *Handler) GetUserByIDHandler(c *gin.Context) {
 	rawID := c.Param("userId")
 	if rawID == "" {
 		rawID = c.Param("id")
+	}
+	if strings.EqualFold(rawID, "me") {
+		h.GetCurrentUserHandler(c)
+		return
+	}
+	if strings.EqualFold(rawID, "public") {
+		h.PublicUsersHandler(c)
+		return
 	}
 	targetID := h.resolveID(rawID)
 	selfID := c.GetString("user_id")
