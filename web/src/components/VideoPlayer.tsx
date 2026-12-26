@@ -471,7 +471,7 @@ export default function VideoPlayer({
       const track = embeddedSubs.find(subtitle => subtitle.index === index)
       label = track?.title || track?.language || `轨道 ${index}`
     } else if (type === 'external') {
-      subtitleUrl = subtitleApi.getExternalUrl(id)
+      subtitleUrl = subtitleApi.getExternalUrl(mediaId, id)
       const subtitle = externalSubs.find(item => item.path === id)
       label = subtitle?.language || subtitle?.filename || '外挂字幕'
     } else if (type === 'ai') {

@@ -825,7 +825,7 @@ class PlayerViewModel @Inject constructor(
         val account = captionAccountKey()
         val cached = _state.value.downloadedCaptions?.takeIf { !rememberChoice && it.track.sourcePath == track.sourcePath }
         val captions = cached ?: try {
-            val bytes = repository.fetchFreshSidecar(track.sourcePath).getOrThrow()
+            val bytes = repository.fetchFreshSidecar(mediaId, track.sourcePath).getOrThrow()
             withContext(Dispatchers.Default) { parseDownloadedCaptions(track, bytes) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -1125,7 +1125,7 @@ fun PlayerScreen(
                 .setMediaId(state.playbackUrl)
                 .setUri(playbackUri)
                 .setTag(state.sourceOffsetMs)
-                .setSubtitleConfigurations(externalSubtitleConfigurations(session.activeServer?.baseUrl, state.externalSubtitles.filterNot(::supportsCaptionOverlay)))
+                .setSubtitleConfigurations(externalSubtitleConfigurations(session.activeServer?.baseUrl, mediaId, state.externalSubtitles.filterNot(::supportsCaptionOverlay)))
                 .build()
             val localStartMs = playerLocalStartMs(state.resumePositionMs, state.sessionManaged || state.playbackDiagnostics.isRemux)
             if (localStartMs > 0L) player.setMediaItem(item, localStartMs)

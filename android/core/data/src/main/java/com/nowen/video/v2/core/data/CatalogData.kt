@@ -128,6 +128,7 @@ interface CatalogApi {
     @Headers("Cache-Control: no-cache")
     @GET("subtitle/external")
     suspend fun fetchSidecar(
+        @Query("media_id") mediaId: String,
         @Query("path") path: String,
         @Query("format") format: String = "raw",
         @Query("revision") revision: String,
@@ -230,8 +231,8 @@ class CatalogRepository @Inject constructor(
         api.downloadOnlineSubtitle(id, OnlineSubtitleDownloadRequest(fileId, automatic)).data
     }
 
-    suspend fun fetchFreshSidecar(path: String): Result<ByteArray> = call {
-        val body = api.fetchSidecar(path, revision = java.util.UUID.randomUUID().toString())
+    suspend fun fetchFreshSidecar(mediaId: String, path: String): Result<ByteArray> = call {
+        val body = api.fetchSidecar(mediaId, path, revision = java.util.UUID.randomUUID().toString())
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             body.use {
                 val maxBytes = 8L * 1024 * 1024

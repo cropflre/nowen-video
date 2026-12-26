@@ -348,36 +348,36 @@ func main() {
 		api.GET("/persons/:id/profile", handlers.Media.PersonProfile)
 
 		// 字幕
-		api.GET("/subtitle/:id/tracks", handlers.Subtitle.ListTracks)
-		api.GET("/subtitle/:id/extract/:index", handlers.Subtitle.ExtractTrack)
-		api.GET("/subtitle/external", handlers.Subtitle.ServeExternal)
+		api.GET("/subtitle/:id/tracks", guardByMediaID, handlers.Subtitle.ListTracks)
+		api.GET("/subtitle/:id/extract/:index", guardByMediaID, handlers.Subtitle.ExtractTrack)
+		api.GET("/subtitle/external", guardByMediaID, handlers.Subtitle.ServeExternal)
 		// P0: 批量字幕提取导出
-		api.POST("/subtitle/:id/extract-all", handlers.Subtitle.ExtractAll)
+		api.POST("/subtitle/:id/extract-all", guardByMediaID, handlers.Subtitle.ExtractAll)
 		// P2: 异步字幕提取（大文件）
-		api.POST("/subtitle/:id/extract-all/async", handlers.Subtitle.ExtractAllAsync)
+		api.POST("/subtitle/:id/extract-all/async", guardByMediaID, handlers.Subtitle.ExtractAllAsync)
 		// 下载已提取的字幕文件
-		api.GET("/subtitle/download", handlers.Subtitle.DownloadExtracted)
+		api.GET("/subtitle/download", guardByMediaID, handlers.Subtitle.DownloadExtracted)
 
 		// 字幕在线搜索与下载
-		api.GET("/subtitle/:id/search", handlers.SubtitleSearch.SearchSubtitles)
-		api.POST("/subtitle/:id/download", handlers.SubtitleSearch.DownloadSubtitle)
+		api.GET("/subtitle/:id/search", guardByMediaID, handlers.SubtitleSearch.SearchSubtitles)
+		api.POST("/subtitle/:id/download", guardByMediaID, handlers.SubtitleSearch.DownloadSubtitle)
 
 		// AI 字幕生成（语音识别）
-		api.POST("/subtitle/:id/ai/generate", handlers.Subtitle.GenerateAISubtitle)
-		api.GET("/subtitle/:id/ai/status", handlers.Subtitle.GetAISubtitleStatus)
-		api.GET("/subtitle/:id/ai/serve", handlers.Subtitle.ServeAISubtitle)
-		api.DELETE("/subtitle/:id/ai", handlers.Subtitle.DeleteAISubtitle)
+		api.POST("/subtitle/:id/ai/generate", guardByMediaID, handlers.Subtitle.GenerateAISubtitle)
+		api.GET("/subtitle/:id/ai/status", guardByMediaID, handlers.Subtitle.GetAISubtitleStatus)
+		api.GET("/subtitle/:id/ai/serve", guardByMediaID, handlers.Subtitle.ServeAISubtitle)
+		api.DELETE("/subtitle/:id/ai", guardByMediaID, handlers.Subtitle.DeleteAISubtitle)
 
 		// 字幕翻译（AI 翻译）
-		api.POST("/subtitle/:id/translate", handlers.Subtitle.TranslateSubtitle)
-		api.GET("/subtitle/:id/translate/status", handlers.Subtitle.GetTranslateStatus)
-		api.GET("/subtitle/:id/translate/:lang/serve", handlers.Subtitle.ServeTranslatedSubtitle)
+		api.POST("/subtitle/:id/translate", guardByMediaID, handlers.Subtitle.TranslateSubtitle)
+		api.GET("/subtitle/:id/translate/status", guardByMediaID, handlers.Subtitle.GetTranslateStatus)
+		api.GET("/subtitle/:id/translate/:lang/serve", guardByMediaID, handlers.Subtitle.ServeTranslatedSubtitle)
 
 		// ASR 服务状态
 		api.GET("/asr/status", handlers.Subtitle.GetASRStatus)
 
 		// 字幕预处理状态（用户可查询）
-		api.GET("/subtitle-preprocess/media/:id/status", handlers.SubtitlePreprocess.GetMediaStatus)
+		api.GET("/subtitle-preprocess/media/:id/status", guardByMediaID, handlers.SubtitlePreprocess.GetMediaStatus)
 
 		// 视频预处理（用户可查询状态和播放预处理内容）
 		api.GET("/preprocess/media/:id/status", handlers.Preprocess.GetMediaTask)

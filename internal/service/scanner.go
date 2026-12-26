@@ -523,6 +523,11 @@ func (s *ScannerService) SetNFOSeriesRecorder(fn func(mediaID string, collID int
 	s.nfoSeriesRecorder = fn
 }
 
+// SubtitleCacheDir 返回字幕缓存目录（提取/转换后的字幕文件所在目录）
+func (s *ScannerService) SubtitleCacheDir() string {
+	return filepath.Join(s.cfg.Cache.CacheDir, "subtitles")
+}
+
 // SetWSHub 设置WebSocket Hub（延迟注入，避免循环依赖）
 func (s *ScannerService) SetWSHub(hub *WSHub) {
 	s.wsHub = hub

@@ -37,11 +37,11 @@ const providerName = (source: string) => {
   return source || 'Online'
 }
 
-async function activateDownloadedSubtitle(result: SubtitleDownloadResult) {
+async function activateDownloadedSubtitle(mediaId: string, result: SubtitleDownloadResult) {
   const video = document.querySelector<HTMLVideoElement>('.group\\/player video') || document.querySelector<HTMLVideoElement>('video')
   if (!video || !result.file_path) return
 
-  const subtitleURL = subtitleApi.getExternalUrl(result.file_path)
+  const subtitleURL = subtitleApi.getExternalUrl(mediaId, result.file_path)
   const response = await fetch(subtitleURL)
   if (!response.ok) throw new Error(`字幕加载失败: HTTP ${response.status}`)
   const vttText = await response.text()
@@ -161,7 +161,7 @@ export default function SubtitleSearchPanel({
       const res = await subtitleSearchApi.download(mediaId, sub.id)
       const downloaded = res.data.data
       if (onDownloaded) await onDownloaded(downloaded)
-      else await activateDownloadedSubtitle(downloaded)
+      else await activateDownloadedSubtitle(mediaId, downloaded)
       setMessage({ type: 'success', text: `${sub.language_name || sub.language} 字幕已保存并加载` })
       window.setTimeout(onClose, 650)
     } catch (err: any) {

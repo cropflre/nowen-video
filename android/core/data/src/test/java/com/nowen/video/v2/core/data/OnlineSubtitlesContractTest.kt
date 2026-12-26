@@ -78,10 +78,11 @@ class OnlineSubtitlesContractTest {
         val requests = mutableListOf<Request>()
         val file = "/test/中文 字幕.srt"
         val repository = repository(requests) { "1\n00:00:01,000 --> 00:00:03,000\n最新字幕\n" }
-        assertEquals("1\n00:00:01,000 --> 00:00:03,000\n最新字幕\n", repository.fetchFreshSidecar(file).getOrThrow().decodeToString())
-        repository.fetchFreshSidecar(file).getOrThrow()
+        assertEquals("1\n00:00:01,000 --> 00:00:03,000\n最新字幕\n", repository.fetchFreshSidecar("media-1", file).getOrThrow().decodeToString())
+        repository.fetchFreshSidecar("media-1", file).getOrThrow()
         val url = requests[0].url
         assertEquals("/api/subtitle/external", url.encodedPath)
+        assertEquals("media-1", url.queryParameter("media_id"))
         assertEquals(file, url.queryParameter("path"))
         assertEquals("raw", url.queryParameter("format"))
         assertEquals("no-cache", requests[0].header("Cache-Control"))

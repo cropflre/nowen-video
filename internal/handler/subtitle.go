@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-video/nowen-video/internal/service"
@@ -107,6 +108,63 @@ func (h *SubtitleHandler) ExtractTrack(c *gin.Context) {
 	c.File(vttPath)
 }
 
+// isExternalSubtitleForMedia 判断外挂字幕是否属于该媒体：
+// 与媒体同目录且文件名前缀为媒体主名（扫描/在线下载的落盘规则），
+// 或在线下载时媒体目录不可写、回退到字幕缓存目录的同名文件。
+func isExternalSubtitleForMedia(mediaPath, subPath, cacheDir string) bool {
+	mediaBase := strings.TrimSuffix(filepath.Base(mediaPath), filepath.Ext(mediaPath))
+	subPath = filepath.Clean(subPath)
+	name := filepath.Base(subPath)
+	if !strings.HasPrefix(strings.ToLower(name), strings.ToLower(mediaBase)) {
+		return false
+	}
+	dir := filepath.Dir(subPath)
+	return dir == filepath.Clean(filepath.Dir(mediaPath)) || dir == filepath.Clean(cacheDir)
+}
+
+// isExtractedSubtitleForMedia 判断已提取字幕是否属于该媒体：
+// ExtractSubtitle 的落盘规则为字幕缓存目录下 <媒体主名>_<轨道索引>.<格式>。
+func isExtractedSubtitleForMedia(mediaPath, filePath, cacheDir string) bool {
+	filePath = filepath.Clean(filePath)
+	if filepath.Dir(filePath) != filepath.Clean(cacheDir) {
+		return false
+	}
+	mediaBase := strings.TrimSuffix(filepath.Base(mediaPath), filepath.Ext(mediaPath))
+	name := filepath.Base(filePath)
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	prefix := mediaBase + "_"
+	if !strings.HasPrefix(stem, prefix) {
+		return false
+	}
+	_, err := strconv.Atoi(strings.TrimPrefix(stem, prefix))
+	return err == nil
+}
+
+// authorizeSubtitleFile 校验 ?media_id= 对应媒体存在且字幕文件属于该媒体。
+// 媒体库/分级权限由路由上的 MediaPermissionGuard 校验；这里防的是
+// 拿一个有权访问的 media_id 去读任意路径的字幕文件。失败时已写响应。
+func (h *SubtitleHandler) authorizeSubtitleFile(c *gin.Context, subPath string, extracted bool) bool {
+	mediaID := c.Query("media_id")
+	if mediaID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 media_id"})
+		return false
+	}
+	mediaPath, _, err := h.streamService.GetDirectStreamInfo(mediaID)
+	if err != nil || mediaPath == "__strm__" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "媒体不存在"})
+		return false
+	}
+	ok := isExternalSubtitleForMedia(mediaPath, subPath, h.scanner.SubtitleCacheDir())
+	if extracted {
+		ok = isExtractedSubtitleForMedia(mediaPath, subPath, h.scanner.SubtitleCacheDir())
+	}
+	if !ok {
+		c.JSON(http.StatusForbidden, gin.H{"error": "字幕文件不属于该媒体"})
+		return false
+	}
+	return true
+}
+
 // ServeExternal 提供外挂字幕文件（自动转换为WebVTT格式）
 // 支持 format 参数：
 //   - format=raw: 返回原始字幕文件（适用于 ExoPlayer 等原生支持 ASS/SRT 的播放器）
@@ -116,6 +174,9 @@ func (h *SubtitleHandler) ServeExternal(c *gin.Context) {
 	subPath := c.Query("path")
 	if subPath == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少字幕路径"})
+		return
+	}
+	if !h.authorizeSubtitleFile(c, subPath, false) {
 		return
 	}
 
@@ -526,8 +587,11 @@ func (h *SubtitleHandler) DownloadExtracted(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少文件路径"})
 		return
 	}
+	if !h.authorizeSubtitleFile(c, filePath, true) {
+		return
+	}
 
-	// 安全检查：确保文件在缓存目录下
+	// 安全检查：文件须为该媒体在字幕缓存目录下提取出的字幕（见 authorizeSubtitleFile）
 	ext := service.GetFileExt(filePath)
 	switch ext {
 	case ".srt", ".vtt", ".ass", ".ssa":

@@ -173,13 +173,15 @@ internal fun subtitleMimeType(format: String, path: String = ""): String {
 
 internal fun externalSubtitleConfigurations(
     baseUrl: String?,
+    mediaId: String,
     tracks: List<SubtitleTrack>,
 ): List<MediaItem.SubtitleConfiguration> {
-    if (baseUrl.isNullOrBlank()) return emptyList()
+    if (baseUrl.isNullOrBlank() || mediaId.isBlank()) return emptyList()
     return tracks.mapNotNull { track ->
         val path = track.sourcePath.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         val uri = Uri.parse(baseUrl).buildUpon()
             .appendEncodedPath("api/subtitle/external")
+            .appendQueryParameter("media_id", mediaId)
             .appendQueryParameter("path", path)
             .appendQueryParameter("format", "raw")
             .build()

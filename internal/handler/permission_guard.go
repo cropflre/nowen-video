@@ -34,7 +34,12 @@ func MediaPermissionGuard(permSvc *service.PermissionService, mediaRepo *reposit
 		}
 		mediaID := c.Param(paramKey)
 		if mediaID == "" {
-			c.Next()
+			// 路径型接口（如字幕文件）通过 ?media_id= 绑定媒体
+			mediaID = c.Query("media_id")
+		}
+		if mediaID == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 media_id"})
+			c.Abort()
 			return
 		}
 		userIDRaw, ok := c.Get("user_id")

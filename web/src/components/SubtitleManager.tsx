@@ -117,7 +117,7 @@ export default function SubtitleManager({ mediaId, mediaTitle, onClose }: Subtit
   }
 
   const handleDownload = async (filePath: string) => {
-    const url = await subtitleApi.getDownloadUrl(filePath)
+    const url = await subtitleApi.getDownloadUrl(mediaId, filePath)
     window.open(url, '_blank')
   }
 

@@ -194,8 +194,8 @@ function DesktopPlayerInner(
     automaticSubtitleRef.current = key
     if (nativeChoice) {
       void setProperty('sid', String(nativeChoice.id)).then(scheduleMediaInfoRefresh)
-    } else if (sidecar) {
-      const url = new URL(subtitleApi.getExternalUrl(sidecar.path), streamUrl).toString()
+    } else if (sidecar && mediaId) {
+      const url = new URL(subtitleApi.getExternalUrl(mediaId, sidecar.path), streamUrl).toString()
       void command('sub-add', [url, 'select', sidecar.filename, sidecar.language]).then(scheduleMediaInfoRefresh)
     }
   }, [autoSubtitle, ready, manualSubtitle, subtitleLanguage, setProperty, command, scheduleMediaInfoRefresh,

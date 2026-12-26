@@ -16,8 +16,8 @@ export const subtitleApi = {
   getExtractUrl: (mediaId: string, index: number) =>
     withToken(`/api/subtitle/${mediaId}/extract/${index}`),
 
-  getExternalUrl: (path: string) =>
-    withToken(`/api/subtitle/external?path=${encodeURIComponent(path)}`),
+  getExternalUrl: (mediaId: string, path: string) =>
+    withToken(`/api/subtitle/external?media_id=${encodeURIComponent(mediaId)}&path=${encodeURIComponent(path)}`),
 
   // AI 字幕生成
   generateAI: (mediaId: string, language?: string) =>
@@ -62,8 +62,8 @@ export const subtitleApi = {
     ),
 
   // 下载已提取的字幕文件
-  getDownloadUrl: (path: string) =>
-    withToken(`/api/subtitle/download?path=${encodeURIComponent(path)}`),
+  getDownloadUrl: (mediaId: string, path: string) =>
+    withToken(`/api/subtitle/download?media_id=${encodeURIComponent(mediaId)}&path=${encodeURIComponent(path)}`),
 }
 
 // ==================== 字幕在线搜索 ====================
