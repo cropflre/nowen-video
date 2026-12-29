@@ -314,6 +314,95 @@ mod native {
         result.map_err(|error| anyhow!("{}: {:?}", message, error))
     }
 
+    /// libmpv2::Mpv::command in 4.1 joins arguments with spaces and calls
+    /// mpv_command_string. Paths (including quotes, spaces, and non-ASCII),
+    /// subtitle names, and URLs must instead be passed as literal argv values.
+    fn command_argv(mpv: &Mpv, command: &str, args: &[&str]) -> Result<()> {
+        let values: Vec<CString> = std::iter::once(command)
+            .chain(args.iter().copied())
+            .map(CString::new)
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|error| anyhow!("播放器命令含无效字符: {}", error))?;
+        let mut argv: Vec<*const c_char> = values.iter().map(|arg| arg.as_ptr()).collect();
+        argv.push(std::ptr::null());
+        let status = unsafe { sys::mpv_command(mpv.ctx.as_ptr(), argv.as_mut_ptr()) };
+        if status < 0 {
+            let message = unsafe { CStr::from_ptr(sys::mpv_error_string(status)) };
+            return Err(anyhow!(
+                "libmpv command {}: {} ({})",
+                command,
+                message.to_string_lossy(),
+                status
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod command_argv_tests {
+        use super::*;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        #[test]
+        fn loadfile_preserves_literal_local_path_with_spaces_unicode_and_quotes() {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "nowen-mpv-argv-{}-{}",
+                std::process::id(),
+                unique
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("QA 样本 'quote' ;.y4m");
+            // Tiny self-contained generated YUV video; no external media required.
+            let mut y4m = b"YUV4MPEG2 W2 H2 F25:1 Ip A1:1 C420jpeg\n".to_vec();
+            for _ in 0..25 {
+                y4m.extend_from_slice(b"FRAME\n");
+                y4m.extend_from_slice(&[16, 16, 16, 16, 128, 128]);
+            }
+            fs::write(&file, y4m).unwrap();
+            let mpv = Mpv::with_initializer(|init| {
+                init.set_option("vo", "null")?;
+                init.set_option("ao", "null")?;
+                init.set_option("idle", "yes")?;
+                init.set_option("keep-open", "yes")?;
+                init.set_option("pause", "yes")?;
+                Ok(())
+            })
+            .unwrap();
+            let expected = file.to_str().unwrap();
+            let result = command_argv(&mpv, "loadfile", &[expected, "replace"]);
+            let mut loaded = false;
+            if result.is_ok() {
+                for _ in 0..100 {
+                    if mpv.get_property::<String>("path").ok().as_deref() == Some(expected) {
+                        loaded = true;
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+            drop(mpv);
+            fs::remove_dir_all(&dir).unwrap();
+            result.unwrap();
+            assert!(loaded, "libmpv must receive the exact literal path");
+        }
+
+        #[test]
+        fn command_argv_rejects_embedded_nul_instead_of_truncation() {
+            let mpv = Mpv::with_initializer(|init| {
+                init.set_option("vo", "null")?;
+                init.set_option("ao", "null")?;
+                Ok(())
+            })
+            .unwrap();
+            assert!(command_argv(&mpv, "loadfile", &["bad\0path", "replace"]).is_err());
+        }
+    }
+
     pub(crate) fn set_string_list_property(mpv: &Mpv, name: &str, items: &[String]) -> Result<()> {
         let prop_name = CString::new(name).map_err(|e| anyhow!("无效属性名 {}: {}", name, e))?;
         let c_items: Vec<CString> = items
@@ -718,15 +807,14 @@ mod native {
         }
 
         pub fn load(&self, url: &str) -> Result<()> {
-            map_err(self.mpv.command("loadfile", &[url, "replace"]), "加载媒体失败")
+            command_argv(&self.mpv, "loadfile", &[url, "replace"])
+                .map_err(|error| anyhow!("加载媒体失败: {}", error))
         }
 
         pub fn command(&self, command: &str, args: &[String]) -> Result<()> {
             let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            let res = map_err(
-                self.mpv.command(command, &refs),
-                format!("执行播放器命令 {} 失败", command),
-            );
+            let res = command_argv(&self.mpv, command, &refs)
+                .map_err(|error| anyhow!("执行播放器命令 {} 失败: {}", command, error));
             if let Err(err) = &res {
                 log::warn!("player command {} {:?} 失败: {}", command, args, err);
             }
