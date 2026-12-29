@@ -244,6 +244,9 @@ jobs:
       - name: 检查 Rust / macOS 编译
         working-directory: desktop/src-tauri
         run: cargo check --all-targets
+      - name: 验证原生 libmpv 本地文件与命令参数回归
+        working-directory: desktop/src-tauri
+        run: cargo test --all-targets
 
       - name: 构建 macOS App 并打包 libmpv 与字体资源
         env:
