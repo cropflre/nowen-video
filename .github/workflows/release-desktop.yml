@@ -258,7 +258,11 @@ jobs:
         run: |
           cd desktop/src-tauri
           mkdir -p resources/fonts
-          tauri build --config tauri.macos.conf.json --bundles app
+          # Tauri treats an exported empty identity as a real identity and codesign fails.
+          # The bundle must be re-signed after dylibbundler rewrites its native libraries;
+          # keep production signing/notarization credentials for the final bundle only.
+          env -u APPLE_SIGNING_IDENTITY -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID \
+            tauri build --config tauri.macos.conf.json --bundles app
           APP_BUNDLE="target/release/bundle/macos/Nowen Video.app"
           test -d "$APP_BUNDLE"
           dylibbundler -od -b \
@@ -271,7 +275,9 @@ jobs:
             codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP_BUNDLE"
           else
             codesign --force --deep --sign - "$APP_BUNDLE"
+            echo '::warning::macOS package uses ad-hoc signing; Developer ID and notarization are not verified.'
           fi
+          codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
           mkdir -p target/release/bundle/dmg
           DMG_PATH="target/release/bundle/dmg/Nowen.Video_${NOWEN_VERSION}_aarch64.dmg"
           hdiutil create -volname "Nowen Video" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DMG_PATH"
@@ -281,6 +287,7 @@ jobs:
             xcrun stapler staple "$DMG_PATH"
           fi
           test -s "$DMG_PATH"
+          hdiutil verify "$DMG_PATH"
           ls -lh "$DMG_PATH"
 
       - name: 上传 macOS DMG 安装包
