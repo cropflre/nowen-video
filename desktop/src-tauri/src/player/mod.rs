@@ -816,7 +816,7 @@ mod native {
             let res = command_argv(&self.mpv, command, &refs)
                 .map_err(|error| anyhow!("执行播放器命令 {} 失败: {}", command, error));
             if let Err(err) = &res {
-                log::warn!("player command {} {:?} 失败: {}", command, args, err);
+                log::warn!("player command {} ({} args) 失败: {}", command, args.len(), err);
             }
             res
         }
