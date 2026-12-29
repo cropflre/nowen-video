@@ -47,3 +47,11 @@ test('manual candidate workflows cannot publish a product release or Docker imag
   assert.doesNotMatch(candidate, /packages: write|docker\/login-action|push: true/)
   assert.match(read('.github/workflows/release-publish.yml'), /RUN_EVENT.*workflow_run\.event[\s\S]*?elif \[ "\$RUN_EVENT" = "push" \]/)
 })
+
+
+test('desktop package names match checksums and packaged macOS floor is stamped before signing', () => {
+  const desktop = read('.github/workflows/release-desktop.yml')
+  assert.match(desktop, /Nowen\.Video_\$\(\$env:NOWEN_VERSION\)_x64-setup\.exe/)
+  assert.match(desktop, /Rename-Item -LiteralPath/)
+  assert.match(desktop, /macos-bundle-minimum\.py "\$APP_BUNDLE" --stamp[\s\S]*?codesign --force --deep/)
+})

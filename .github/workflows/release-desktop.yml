@@ -156,10 +156,13 @@ jobs:
         run: |
           $installers = @(Get-ChildItem "desktop/src-tauri/target/release/bundle/nsis" -Filter "*.exe" -File -ErrorAction SilentlyContinue)
           if ($installers.Count -eq 0) { throw "未生成 Windows NSIS 安装包" }
-          foreach ($installer in $installers) {
-            if ($installer.Length -lt 10MB) { throw "NSIS 安装包尺寸异常: $($installer.FullName)" }
-            Write-Host "[OK] $($installer.Name) $([math]::Round($installer.Length / 1MB, 2)) MB" -ForegroundColor Green
-          }
+          if ($installers.Count -ne 1) { throw "Windows 安装包数量异常: $($installers.Count)" }
+          $installer = $installers[0]
+          if ($installer.Length -lt 10MB) { throw "NSIS 安装包尺寸异常: $($installer.FullName)" }
+          # GitHub normalizes spaces in release assets; normalize before checksumming.
+          $canonicalName = "Nowen.Video_$($env:NOWEN_VERSION)_x64-setup.exe"
+          if ($installer.Name -ne $canonicalName) { Rename-Item -LiteralPath $installer.FullName -NewName $canonicalName }
+          Write-Host "[OK] $canonicalName $([math]::Round($installer.Length / 1MB, 2)) MB" -ForegroundColor Green
 
       - name: 上传 Windows RC 安装包
         uses: actions/upload-artifact@v4
@@ -271,6 +274,11 @@ jobs:
             -p "@executable_path/../Frameworks" \
             -s /opt/homebrew/lib \
             -s /opt/homebrew/opt/mpv/lib
+          # Dependency bottles can be built for a newer macOS than the app itself.
+          # Stamp the actual maximum deployment target before final signing.
+          MINIMUM_REPORT="$(python3 ../../scripts/macos-bundle-minimum.py "$APP_BUNDLE" --stamp)"
+          printf '%s\n' "$MINIMUM_REPORT"
+          printf '\n### macOS bundle compatibility\n\n%s\n' "$MINIMUM_REPORT" >> "$GITHUB_STEP_SUMMARY"
           if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
             codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP_BUNDLE"
           else
