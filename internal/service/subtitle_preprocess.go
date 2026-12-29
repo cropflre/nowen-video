@@ -668,7 +668,7 @@ func (s *SubtitlePreprocessService) checkExistingSubtitles(media *model.Media, f
 	if media.SubtitlePaths != "" {
 		for _, subPath := range strings.Split(media.SubtitlePaths, "|") {
 			subPath = strings.TrimSpace(subPath)
-			if subPath == "" {
+			if subPath == "" || !ExternalSubtitleBelongs(media.FilePath, subPath, s.scanner.SubtitleCacheDir()) {
 				continue
 			}
 			ext := strings.ToLower(filepath.Ext(subPath))
@@ -734,7 +734,7 @@ func (s *SubtitlePreprocessService) tryExtractSubtitle(media *model.Media) (stri
 	if media.SubtitlePaths != "" {
 		for _, subPath := range strings.Split(media.SubtitlePaths, "|") {
 			subPath = strings.TrimSpace(subPath)
-			if subPath == "" {
+			if subPath == "" || !ExternalSubtitleBelongs(media.FilePath, subPath, s.scanner.SubtitleCacheDir()) {
 				continue
 			}
 			ext := strings.ToLower(filepath.Ext(subPath))

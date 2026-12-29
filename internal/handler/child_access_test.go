@@ -152,13 +152,13 @@ func TestChildHTTPDirectIdentifiersImagesAndSubtitlesCannotBypassPolicy(t *testi
 			}
 		}
 	}
-	for _, path := range []string{"/api/subtitle/external?path=/subs/DO_NOT_LEAK_ADULT.vtt", "/api/subtitle/download?path=/private/file.vtt", "/api/future-unguarded-feature", "/api/playback/sessions/unreviewed-feature", "/api/ws"} {
+	for _, path := range []string{"/api/subtitle/external?media_id=DO_NOT_LEAK_ADULT&path=/subs/DO_NOT_LEAK_ADULT.vtt", "/api/subtitle/download?path=/private/file.vtt", "/api/future-unguarded-feature", "/api/playback/sessions/unreviewed-feature", "/api/ws"} {
 		response := performChildRequest(t, r, "GET", path, token, "")
 		if response.Code < 400 {
 			t.Errorf("allowed %s", path)
 		}
 	}
-	for _, path := range []string{"/api/media/safe/poster", "/api/stream/safe/direct", "/api/subtitle/external?path=/subs/safe.vtt"} {
+	for _, path := range []string{"/api/media/safe/poster", "/api/stream/safe/direct", "/api/subtitle/external?media_id=safe&path=/subs/safe.vtt"} {
 		response := performChildRequest(t, r, "GET", path, token, "")
 		if response.Code != 200 {
 			t.Fatalf("%s -> %s", path, response.Body.String())

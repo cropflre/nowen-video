@@ -65,7 +65,7 @@ func setupThirdPartyTestEnv(t *testing.T) *thirdPartyTestEnv {
 	video2Path := filepath.Join(tempDir, "Inception.2010.1080p.mp4")
 	ep1Path := filepath.Join(tempDir, "S01E01.mkv")
 	ep2Path := filepath.Join(tempDir, "S01E02.mkv")
-	subPath := filepath.Join(tempDir, "Inception.2010.chs.srt")
+	subPath := filepath.Join(tempDir, "Inception.2010.4K.chs.srt")
 
 	// 写入测试图片（400x600 JPEG）
 	writeTestJPEG(t, posterPath, 400, 600)
@@ -729,7 +729,7 @@ func TestThirdPartyRestrictedUserLibraryIsolationWithRealAssets(t *testing.T) {
 func TestThirdPartySubtitleVTTToSRTAndStartOffset(t *testing.T) {
 	env := setupThirdPartyTestEnv(t)
 
-	vttPath := filepath.Join(env.tempDir, "sample.eng.vtt")
+	vttPath := filepath.Join(env.tempDir, "Inception.2010.1080p.eng.vtt")
 	vttData := "WEBVTT\n\n00:00:02.000 --> 00:00:04.000\nEarly line\n\n00:00:10.000 --> 00:00:15.500\nTarget line\n"
 	if err := os.WriteFile(vttPath, []byte(vttData), 0644); err != nil {
 		t.Fatal(err)

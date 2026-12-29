@@ -483,17 +483,17 @@ func isBitmapSubtitle(codec string) bool {
 
 // ScannerService 媒体文件扫描服务
 type ScannerService struct {
-	nfoSeriesRecorder func(mediaID string, collID int, setName string) // 入库后记录 NFO 系列线索（可选）
-	mediaRepo      *repository.MediaRepo
-	seriesRepo     *repository.SeriesRepo
-	cfg            *config.Config
-	logger         *zap.SugaredLogger
-	wsHub          *WSHub                 // WebSocket事件广播
-	nfoService     *NFOService            // NFO 本地元数据解析服务
-	onScanComplete func(libraryID string) // 扫描完成回调（用于触发预处理）
-	vfsMgr         *VFSManager            // V2.1: VFS 管理器（支持 webdav:// 路径）
-	castImporter       func(*model.Media)  // 入库后从 NFO 导入电影演职人员（可选）
-	seriesCastImporter func(*model.Series) // 入库后从 tvshow.nfo 导入剧集演职人员（可选）
+	nfoSeriesRecorder  func(mediaID string, collID int, setName string) // 入库后记录 NFO 系列线索（可选）
+	mediaRepo          *repository.MediaRepo
+	seriesRepo         *repository.SeriesRepo
+	cfg                *config.Config
+	logger             *zap.SugaredLogger
+	wsHub              *WSHub                 // WebSocket事件广播
+	nfoService         *NFOService            // NFO 本地元数据解析服务
+	onScanComplete     func(libraryID string) // 扫描完成回调（用于触发预处理）
+	vfsMgr             *VFSManager            // V2.1: VFS 管理器（支持 webdav:// 路径）
+	castImporter       func(*model.Media)     // 入库后从 NFO 导入电影演职人员（可选）
+	seriesCastImporter func(*model.Series)    // 入库后从 tvshow.nfo 导入剧集演职人员（可选）
 
 	// 两阶段流式快扫：后台异步技术探测 + NFO 演职人员补全 + 按需单飞探测
 	enrichOnce     sync.Once
@@ -3240,30 +3240,45 @@ func (s *ScannerService) GetSubtitleTracks(filePath string) ([]SubtitleTrack, er
 
 // ExtractSubtitle 提取内嵌字幕到文件
 func (s *ScannerService) ExtractSubtitle(filePath string, streamIndex int, outputFormat string) (string, error) {
-	// 确定输出文件路径
-	cacheDir := filepath.Join(s.cfg.Cache.CacheDir, "subtitles")
-	os.MkdirAll(cacheDir, 0755)
-
-	baseName := strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath))
-	outputPath := filepath.Join(cacheDir, fmt.Sprintf("%s_%d.%s", baseName, streamIndex, outputFormat))
-
-	// 检查缓存
-	if _, err := os.Stat(outputPath); err == nil {
+	if streamIndex < 0 {
+		return "", fmt.Errorf("invalid subtitle track")
+	}
+	switch outputFormat {
+	case "srt", "vtt", "ass", "ssa":
+	default:
+		return "", fmt.Errorf("unsupported subtitle format")
+	}
+	cacheDir, err := scopedSubtitleDir(s.SubtitleCacheDir(), filePath, "extracted", true)
+	if err != nil {
+		return "", err
+	}
+	outputPath := filepath.Join(cacheDir, fmt.Sprintf("%d.%s", streamIndex, outputFormat))
+	if regularSubtitleFile(outputPath) {
 		return outputPath, nil
 	}
+	tmp, err := os.CreateTemp(cacheDir, ".extract-*."+outputFormat)
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	defer os.Remove(tmpPath)
 
 	cmd := exec.Command(s.cfg.App.FFmpegPath,
 		"-y",
 		"-i", filePath,
 		"-map", fmt.Sprintf("0:%d", streamIndex),
 		"-c:s", s.getSubtitleCodec(outputFormat),
-		outputPath,
+		tmpPath,
 	)
 
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("提取字幕失败: %w", err)
 	}
 
+	if err := os.Rename(tmpPath, outputPath); err != nil {
+		return "", err
+	}
 	return outputPath, nil
 }
 
@@ -3300,8 +3315,7 @@ func (s *ScannerService) scanExternalSubtitles(media *model.Media) {
 		}
 
 		// 检查文件名前缀匹配
-		nameWithoutExt := strings.TrimSuffix(name, ext)
-		if strings.HasPrefix(strings.ToLower(nameWithoutExt), strings.ToLower(baseName)) {
+		if ExternalSubtitleBelongs(media.FilePath, filepath.Join(dir, name), s.SubtitleCacheDir()) {
 			found = append(found, filepath.Join(dir, name))
 		}
 	}
@@ -3454,7 +3468,7 @@ func (s *ScannerService) GetExternalSubtitles(filePath string) []ExternalSubtitl
 		}
 
 		nameWithoutExt := strings.TrimSuffix(name, ext)
-		if strings.HasPrefix(strings.ToLower(nameWithoutExt), strings.ToLower(baseName)) {
+		if ExternalSubtitleBelongs(filePath, filepath.Join(dir, name), s.SubtitleCacheDir()) {
 			// 尝试从文件名提取语言信息，如 movie.zh.srt, movie.eng.srt
 			langs := strings.TrimPrefix(strings.ToLower(nameWithoutExt), strings.ToLower(baseName))
 			langs = strings.Trim(langs, "._ ")
@@ -3466,6 +3480,16 @@ func (s *ScannerService) GetExternalSubtitles(filePath string) []ExternalSubtitl
 				Format:   strings.TrimPrefix(ext, "."),
 				Language: lang,
 			})
+		}
+	}
+
+	if downloaded, err := scopedSubtitleDir(s.SubtitleCacheDir(), filePath, "downloaded", false); err == nil {
+		files, _ := os.ReadDir(downloaded)
+		for _, entry := range files {
+			path := filepath.Join(downloaded, entry.Name())
+			if ExternalSubtitleBelongs(filePath, path, s.SubtitleCacheDir()) {
+				subs = append(subs, ExternalSubtitle{Path: path, Filename: entry.Name(), Format: strings.TrimPrefix(GetFileExt(path), "."), Language: s.detectSubtitleLanguage(strings.TrimPrefix(strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())), baseName))})
+			}
 		}
 	}
 
@@ -3547,37 +3571,7 @@ func (s *ScannerService) detectSubtitleLanguage(namePart string) string {
 
 // ConvertSubtitleToVTT 将外挂字幕文件转换为WebVTT格式（浏览器原生支持）
 func (s *ScannerService) ConvertSubtitleToVTT(subtitlePath string) (string, error) {
-	// 确定输出文件路径
-	cacheDir := filepath.Join(s.cfg.Cache.CacheDir, "subtitles")
-	os.MkdirAll(cacheDir, 0755)
-
-	// 使用原始文件名+哈希避免冲突
-	baseName := strings.TrimSuffix(filepath.Base(subtitlePath), filepath.Ext(subtitlePath))
-	outputPath := filepath.Join(cacheDir, fmt.Sprintf("%s_ext.vtt", baseName))
-
-	// 检查缓存：如果转换后的文件已存在且比源文件新，直接返回
-	if outInfo, err := os.Stat(outputPath); err == nil {
-		if srcInfo, err := os.Stat(subtitlePath); err == nil {
-			if outInfo.ModTime().After(srcInfo.ModTime()) {
-				return outputPath, nil
-			}
-		}
-	}
-
-	// 使用FFmpeg将字幕转换为WebVTT
-	cmd := exec.Command(s.cfg.App.FFmpegPath,
-		"-y",
-		"-i", subtitlePath,
-		"-c:s", "webvtt",
-		outputPath,
-	)
-
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("FFmpeg字幕转换失败: %w, 输出: %s", err, string(output))
-	}
-
-	s.logger.Debugf("字幕转换完成: %s -> %s", subtitlePath, outputPath)
-	return outputPath, nil
+	return s.ConvertSubtitleToVTTWithEncoding(subtitlePath)
 }
 
 // GetFileExt 获取文件扩展名（小写）
@@ -3670,72 +3664,32 @@ func (s *ScannerService) ExtractAllSubtitles(filePath string, format string, tra
 // ConvertSubtitleToVTTWithEncoding 带编码检测的字幕转换
 // 先检测文件编码，如果非 UTF-8 则先转码为 UTF-8 临时文件，再交给 FFmpeg 转换
 func (s *ScannerService) ConvertSubtitleToVTTWithEncoding(subtitlePath string) (string, error) {
-	// 确定输出文件路径
-	cacheDir := filepath.Join(s.cfg.Cache.CacheDir, "subtitles")
-	os.MkdirAll(cacheDir, 0755)
-
-	baseName := strings.TrimSuffix(filepath.Base(subtitlePath), filepath.Ext(subtitlePath))
-	outputPath := filepath.Join(cacheDir, fmt.Sprintf("%s_ext.vtt", baseName))
-
-	// 检查缓存
-	if outInfo, err := os.Stat(outputPath); err == nil {
-		if srcInfo, err := os.Stat(subtitlePath); err == nil {
-			if outInfo.ModTime().After(srcInfo.ModTime()) {
-				return outputPath, nil
-			}
-		}
-	}
-
-	// 编码检测：读取原始文件
-	raw, err := os.ReadFile(subtitlePath)
+	cacheDir, err := scopedSubtitleDir(s.SubtitleCacheDir(), subtitlePath, "converted", true)
 	if err != nil {
-		return "", fmt.Errorf("读取字幕文件失败: %w", err)
+		return "", err
 	}
-
-	// 检测是否为 UTF-8
-	inputPath := subtitlePath
-	needCleanup := false
-
-	if !isValidUTF8(raw) {
-		// 非 UTF-8，使用 SubtitleCleaner 的编码检测逻辑
-		cleaner := NewSubtitleCleaner(SubtitleCleanConfig{AutoDetectEncoding: true}, s.logger)
-		content, encoding, converted := cleaner.detectAndConvertEncoding(subtitlePath)
-
-		if converted && content != "" {
-			s.logger.Infof("字幕编码转换: %s -> UTF-8 (检测到: %s)", filepath.Base(subtitlePath), encoding)
-
-			// 写入 UTF-8 临时文件
-			tmpPath := filepath.Join(cacheDir, fmt.Sprintf("%s_utf8%s", baseName, filepath.Ext(subtitlePath)))
-			if err := os.WriteFile(tmpPath, []byte(content), 0644); err != nil {
-				return "", fmt.Errorf("写入 UTF-8 临时文件失败: %w", err)
-			}
-			inputPath = tmpPath
-			needCleanup = true
-		}
+	outputPath := filepath.Join(cacheDir, "subtitle.vtt")
+	if regularSubtitleFile(outputPath) {
+		return outputPath, nil
 	}
-
-	// 使用 FFmpeg 转换为 WebVTT
-	cmd := exec.Command(s.cfg.App.FFmpegPath,
-		"-y",
-		"-i", inputPath,
-		"-c:s", "webvtt",
-		outputPath,
-	)
-
+	inputPath, err := s.EnsureUTF8Subtitle(subtitlePath)
+	if err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(cacheDir, ".convert-*.vtt")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	defer os.Remove(tmpPath)
+	cmd := exec.Command(s.cfg.App.FFmpegPath, "-y", "-i", inputPath, "-c:s", "webvtt", tmpPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		// 清理临时文件
-		if needCleanup {
-			os.Remove(inputPath)
-		}
 		return "", fmt.Errorf("FFmpeg字幕转换失败: %w, 输出: %s", err, string(output))
 	}
-
-	// 清理临时文件
-	if needCleanup {
-		os.Remove(inputPath)
+	if err := os.Rename(tmpPath, outputPath); err != nil {
+		return "", err
 	}
-
-	s.logger.Debugf("字幕转换完成（含编码检测）: %s -> %s", subtitlePath, outputPath)
 	return outputPath, nil
 }
 
@@ -3762,30 +3716,35 @@ func (s *ScannerService) EnsureUTF8Subtitle(subtitlePath string) (string, error)
 		return subtitlePath, nil
 	}
 
-	// 非 UTF-8，进行编码转换
-	cacheDir := filepath.Join(s.cfg.Cache.CacheDir, "subtitles")
-	os.MkdirAll(cacheDir, 0755)
-
-	baseName := strings.TrimSuffix(filepath.Base(subtitlePath), filepath.Ext(subtitlePath))
-	ext := filepath.Ext(subtitlePath)
-	outputPath := filepath.Join(cacheDir, fmt.Sprintf("%s_utf8%s", baseName, ext))
-
-	// 检查缓存
-	if outInfo, err := os.Stat(outputPath); err == nil {
-		if srcInfo, err := os.Stat(subtitlePath); err == nil {
-			if outInfo.ModTime().After(srcInfo.ModTime()) {
-				return outputPath, nil
-			}
-		}
+	cacheDir, err := scopedSubtitleDir(s.SubtitleCacheDir(), subtitlePath, "utf8", true)
+	if err != nil {
+		return "", err
 	}
-
+	outputPath := filepath.Join(cacheDir, "subtitle"+filepath.Ext(subtitlePath))
+	if regularSubtitleFile(outputPath) {
+		return outputPath, nil
+	}
 	// 使用编码检测逻辑转换
 	cleaner := NewSubtitleCleaner(SubtitleCleanConfig{AutoDetectEncoding: true}, s.logger)
 	content, encoding, converted := cleaner.detectAndConvertEncoding(subtitlePath)
 
 	if converted && content != "" {
 		s.logger.Infof("字幕编码转换（保持原格式）: %s -> UTF-8 (检测到: %s)", filepath.Base(subtitlePath), encoding)
-		if err := os.WriteFile(outputPath, []byte(content), 0644); err != nil {
+		tmp, err := os.CreateTemp(cacheDir, ".utf8-*")
+		if err != nil {
+			return "", err
+		}
+		tmpPath := tmp.Name()
+		defer os.Remove(tmpPath)
+		_, err = tmp.Write([]byte(content))
+		closeErr := tmp.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err == nil {
+			err = os.Rename(tmpPath, outputPath)
+		}
+		if err != nil {
 			return "", fmt.Errorf("写入 UTF-8 字幕文件失败: %w", err)
 		}
 		return outputPath, nil

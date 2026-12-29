@@ -293,7 +293,7 @@ func (h childRequest) dispatch() bool {
 		}
 		return h.fail(http.StatusNotFound)
 	case "/api/subtitle/external":
-		if h.externalSubtitleOK(c.Query("path")) {
+		if h.mediaOK(c.Query("media_id")) {
 			return true
 		}
 		return h.fail(http.StatusNotFound)

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-video/nowen-video/internal/service"
 )
 
 // ==================== 字幕 ====================
@@ -65,6 +66,10 @@ func (h *Handler) SubtitleStreamHandler(c *gin.Context) {
 		return
 	}
 	subPath := paths[subIdx]
+	if !service.ExternalSubtitleBelongs(m.FilePath, subPath, filepath.Join(h.cfg.Cache.CacheDir, "subtitles")) {
+		c.Status(http.StatusNotFound)
+		return
+	}
 
 	fi, err := os.Stat(subPath)
 	if err != nil || fi.IsDir() {
@@ -102,7 +107,7 @@ func (h *Handler) SubtitleStreamHandler(c *gin.Context) {
 		} else {
 			c.Header("Content-Type", "application/x-subrip; charset=utf-8")
 		}
-		c.Header("Cache-Control", "private, max-age=86400")
+		c.Header("Cache-Control", "private, no-store")
 		c.Data(http.StatusOK, c.Writer.Header().Get("Content-Type"), out)
 		return
 	}
@@ -117,7 +122,7 @@ func (h *Handler) SubtitleStreamHandler(c *gin.Context) {
 	default:
 		c.Header("Content-Type", "application/octet-stream")
 	}
-	c.Header("Cache-Control", "private, max-age=86400")
+	c.Header("Cache-Control", "private, no-store")
 	c.File(subPath)
 }
 

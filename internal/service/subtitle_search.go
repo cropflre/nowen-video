@@ -310,6 +310,9 @@ func (s *SubtitleSearchService) doOpenSubtitlesSearch(params url.Values) ([]Subt
 // Download 下载字幕文件。
 // SubtitleCat 使用 opaque ID 在服务端解析真实 URL；OpenSubtitles 保持原有 file_id 流程。
 func (s *SubtitleSearchService) Download(fileID string, mediaFilePath string, automatic bool) (*SubtitleDownloadResult, error) {
+	if mediaFilePath == "" || mediaFilePath == "__strm__" {
+		return nil, fmt.Errorf("当前媒体不是本地文件")
+	}
 	if strings.HasPrefix(fileID, subtitleCatProviderName+":download:") {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -372,27 +375,32 @@ func (s *SubtitleSearchService) downloadOpenSubtitles(fileID string, mediaFilePa
 
 	mediaDir := filepath.Dir(mediaFilePath)
 	mediaBase := strings.TrimSuffix(filepath.Base(mediaFilePath), filepath.Ext(mediaFilePath))
-	subExt := filepath.Ext(dlResp.FileName)
+	subExt := strings.ToLower(filepath.Ext(dlResp.FileName))
 	if subExt == "" {
 		subExt = ".srt"
 	}
-	subFileName := fmt.Sprintf("%s%s", mediaBase, subExt)
+	switch subExt {
+	case ".srt", ".ass", ".ssa", ".vtt":
+	default:
+		return nil, fmt.Errorf("不支持的字幕格式")
+	}
+	subFileName := mediaBase + subExt
+	content, err := io.ReadAll(io.LimitReader(subResp.Body, subtitleCatMaxSRTBytes+1))
+	if err != nil || len(content) == 0 || int64(len(content)) > subtitleCatMaxSRTBytes {
+		return nil, fmt.Errorf("无效或过大的字幕文件")
+	}
 	subFilePath := filepath.Join(mediaDir, subFileName)
-	outFile, err := os.Create(subFilePath)
-	if err != nil {
-		if mkErr := os.MkdirAll(s.cacheDir, 0755); mkErr != nil {
-			return nil, fmt.Errorf("创建字幕缓存目录失败: %w", mkErr)
-		}
-		subFilePath = filepath.Join(s.cacheDir, subFileName)
-		outFile, err = os.Create(subFilePath)
+	if !unambiguousSidecarName(mediaFilePath, subFilePath, mediaDir) || writeSubtitleAtomically(subFilePath, content) != nil {
+		fallback, err := scopedSubtitleDir(s.cacheDir, mediaFilePath, "downloaded", true)
 		if err != nil {
-			return nil, fmt.Errorf("创建字幕文件失败: %w", err)
+			return nil, err
+		}
+		subFilePath = filepath.Join(fallback, subFileName)
+		if err := writeSubtitleAtomically(subFilePath, content); err != nil {
+			return nil, err
 		}
 	}
-	defer outFile.Close()
-	if _, err := io.Copy(outFile, io.LimitReader(subResp.Body, subtitleCatMaxSRTBytes+1)); err != nil {
-		return nil, fmt.Errorf("写入字幕文件失败: %w", err)
-	}
+
 	if s.logger != nil {
 		s.logger.Infof("字幕下载成功: %s -> %s", dlResp.FileName, subFilePath)
 	}
@@ -403,6 +411,24 @@ func (s *SubtitleSearchService) downloadOpenSubtitles(fileID string, mediaFilePa
 		Format:   strings.TrimPrefix(subExt, "."),
 		Source:   "opensubtitles",
 	}, nil
+}
+
+func writeSubtitleAtomically(path string, content []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".download-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	_, err = tmp.Write(content)
+	closeErr := tmp.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 func writeNewSubtitle(path string, content []byte) error {
@@ -432,6 +458,15 @@ func (s *SubtitleSearchService) saveSubtitleCatSidecar(mediaFilePath, sourceName
 	langTag := subtitleSidecarLanguageTag(language)
 	subFileName := fmt.Sprintf("%s.%s.subtitlecat.srt", mediaBase, langTag)
 	subFilePath := filepath.Join(mediaDir, subFileName)
+
+	if !unambiguousSidecarName(mediaFilePath, subFilePath, mediaDir) {
+		scoped, err := scopedSubtitleDir(s.cacheDir, mediaFilePath, "downloaded", true)
+		if err != nil {
+			return nil, err
+		}
+		mediaDir = scoped
+		subFilePath = filepath.Join(mediaDir, subFileName)
+	}
 
 	tmp, err := os.CreateTemp(mediaDir, ".nowen-subtitle-*.tmp")
 	if err != nil {

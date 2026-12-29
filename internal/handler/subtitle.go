@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-video/nowen-video/internal/service"
@@ -104,7 +103,7 @@ func (h *SubtitleHandler) ExtractTrack(c *gin.Context) {
 	}
 
 	c.Header("Content-Type", "text/vtt; charset=utf-8")
-	c.Header("Cache-Control", "public, max-age=604800")
+	c.Header("Cache-Control", "private, no-store")
 	c.File(vttPath)
 }
 
@@ -112,32 +111,10 @@ func (h *SubtitleHandler) ExtractTrack(c *gin.Context) {
 // 与媒体同目录且文件名前缀为媒体主名（扫描/在线下载的落盘规则），
 // 或在线下载时媒体目录不可写、回退到字幕缓存目录的同名文件。
 func isExternalSubtitleForMedia(mediaPath, subPath, cacheDir string) bool {
-	mediaBase := strings.TrimSuffix(filepath.Base(mediaPath), filepath.Ext(mediaPath))
-	subPath = filepath.Clean(subPath)
-	name := filepath.Base(subPath)
-	if !strings.HasPrefix(strings.ToLower(name), strings.ToLower(mediaBase)) {
-		return false
-	}
-	dir := filepath.Dir(subPath)
-	return dir == filepath.Clean(filepath.Dir(mediaPath)) || dir == filepath.Clean(cacheDir)
+	return service.ExternalSubtitleBelongs(mediaPath, subPath, cacheDir)
 }
-
-// isExtractedSubtitleForMedia 判断已提取字幕是否属于该媒体：
-// ExtractSubtitle 的落盘规则为字幕缓存目录下 <媒体主名>_<轨道索引>.<格式>。
 func isExtractedSubtitleForMedia(mediaPath, filePath, cacheDir string) bool {
-	filePath = filepath.Clean(filePath)
-	if filepath.Dir(filePath) != filepath.Clean(cacheDir) {
-		return false
-	}
-	mediaBase := strings.TrimSuffix(filepath.Base(mediaPath), filepath.Ext(mediaPath))
-	name := filepath.Base(filePath)
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	prefix := mediaBase + "_"
-	if !strings.HasPrefix(stem, prefix) {
-		return false
-	}
-	_, err := strconv.Atoi(strings.TrimPrefix(stem, prefix))
-	return err == nil
+	return service.ExtractedSubtitleBelongs(mediaPath, filePath, cacheDir)
 }
 
 // authorizeSubtitleFile 校验 ?media_id= 对应媒体存在且字幕文件属于该媒体。
@@ -192,7 +169,7 @@ func (h *SubtitleHandler) serveSidecar(c *gin.Context, subPath string, rawFormat
 	case ".vtt":
 		// VTT 格式直接返回
 		c.Header("Content-Type", "text/vtt; charset=utf-8")
-		c.Header("Cache-Control", "public, max-age=604800")
+		c.Header("Cache-Control", "private, no-store")
 		c.File(subPath)
 		return
 	case ".srt":
@@ -203,12 +180,12 @@ func (h *SubtitleHandler) serveSidecar(c *gin.Context, subPath string, rawFormat
 			if err != nil {
 				h.logger.Warnf("SRT 编码转换失败，直接返回原始文件: %v", err)
 				c.Header("Content-Type", "application/x-subrip; charset=utf-8")
-				c.Header("Cache-Control", "public, max-age=604800")
+				c.Header("Cache-Control", "private, no-store")
 				c.File(subPath)
 				return
 			}
 			c.Header("Content-Type", "application/x-subrip; charset=utf-8")
-			c.Header("Cache-Control", "public, max-age=604800")
+			c.Header("Cache-Control", "private, no-store")
 			c.File(utf8Path)
 			return
 		}
@@ -217,12 +194,12 @@ func (h *SubtitleHandler) serveSidecar(c *gin.Context, subPath string, rawFormat
 		if err != nil {
 			h.logger.Warnf("字幕转换失败，尝试直接返回原始文件: %v", err)
 			c.Header("Content-Type", "text/plain; charset=utf-8")
-			c.Header("Cache-Control", "public, max-age=604800")
+			c.Header("Cache-Control", "private, no-store")
 			c.File(subPath)
 			return
 		}
 		c.Header("Content-Type", "text/vtt; charset=utf-8")
-		c.Header("Cache-Control", "public, max-age=604800")
+		c.Header("Cache-Control", "private, no-store")
 		c.File(vttPath)
 		return
 	case ".ass", ".ssa":
@@ -233,12 +210,12 @@ func (h *SubtitleHandler) serveSidecar(c *gin.Context, subPath string, rawFormat
 			if err != nil {
 				h.logger.Warnf("ASS 编码转换失败，直接返回原始文件: %v", err)
 				c.Header("Content-Type", "text/x-ssa; charset=utf-8")
-				c.Header("Cache-Control", "public, max-age=604800")
+				c.Header("Cache-Control", "private, no-store")
 				c.File(subPath)
 				return
 			}
 			c.Header("Content-Type", "text/x-ssa; charset=utf-8")
-			c.Header("Cache-Control", "public, max-age=604800")
+			c.Header("Cache-Control", "private, no-store")
 			c.File(utf8Path)
 			return
 		}
@@ -247,12 +224,12 @@ func (h *SubtitleHandler) serveSidecar(c *gin.Context, subPath string, rawFormat
 		if err != nil {
 			h.logger.Warnf("字幕转换失败，尝试直接返回原始文件: %v", err)
 			c.Header("Content-Type", "text/plain; charset=utf-8")
-			c.Header("Cache-Control", "public, max-age=604800")
+			c.Header("Cache-Control", "private, no-store")
 			c.File(subPath)
 			return
 		}
 		c.Header("Content-Type", "text/vtt; charset=utf-8")
-		c.Header("Cache-Control", "public, max-age=604800")
+		c.Header("Cache-Control", "private, no-store")
 		c.File(vttPath)
 		return
 	default:
@@ -345,7 +322,7 @@ func (h *SubtitleHandler) ServeAISubtitle(c *gin.Context) {
 	}
 
 	c.Header("Content-Type", "text/vtt; charset=utf-8")
-	c.Header("Cache-Control", "public, max-age=604800")
+	c.Header("Cache-Control", "private, no-store")
 	c.File(vttPath)
 }
 
@@ -468,7 +445,7 @@ func (h *SubtitleHandler) ServeTranslatedSubtitle(c *gin.Context) {
 	}
 
 	c.Header("Content-Type", "text/vtt; charset=utf-8")
-	c.Header("Cache-Control", "public, max-age=604800")
+	c.Header("Cache-Control", "private, no-store")
 	c.File(vttPath)
 }
 
@@ -606,6 +583,7 @@ func (h *SubtitleHandler) DownloadExtracted(c *gin.Context) {
 		return
 	}
 
+	c.Header("Cache-Control", "private, no-store")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filepath.Base(filePath)))
 	c.Header("Content-Type", "application/octet-stream")
 	c.File(filePath)
