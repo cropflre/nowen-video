@@ -271,6 +271,20 @@
   }
 }
 
+/* Six destinations plus the energy orb need 7 touch targets on 320–375px
+ * phones. Spend the decorative side margins and gaps before shrinking links. */
+@media (max-width: 375px) {
+  .nv-mobile-nav {
+    inset-inline: max(2px, env(safe-area-inset-left, 0px)) max(2px, env(safe-area-inset-right, 0px));
+    gap: 0;
+    padding-inline: 1px;
+  }
+
+  .nv-mobile-nav-item {
+    padding-inline: 1px;
+  }
+}
+
 @media (max-width: 60rem) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
   .nv-navigation-shell,
   html[data-large-text="true"] .nv-navigation-shell {
