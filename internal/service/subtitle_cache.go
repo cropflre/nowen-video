@@ -37,6 +37,10 @@ func scopedSubtitleDir(cache, source, kind string, create bool) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	return scopedSubtitleDirKey(cache, key, kind, create)
+}
+func scopedSubtitleDirKey(cache, key, kind string, create bool) (string, error) {
+	var err error
 	if create {
 		if err = os.MkdirAll(cache, 0755); err != nil {
 			return "", err

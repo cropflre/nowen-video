@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -295,8 +296,11 @@ func (s *ASRService) GenerateSubtitle(mediaID string, language string) (*ASRTask
 	}
 
 	// 检查是否已有缓存的 AI 字幕
-	vttPath := s.getVTTCachePath(inputSource, language)
-	if _, err := os.Stat(vttPath); err == nil {
+	vttPath, err := s.getVTTCachePath(mediaID, language, true)
+	if err != nil {
+		return nil, err
+	}
+	if regularSubtitleFile(vttPath) {
 		task := &ASRTask{
 			MediaID:   mediaID,
 			Status:    "completed",
@@ -333,13 +337,13 @@ func (s *ASRService) GenerateSubtitle(mediaID string, language string) (*ASRTask
 	s.tasksMu.Unlock()
 
 	// 异步执行
-	go s.processASRTask(inputSource, mediaID, language, isSTRM, engine)
+	go s.processASRTask(inputSource, mediaID, language, isSTRM, engine, vttPath)
 
 	return task, nil
 }
 
 // processASRTask 处理 ASR 任务的完整流程
-func (s *ASRService) processASRTask(inputSource string, mediaID string, language string, isSTRM bool, engine string) {
+func (s *ASRService) processASRTask(inputSource string, mediaID string, language string, isSTRM bool, engine string, vttPath string) {
 	// 并发控制
 	s.semaphore <- struct{}{}
 	defer func() { <-s.semaphore }()
@@ -391,7 +395,7 @@ func (s *ASRService) processASRTask(inputSource string, mediaID string, language
 	s.updateTask(mediaID, "converting", 80, "正在生成字幕文件...")
 
 	// 第三步：将识别结果转换为 VTT 格式
-	vttPath, err := s.convertToVTT(inputSource, language, result)
+	vttPath, err = s.convertToVTT(vttPath, result)
 	if err != nil {
 		s.failTask(mediaID, fmt.Sprintf("字幕生成失败: %v", err))
 		return
@@ -633,9 +637,7 @@ func (s *ASRService) callWhisperAPIChunked(audioPath string, language string) (*
 }
 
 // convertToVTT 将 Whisper 识别结果转换为 WebVTT 格式
-func (s *ASRService) convertToVTT(videoPath string, language string, result *WhisperResponse) (string, error) {
-	vttPath := s.getVTTCachePath(videoPath, language)
-	os.MkdirAll(filepath.Dir(vttPath), 0755)
+func (s *ASRService) convertToVTT(vttPath string, result *WhisperResponse) (string, error) {
 
 	var buf strings.Builder
 	buf.WriteString("WEBVTT\n")
@@ -655,7 +657,7 @@ func (s *ASRService) convertToVTT(videoPath string, language string, result *Whi
 		buf.WriteString("\n\n")
 	}
 
-	if err := os.WriteFile(vttPath, []byte(buf.String()), 0644); err != nil {
+	if err := writeSubtitleAtomically(vttPath, []byte(buf.String())); err != nil {
 		return "", fmt.Errorf("写入 VTT 文件失败: %w", err)
 	}
 
@@ -663,56 +665,87 @@ func (s *ASRService) convertToVTT(videoPath string, language string, result *Whi
 }
 
 // getVTTCachePath 获取 AI 字幕的缓存路径
-func (s *ASRService) getVTTCachePath(videoPath string, language string) string {
-	cacheDir := filepath.Join(s.appCfg.Cache.CacheDir, "subtitles", "ai")
-	baseName := strings.TrimSuffix(filepath.Base(videoPath), filepath.Ext(videoPath))
-	if language == "" || language == "auto" {
+func validSubtitleLanguage(language string) bool {
+	if language == "" || len(language) > 32 {
+		return false
+	}
+	for _, c := range language {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+func (s *ASRService) mediaSubtitleKey(mediaID string) (string, error) {
+	media, err := s.mediaRepo.FindByID(mediaID)
+	if err != nil {
+		return "", err
+	}
+	sourceKey, err := subtitleSourceKey(media.FilePath)
+	if err != nil && media.StreamURL == "" {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(mediaID+"\x00"+media.FilePath+"\x00"+sourceKey+"\x00"+media.StreamURL))), nil
+}
+func (s *ASRService) subtitleDir(mediaID, kind, sourcePath string, create bool) (string, error) {
+	key, err := s.mediaSubtitleKey(mediaID)
+	if err != nil {
+		return "", err
+	}
+	if sourcePath != "" {
+		sk, err := subtitleSourceKey(sourcePath)
+		if err != nil {
+			return "", err
+		}
+		key = fmt.Sprintf("%x", sha256.Sum256([]byte(key+"\x00"+sk)))
+	}
+	return scopedSubtitleDirKey(filepath.Join(s.appCfg.Cache.CacheDir, "subtitles"), key, kind, create)
+}
+func (s *ASRService) getVTTCachePath(mediaID, language string, create bool) (string, error) {
+	if language == "" {
 		language = "auto"
 	}
-	return filepath.Join(cacheDir, fmt.Sprintf("%s_ai_%s.vtt", baseName, language))
-}
-
-// GetVTTPath 获取已生成的 AI 字幕文件路径（供 handler 使用）
-func (s *ASRService) GetVTTPath(mediaID string) (string, error) {
-	media, err := s.mediaRepo.FindByID(mediaID)
+	if !validSubtitleLanguage(language) {
+		return "", fmt.Errorf("无效字幕语言")
+	}
+	dir, err := s.subtitleDir(mediaID, "ai", "", create)
 	if err != nil {
-		return "", fmt.Errorf("媒体不存在: %w", err)
+		return "", err
 	}
-
-	// 查找所有可能的 AI 字幕文件
-	cacheDir := filepath.Join(s.appCfg.Cache.CacheDir, "subtitles", "ai")
-	baseName := strings.TrimSuffix(filepath.Base(media.FilePath), filepath.Ext(media.FilePath))
-	pattern := filepath.Join(cacheDir, fmt.Sprintf("%s_ai_*.vtt", baseName))
-
-	matches, _ := filepath.Glob(pattern)
-	if len(matches) > 0 {
-		return matches[0], nil
+	return filepath.Join(dir, language+".vtt"), nil
+}
+func (s *ASRService) GetVTTPath(mediaID string) (string, error) {
+	dir, err := s.subtitleDir(mediaID, "ai", "", false)
+	if err != nil {
+		return "", err
 	}
-
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		p := filepath.Join(dir, entry.Name())
+		if GetFileExt(p) == ".vtt" && regularSubtitleFile(p) {
+			return p, nil
+		}
+	}
 	return "", fmt.Errorf("未找到 AI 字幕文件")
 }
-
-// DeleteSubtitle 删除已生成的 AI 字幕
 func (s *ASRService) DeleteSubtitle(mediaID string) error {
-	media, err := s.mediaRepo.FindByID(mediaID)
-	if err != nil {
-		return fmt.Errorf("媒体不存在: %w", err)
+	if dir, err := s.subtitleDir(mediaID, "ai", "", false); err == nil {
+		entries, _ := os.ReadDir(dir)
+		for _, entry := range entries {
+			p := filepath.Join(dir, entry.Name())
+			if GetFileExt(p) == ".vtt" && regularSubtitleFile(p) {
+				if err := os.Remove(p); err != nil {
+					return err
+				}
+			}
+		}
 	}
-
-	cacheDir := filepath.Join(s.appCfg.Cache.CacheDir, "subtitles", "ai")
-	baseName := strings.TrimSuffix(filepath.Base(media.FilePath), filepath.Ext(media.FilePath))
-	pattern := filepath.Join(cacheDir, fmt.Sprintf("%s_ai_*.vtt", baseName))
-
-	matches, _ := filepath.Glob(pattern)
-	for _, m := range matches {
-		os.Remove(m)
-	}
-
-	// 清理任务状态
 	s.tasksMu.Lock()
 	delete(s.tasks, mediaID)
 	s.tasksMu.Unlock()
-
 	return nil
 }
 
@@ -962,8 +995,11 @@ func (s *ASRService) TranslateSubtitle(mediaID string, targetLang string) (*ASRT
 	}
 
 	// 检查是否已有翻译缓存
-	translatedPath := s.getTranslatedVTTPath(srcVTTPath, targetLang)
-	if _, err := os.Stat(translatedPath); err == nil {
+	translatedPath, err := s.getTranslatedVTTPath(mediaID, srcVTTPath, targetLang, true)
+	if err != nil {
+		return nil, err
+	}
+	if regularSubtitleFile(translatedPath) {
 		task := &ASRTask{
 			MediaID:   mediaID,
 			Status:    "completed",
@@ -991,13 +1027,13 @@ func (s *ASRService) TranslateSubtitle(mediaID string, targetLang string) (*ASRT
 	s.tasksMu.Unlock()
 
 	// 异步执行翻译
-	go s.processTranslateTask(srcVTTPath, mediaID, targetLang, taskKey)
+	go s.processTranslateTask(srcVTTPath, mediaID, targetLang, taskKey, translatedPath)
 
 	return task, nil
 }
 
 // processTranslateTask 处理字幕翻译任务
-func (s *ASRService) processTranslateTask(srcVTTPath string, mediaID string, targetLang string, taskKey string) {
+func (s *ASRService) processTranslateTask(srcVTTPath string, mediaID string, targetLang string, taskKey string, translatedPath string) {
 	s.semaphore <- struct{}{}
 	defer func() { <-s.semaphore }()
 
@@ -1059,8 +1095,6 @@ func (s *ASRService) processTranslateTask(srcVTTPath string, mediaID string, tar
 	s.updateTaskByKey(taskKey, mediaID, "converting", 92, "正在生成翻译字幕文件...")
 
 	// 生成翻译后的 VTT 文件
-	translatedPath := s.getTranslatedVTTPath(srcVTTPath, targetLang)
-	os.MkdirAll(filepath.Dir(translatedPath), 0755)
 
 	var buf strings.Builder
 	buf.WriteString("WEBVTT\n")
@@ -1079,7 +1113,7 @@ func (s *ASRService) processTranslateTask(srcVTTPath string, mediaID string, tar
 		buf.WriteString("\n\n")
 	}
 
-	if err := os.WriteFile(translatedPath, []byte(buf.String()), 0644); err != nil {
+	if err := writeSubtitleAtomically(translatedPath, []byte(buf.String())); err != nil {
 		s.failTaskByKey(taskKey, mediaID, fmt.Sprintf("写入翻译字幕失败: %v", err))
 		return
 	}
@@ -1261,27 +1295,32 @@ func (s *ASRService) findSourceSubtitle(mediaID string) (string, error) {
 	// 查找同名 VTT/SRT 文件
 	for _, ext := range []string{".vtt", ".srt"} {
 		candidate := filepath.Join(dir, base+ext)
-		if _, err := os.Stat(candidate); err == nil {
+		if ExternalSubtitleBelongs(media.FilePath, candidate, filepath.Join(s.appCfg.Cache.CacheDir, "subtitles")) {
 			return candidate, nil
 		}
 	}
 
-	// 查找缓存目录中的字幕
 	cacheDir := filepath.Join(s.appCfg.Cache.CacheDir, "subtitles")
-	pattern := filepath.Join(cacheDir, "**", base+"*.vtt")
-	matches, _ := filepath.Glob(pattern)
-	if len(matches) > 0 {
-		return matches[0], nil
+	if extracted, err := scopedSubtitleDir(cacheDir, media.FilePath, "extracted", false); err == nil {
+		entries, _ := os.ReadDir(extracted)
+		for _, e := range entries {
+			p := filepath.Join(extracted, e.Name())
+			if GetFileExt(p) == ".vtt" && ExtractedSubtitleBelongs(media.FilePath, p, cacheDir) {
+				return p, nil
+			}
+		}
 	}
-
 	return "", fmt.Errorf("未找到可翻译的源字幕")
 }
-
-// getTranslatedVTTPath 获取翻译字幕的缓存路径
-func (s *ASRService) getTranslatedVTTPath(srcVTTPath string, targetLang string) string {
-	cacheDir := filepath.Join(s.appCfg.Cache.CacheDir, "subtitles", "translated")
-	baseName := strings.TrimSuffix(filepath.Base(srcVTTPath), filepath.Ext(srcVTTPath))
-	return filepath.Join(cacheDir, fmt.Sprintf("%s_%s.vtt", baseName, targetLang))
+func (s *ASRService) getTranslatedVTTPath(mediaID, srcVTTPath, targetLang string, create bool) (string, error) {
+	if !validSubtitleLanguage(targetLang) {
+		return "", fmt.Errorf("无效字幕语言")
+	}
+	dir, err := s.subtitleDir(mediaID, "translated", srcVTTPath, create)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, targetLang+".vtt"), nil
 }
 
 // GetTranslateTask 获取翻译任务状态
@@ -1293,50 +1332,40 @@ func (s *ASRService) GetTranslateTask(mediaID string, targetLang string) *ASRTas
 }
 
 // GetTranslatedVTTPath 获取已翻译的字幕文件路径
-func (s *ASRService) GetTranslatedVTTPath(mediaID string, targetLang string) (string, error) {
-	media, err := s.mediaRepo.FindByID(mediaID)
+func (s *ASRService) GetTranslatedVTTPath(mediaID, targetLang string) (string, error) {
+	source, err := s.findSourceSubtitle(mediaID)
 	if err != nil {
-		return "", fmt.Errorf("媒体不存在: %w", err)
+		return "", err
 	}
-
-	cacheDir := filepath.Join(s.appCfg.Cache.CacheDir, "subtitles", "translated")
-	baseName := strings.TrimSuffix(filepath.Base(media.FilePath), filepath.Ext(media.FilePath))
-	pattern := filepath.Join(cacheDir, fmt.Sprintf("%s*_%s.vtt", baseName, targetLang))
-
-	matches, _ := filepath.Glob(pattern)
-	if len(matches) > 0 {
-		return matches[0], nil
+	p, err := s.getTranslatedVTTPath(mediaID, source, targetLang, false)
+	if err != nil {
+		return "", err
 	}
-
-	return "", fmt.Errorf("未找到翻译字幕")
+	if !regularSubtitleFile(p) {
+		return "", fmt.Errorf("未找到翻译字幕")
+	}
+	return p, nil
 }
-
-// ListTranslatedSubtitles 列出某媒体所有已翻译的字幕
 func (s *ASRService) ListTranslatedSubtitles(mediaID string) ([]map[string]string, error) {
-	media, err := s.mediaRepo.FindByID(mediaID)
+	source, err := s.findSourceSubtitle(mediaID)
 	if err != nil {
-		return nil, fmt.Errorf("媒体不存在: %w", err)
+		return nil, nil
 	}
-
-	cacheDir := filepath.Join(s.appCfg.Cache.CacheDir, "subtitles", "translated")
-	baseName := strings.TrimSuffix(filepath.Base(media.FilePath), filepath.Ext(media.FilePath))
-	pattern := filepath.Join(cacheDir, fmt.Sprintf("%s*.vtt", baseName))
-
-	matches, _ := filepath.Glob(pattern)
+	dir, err := s.subtitleDir(mediaID, "translated", source, false)
+	if err != nil {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
 	var results []map[string]string
-	for _, m := range matches {
-		name := strings.TrimSuffix(filepath.Base(m), ".vtt")
-		// 提取语言代码（最后一个下划线后的部分）
-		parts := strings.Split(name, "_")
-		if len(parts) >= 2 {
-			lang := parts[len(parts)-1]
-			results = append(results, map[string]string{
-				"language": lang,
-				"path":     m,
-			})
+	for _, entry := range entries {
+		p := filepath.Join(dir, entry.Name())
+		if GetFileExt(p) == ".vtt" && regularSubtitleFile(p) {
+			results = append(results, map[string]string{"language": strings.TrimSuffix(entry.Name(), ".vtt"), "path": p})
 		}
 	}
-
 	return results, nil
 }
 
