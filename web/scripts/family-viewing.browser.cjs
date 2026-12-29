@@ -1103,7 +1103,7 @@ let browser;
  await page.getByRole('tab',{name:'家人与用户',exact:true}).click();await page.getByRole('button',{name:'创建家庭邀请',exact:true}).waitFor();await page.getByRole('button',{name:'创建家庭邀请',exact:true}).click();
  await page.getByRole('textbox',{name:'家庭邀请链接',exact:true}).waitFor();const invitationURL=await page.getByRole('textbox',{name:'家庭邀请链接',exact:true}).inputValue();assert(invitationURL.endsWith('/login#invite=family-once'));assert.equal(env.state.invites.length,1);
  await page.getByRole('button',{name:'撤销邀请',exact:true}).click();await page.getByRole('textbox',{name:'家庭邀请链接',exact:true}).waitFor({state:'hidden'});assert.equal(env.state.invites.length,0);
- await page.goto(invitationURL);await visible(page,'家人邀请你加入。设置账号和密码后，就能开始观看。');assert.equal(await page.getByRole('textbox',{name:'邀请码',exact:true}).inputValue(),'family-once');assert.deepEqual(env.errors,[]);checks.push('family invite creates a one-use link, revokes it, and pre-fills registration with public signups closed');await env.ctx.close();
+ await page.goto(invitationURL);await visible(page,'家人邀请你加入！设置账号密码后即可一起看片。');assert.equal(await page.getByRole('textbox',{name:'邀请码',exact:true}).inputValue(),'family-once');assert.deepEqual(env.errors,[]);checks.push('family invite creates a one-use link, revokes it, and pre-fills registration with public signups closed');await env.ctx.close();
  env=await setup({admin:true,empty:true});page=env.page;
  await page.goto(base+'/admin');
  const addFolder=page.getByRole('button',{name:'添加影片文件夹',exact:true});await addFolder.waitFor();
