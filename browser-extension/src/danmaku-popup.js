@@ -84,6 +84,12 @@
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id) throw new Error("没有可用的当前标签页");
+      const page = new URL(tab.url || "");
+      const bilibili = page.protocol === "https:" && page.hostname === "www.bilibili.com" &&
+        /^\/(?:video\/BV[0-9A-Za-z]+|bangumi\/play\/(?:ep|ss)\d+)(?:\/|$)/i.test(page.pathname);
+      const douban = page.protocol === "https:" && page.hostname === "movie.douban.com" &&
+        /^\/subject\/\d+(?:\/|$)/.test(page.pathname);
+      if (!bilibili && !douban) throw new Error("请打开 B站视频/番剧播放页或豆瓣电影/剧集条目页后再读取。");
 
       let pageRes = null;
       try {

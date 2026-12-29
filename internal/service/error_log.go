@@ -49,7 +49,9 @@ var (
 	reLongHex      = regexp.MustCompile(`\b[0-9a-fA-F]{16,}\b`)
 	reIPv4         = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b`)
 	reNumbers      = regexp.MustCompile(`\b\d{4,}\b`)
-	reInlineSecret = regexp.MustCompile(`(?i)((?:token|api[_-]?key|password|passwd|pwd|secret|cookie|authorization|access_token|refresh_token|sig)\s*[=:]\s*)([^\s&;,}"']+)`)
+	reInlineSecret = regexp.MustCompile(`(?i)((?:token|api[_-]?key|password|passwd|pwd|secret|cookie|authorization|access[_-]?token|refresh[_-]?token|signature|sig|credential|private[_-]?key|session[_-]?key)["']?\s*[=:]\s*)(?:"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)|[^\s&;,}"']+)`)
+	reAuthLine     = regexp.MustCompile(`(?im)((?:^|\s)(?:x-emby-|proxy-)?authorization\s*:\s*)([^\r\n]+)`)
+	reCookieLine   = regexp.MustCompile(`(?im)((?:^|\s)(?:set-)?cookie\s*:\s*)([^\r\n]+)`)
 	reBearer       = regexp.MustCompile(`(?i)(Bearer\s+)([A-Za-z0-9._\-+/=]+)`)
 
 	sensitiveKeyFragments = []string{
@@ -368,6 +370,8 @@ func (s *ErrorLogService) prepareEntry(raw *model.ErrorLog) *model.ErrorLog {
 
 	if e.ServerEnvJSON == "" {
 		e.ServerEnvJSON = BuildServerEnvSnapshot()
+	} else {
+		e.ServerEnvJSON = TruncateString(SanitizeJSONString(e.ServerEnvJSON), errorLogMaxFieldLen)
 	}
 	if e.AppVersion == "" {
 		e.AppVersion = version.Current()
@@ -539,9 +543,9 @@ func FormatErrorLogsMarkdown(logs []model.ErrorLog) string {
 
 // ErrorLogZapCore 包装现有 zapcore.Core，将所有后端 Warn 及以上日志实时结构化写入报错日志模块
 type ErrorLogZapCore struct {
-	inner       zapcore.Core
-	fields      []zapcore.Field
-	shared      *zapHookShared
+	inner  zapcore.Core
+	fields []zapcore.Field
+	shared *zapHookShared
 }
 
 type zapHookShared struct {
@@ -892,6 +896,8 @@ func SanitizeText(s string) string {
 	if s == "" {
 		return ""
 	}
+	s = reAuthLine.ReplaceAllString(s, "${1}[REDACTED]")
+	s = reCookieLine.ReplaceAllString(s, "${1}[REDACTED]")
 	s = reBearer.ReplaceAllString(s, "${1}[REDACTED]")
 	s = reInlineSecret.ReplaceAllString(s, "${1}[REDACTED]")
 	return s
@@ -904,7 +910,8 @@ func SanitizeQueryString(rawQuery string) string {
 	}
 	vals, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		return SanitizeText(rawQuery)
+		// Fail closed: malformed parameter escaping can conceal credential names.
+		return "[REDACTED: malformed query]"
 	}
 	keys := make([]string, 0, len(vals))
 	for k := range vals {
@@ -916,7 +923,9 @@ func SanitizeQueryString(rawQuery string) string {
 		if isSensitiveKey(k) {
 			out.Set(k, "[REDACTED]")
 		} else {
-			out[k] = vals[k]
+			for _, value := range vals[k] {
+				out.Add(k, SanitizeText(value))
+			}
 		}
 	}
 	return out.Encode()
@@ -995,7 +1004,10 @@ func sanitizeAny(v any, depth int) any {
 }
 
 func isSensitiveKey(k string) bool {
-	lower := strings.ToLower(strings.TrimSpace(k))
+	lower := strings.NewReplacer("-", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(k)))
+	if lower == "sig" || lower == "signature" {
+		return true
+	}
 	for _, frag := range sensitiveKeyFragments {
 		if strings.Contains(lower, frag) {
 			return true
@@ -1008,14 +1020,14 @@ func BuildServerEnvSnapshot() string {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	env := map[string]any{
-		"version":         version.Current(),
-		"go_version":      runtime.Version(),
-		"os":              runtime.GOOS,
-		"arch":            runtime.GOARCH,
-		"cpus":            runtime.NumCPU(),
-		"goroutines":      runtime.NumGoroutine(),
-		"heap_alloc_mb":   round2(float64(mem.Alloc) / 1024 / 1024),
-		"process_sys_mb":  round2(float64(mem.Sys) / 1024 / 1024),
+		"version":        version.Current(),
+		"go_version":     runtime.Version(),
+		"os":             runtime.GOOS,
+		"arch":           runtime.GOARCH,
+		"cpus":           runtime.NumCPU(),
+		"goroutines":     runtime.NumGoroutine(),
+		"heap_alloc_mb":  round2(float64(mem.Alloc) / 1024 / 1024),
+		"process_sys_mb": round2(float64(mem.Sys) / 1024 / 1024),
 	}
 	raw, _ := json.Marshal(env)
 	return string(raw)

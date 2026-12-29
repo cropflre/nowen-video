@@ -372,6 +372,16 @@ func TestEmbyStaticAPIKeySecurityBoundariesAndWebSocket(t *testing.T) {
 		t.Fatalf("disabled user's key expected 401, got %d", w.Code)
 	}
 
+	// A key that was valid as an ordinary user must lose access when switched to child mode.
+	if err := env.db.Model(&model.User{}).Where("id = ?", env.limited.ID).Updates(map[string]any{"disabled": false, "child_mode": true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	env.r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/emby/System/Info?api_key="+limitedKey, nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("child mode user's key expected 401, got %d", w.Code)
+	}
+
 	// 5. WebSocket 支持有效静态 API Key 连接并拒绝已吊销 Key
 	wsKey, _ := env.createAPIKey(t, "WSBot", env.admin.ID, nil)
 	srv := httptest.NewServer(env.r)

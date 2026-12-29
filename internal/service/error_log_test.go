@@ -223,3 +223,31 @@ func TestZapAndGormHooksCaptureErrors(t *testing.T) {
 	}
 	_ = time.Now()
 }
+
+func TestErrorLogEmbyCredentialsRedacted(t *testing.T) {
+	cases := []struct{ input, secret string }{
+		{"MediaBrowser Client=\"MoviePilot\", Token=\"fixture-quoted-secret\"", "fixture-quoted-secret"},
+		{"Authorization: Basic Zml4dHVyZTpzZWNyZXQ=", "Zml4dHVyZTpzZWNyZXQ="},
+		{"X-Emby-Authorization: MediaBrowser Token=\"fixture-header-secret\", Device=\"client\"", "fixture-header-secret"},
+		{"Cookie: a=fixture-cookie-a; b=fixture-cookie-b", "fixture-cookie-b"},
+		{`{"api_key":"fixture-truncated-key"`, "fixture-truncated-key"},
+		{"GET /emby/Items?sig=fixture-signature", "fixture-signature"},
+	}
+	for _, tc := range cases {
+		if got := SanitizeText(tc.input); strings.Contains(got, tc.secret) {
+			t.Fatalf("plaintext credential was not removed: %q", got)
+		}
+	}
+	for _, query := range []string{
+		"Sig=fixture-secret&Signature=fixture-secret&API-Key=fixture-secret&page=3",
+		"api%5fkey=fixture-secret&bad=%ZZ",
+		"api_key=fixture-secret&note=token%3Dfixture-secret",
+	} {
+		if got := SanitizeQueryString(query); strings.Contains(got, "fixture-secret") {
+			t.Fatalf("query credential was not removed: %q", got)
+		}
+	}
+	if got := SanitizeQueryString("sig=private&page=3"); !strings.Contains(got, "page=3") {
+		t.Fatalf("lost pagination diagnostic: %q", got)
+	}
+}

@@ -173,10 +173,10 @@
 
   const handleExtract = async () => {
     const host = location.hostname.toLowerCase();
-    if (host.includes("bilibili.com")) {
+    if (host === "www.bilibili.com") {
       return extractBilibiliPageInfo();
     }
-    if (host.includes("douban.com")) {
+    if (host === "movie.douban.com") {
       return extractDoubanReviews();
     }
     return {
