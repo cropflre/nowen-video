@@ -55,6 +55,7 @@ let browser;
    }
    const familyStatus=()=>({child_mode:child,allow_auto_play_next:Boolean(state.policy.allow_auto_play_next),day:'2026-10-27',timezone:'Asia/Shanghai',daily_limit_seconds:state.familyLimit||0,used_seconds:0,remaining_seconds:state.familyRemaining??state.familyLimit??0});
    if(p==='/api/users/me/family-controls') return json({data:familyStatus()});
+   if(p==='/api/admin/system') return json({data:{version:'1.4.0',go_version:'fixture',os:'linux',arch:'amd64',cpus:4,goroutines:10,memory:{alloc_mb:16,total_alloc_mb:32,sys_mb:64,system_total_mb:2048},hw_accel:'none'}});
    if(p==='/api/users/me/viewing/start') {
     state.viewingStarts=(state.viewingStarts||0)+1;
     if(state.denyStart) return json({error:'今天的观看时间已用完，休息一下吧',code:'FAMILY_TIME_LIMIT'},403);
