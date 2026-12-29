@@ -12,6 +12,7 @@ export type SettingsSectionId =
   | 'storage'
   | 'playback'
   | 'network'
+  | 'emby-api'
   | 'metadata'
   | 'danmaku'
   | 'rename-prompt'
@@ -31,6 +32,7 @@ const VALID_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
   'storage',
   'playback',
   'network',
+  'emby-api',
   'metadata',
   'danmaku',
   'rename-prompt',
@@ -51,6 +53,7 @@ export function resolveSettingsSection(raw?: string | null): SettingsSectionId {
   }
   if (normalized === 'advanced') return 'storage'
   if (normalized === 'proxy') return 'network'
+  if (normalized === 'emby' || normalized === 'api-keys' || normalized === 'apikeys') return 'emby-api'
   if (normalized === 'dashboard') return 'diagnostics'
   if (normalized === 'errors' || normalized === 'error_logs' || normalized === 'logs') return 'error-logs'
   return 'library'

@@ -40,6 +40,11 @@ func (h *Handler) MediaFoldersHandler(c *gin.Context) {
 
 // ==================== 通用 Items 查询 ====================
 
+type providerIDFilter struct {
+	provider string // 小写，例如 "tmdb" / "imdb" / "douban" / "bangumi"
+	value    string // 小写
+}
+
 type itemsQuery struct {
 	parentUUID       string
 	ids              []string // 已解析为内部 UUID
@@ -67,6 +72,7 @@ type itemsQuery struct {
 	minRating        float64
 	hasSubtitles     *bool
 	isFolder         *bool
+	providerIDs      []providerIDFilter
 }
 
 func (h *Handler) parseItemsQuery(c *gin.Context) itemsQuery {
@@ -202,7 +208,37 @@ func (h *Handler) parseItemsQuery(c *gin.Context) itemsQuery {
 		b := isf == "true"
 		q.isFolder = &b
 	}
+	if rawProv := queryInsensitive(c, "AnyProviderIdEquals"); rawProv != "" {
+		for _, pair := range splitMulti(rawProv) {
+			sep := strings.IndexAny(pair, ".:")
+			if sep <= 0 || sep >= len(pair)-1 {
+				continue
+			}
+			prov := strings.ToLower(strings.TrimSpace(pair[:sep]))
+			val := strings.ToLower(strings.TrimSpace(pair[sep+1:]))
+			if prov != "" && val != "" {
+				q.providerIDs = append(q.providerIDs, providerIDFilter{provider: prov, value: val})
+			}
+		}
+	}
 	return q
+}
+
+func matchesAnyProviderID(itemProviders map[string]string, filters []providerIDFilter) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	if len(itemProviders) == 0 {
+		return false
+	}
+	for _, want := range filters {
+		for k, v := range itemProviders {
+			if strings.EqualFold(k, want.provider) && strings.EqualFold(strings.TrimSpace(v), want.value) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ItemsHandler 对应 GET /Users/{userId}/Items 与 GET /Items。
@@ -776,6 +812,9 @@ func (h *Handler) filterAndMapMedia(list []model.Media, userID string, q itemsQu
 		if q.isFolder != nil && *q.isFolder {
 			continue
 		}
+		if len(q.providerIDs) > 0 && !matchesAnyProviderID(buildProviderIds(m), q.providerIDs) {
+			continue
+		}
 		if q.searchTerm != "" {
 			needle := strings.ToLower(q.searchTerm)
 			if !strings.Contains(strings.ToLower(m.Title), needle) &&
@@ -830,6 +869,9 @@ func (h *Handler) filterAndMapSeries(list []model.Series, userID string, q items
 			continue
 		}
 		if q.minRating > 0 && s.Rating < q.minRating {
+			continue
+		}
+		if len(q.providerIDs) > 0 && !matchesAnyProviderID(buildSeriesProviderIds(s), q.providerIDs) {
 			continue
 		}
 		if q.searchTerm != "" {
@@ -903,6 +945,9 @@ func (h *Handler) matchesPostFilters(dto BaseItemDto, uuid string, q itemsQuery)
 		return false
 	}
 	if q.isFolder != nil && dto.IsFolder != *q.isFolder {
+		return false
+	}
+	if len(q.providerIDs) > 0 && !matchesAnyProviderID(dto.ProviderIds, q.providerIDs) {
 		return false
 	}
 	if q.searchTerm != "" {

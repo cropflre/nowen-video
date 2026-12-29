@@ -131,6 +131,7 @@ func buildRouter(
 	if cfg.Emby.EnableCompat {
 		embyh.SetDefaultPlaybackSessionService(playbackSessions)
 		embyHandler := embyh.NewHandler(cfg, logger, services.Auth, services.Stream, repos)
+		embyHandler.SetLibraryService(services.Library)
 		embyh.RegisterRoutes(r, embyHandler, cfg.Secrets.JWTSecret)
 		embyHandler.AttachLibraryEvents(services.WSHub)
 		go embyHandler.WarmupAllFromDB()

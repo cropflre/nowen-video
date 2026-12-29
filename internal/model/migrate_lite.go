@@ -33,6 +33,7 @@ func AutoMigrateLite(db *gorm.DB, enableAI bool) error {
 		&FamilyViewingLease{},
 		&DeviceSession{},
 		&DevicePairing{},
+		&EmbyAPIKey{},
 		&PlaybackStats{},
 		&ScrapeTask{},
 		&ScrapeHistory{},

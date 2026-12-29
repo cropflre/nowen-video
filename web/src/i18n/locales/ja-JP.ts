@@ -588,6 +588,7 @@ const jaJP: Record<string, string> = {
   'admin.simple.storage': 'ストレージとキャッシュ',
   'admin.simple.playback': '再生とトランスコード',
   'admin.simple.network': 'ネットワークとプロキシ',
+  'admin.simple.embyApiKeys': 'Emby API キー',
   'admin.simple.metadata': 'メタデータと AI',
   'admin.simple.metadataScraper': 'メタデータ取得',
   'admin.simple.danmaku': '弾幕ソース',

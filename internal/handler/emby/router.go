@@ -44,7 +44,7 @@ func RegisterRoutes(r *gin.Engine, h *Handler, jwtSecret string) {
 		h.wsHub = wsHub
 	}
 
-	authMW := EmbyAuthWithValidator(jwtSecret, validator, deviceValidator)
+	authMW := EmbyAuthWithAPIKey(jwtSecret, validator, deviceValidator, h.authenticateAPIKey)
 	imageAuthMW := embyImageOptionalAuthMiddleware(h, authMW)
 	imageAccessMW := embyImageLibraryAccessMiddleware(h)
 
@@ -163,8 +163,9 @@ func mountBothPrefixes(
 		registerEmbyAuthedWithOptions(secured, h, lowercase, prefix != "")
 
 		if wsHub != nil {
-			grp.GET(routePath("/embywebsocket", lowercase), wsHub.HandlerWithValidator(jwtSecret, validator, deviceValidator))
-			grp.GET(routePath("/socket", lowercase), wsHub.HandlerWithValidator(jwtSecret, validator, deviceValidator))
+			wsHandler := wsHub.HandlerWithAuth(jwtSecret, validator, deviceValidator, h.authenticateAPIKey, h.isAPIKeyStillValid)
+			grp.GET(routePath("/embywebsocket", lowercase), wsHandler)
+			grp.GET(routePath("/socket", lowercase), wsHandler)
 		}
 	}
 }
@@ -326,13 +327,13 @@ func canonicalizeEmbyPath(rawPath string) string {
 var embyStaticSegments = map[string]bool{
 	"emby": true, "system": true, "ping": true, "info": true, "public": true,
 	"endpoint": true, "configuration": true, "wakeonlaninfo": true, "logs": true,
-	"users": true, "me": true, "authenticatebyname": true, "authenticate": true,
+	"users": true, "me": true, "query": true, "authenticatebyname": true, "authenticate": true,
 	"views": true, "userviews": true, "groupingoptions": true, "policy": true,
 	"items": true, "counts": true, "prefixes": true, "filters": true, "filters2": true,
 	"latest": true, "resume": true, "similar": true, "ancestors": true, "download": true,
 	"intros": true, "localtrailers": true, "additionalparts": true, "specialfeatures": true,
 	"thememedia": true, "themesongs": true, "themevideos": true, "criticreviews": true,
-	"externalidinfos": true, "playbackinfo": true, "userdata": true,
+	"externalidinfos": true, "playbackinfo": true, "userdata": true, "refresh": true,
 	"favoriteitems": true, "playeditems": true, "playingitems": true, "images": true,
 	"shows": true, "seasons": true, "episodes": true, "nextup": true,
 	"movies": true, "recommendations": true, "suggestions": true,
@@ -342,7 +343,7 @@ var embyStaticSegments = map[string]bool{
 	"sessions": true, "logout": true, "capabilities": true, "full": true,
 	"playing": true, "progress": true, "stopped": true,
 	"search": true, "hints": true,
-	"library": true, "mediafolders": true, "virtualfolders": true,
+	"library": true, "mediafolders": true, "virtualfolders": true, "media": true, "updated": true,
 	"genres": true, "persons": true, "studios": true,
 	"playlists": true, "collections": true,
 	"displaypreferences": true,
@@ -429,6 +430,7 @@ func registerEmbyAuthedWithOptions(g *gin.RouterGroup, h *Handler, lc bool, unde
 	// 用户与视图
 	g.POST(p("/Sessions/Logout"), h.LogoutHandler)
 	g.GET(p("/Users/Me"), h.GetCurrentUserHandler)
+	g.GET(p("/Users/Query"), h.UsersQueryHandler)
 	g.GET(p("/Users"), h.ListUsersHandler)
 	g.GET(p("/Users/:userId"), h.GetUserByIDHandler)
 	g.GET(p("/Users/:userId/Views"), h.UserViewsHandler)
@@ -438,6 +440,8 @@ func registerEmbyAuthedWithOptions(g *gin.RouterGroup, h *Handler, lc bool, unde
 	g.GET(p("/UserViews"), h.UserViewsHandler)
 	g.GET(p("/Library/MediaFolders"), h.MediaFoldersHandler)
 	g.GET(p("/Library/VirtualFolders"), h.VirtualFoldersHandler)
+	g.POST(p("/Library/Refresh"), h.LibraryRefreshHandler)
+	g.POST(p("/Library/Media/Updated"), h.LibraryMediaUpdatedHandler)
 
 	// 会话能力上报
 	g.POST(p("/Sessions/Capabilities"), h.SessionsCapabilitiesHandler)
@@ -477,6 +481,7 @@ func registerEmbyAuthedWithOptions(g *gin.RouterGroup, h *Handler, lc bool, unde
 	g.GET(p("/Items/:id/Download"), h.DownloadItemHandler)
 	g.HEAD(p("/Items/:id/Download"), h.DownloadItemHandler)
 	g.GET(p("/Items/:id/Similar"), h.SimilarItemsHandler)
+	g.POST(p("/Items/:id/Refresh"), h.ItemRefreshHandler)
 
 	g.GET(p("/Users/:userId/Items/Latest"), h.LatestItemsHandler)
 	g.GET(p("/Users/:userId/Items/Resume"), h.ResumeHandler)

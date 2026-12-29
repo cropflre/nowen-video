@@ -42,10 +42,11 @@ type Repositories struct {
 	SubtitlePreprocess *SubtitlePreprocessRepo
 	// 电影系列合集
 	MovieCollection *MovieCollectionRepo
-	// 多用户安全（审计 / 登录日志 / 邀请码）
+	// 多用户安全（审计 / 登录日志 / 邀请码 / Emby 静态 API 密钥）
 	LoginLog   *LoginLogRepo
 	AuditLog   *AuditLogRepo
 	InviteCode *InviteCodeRepo
+	EmbyAPIKey *EmbyAPIKeyRepo
 	// 全链路报错日志
 	ErrorLog *ErrorLogRepo
 	// 文件管理操作日志（持久化）
@@ -106,6 +107,7 @@ func NewRepositories(db *gorm.DB) *Repositories {
 		LoginLog:   &LoginLogRepo{db: db},
 		AuditLog:   &AuditLogRepo{db: db},
 		InviteCode: &InviteCodeRepo{db: db},
+		EmbyAPIKey: NewEmbyAPIKeyRepo(db),
 		// 全链路报错日志
 		ErrorLog: NewErrorLogRepo(db),
 		// 文件管理操作日志

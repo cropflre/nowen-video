@@ -88,6 +88,10 @@ func registerAdminAPI(r *gin.Engine, cfg *config.Config, handlers *handler.Handl
 	admin.POST("/settings/tmdb/proxy/test", handlers.Admin.TestTMDbProxy)
 	admin.GET("/settings/system", handlers.Admin.GetSystemSettings)
 	admin.PUT("/settings/system", handlers.Admin.UpdateSystemSettings)
+	admin.GET("/emby/api-keys", handlers.Admin.ListEmbyAPIKeys)
+	admin.POST("/emby/api-keys", handlers.Admin.CreateEmbyAPIKey)
+	admin.POST("/emby/api-keys/:id/revoke", handlers.Admin.RevokeEmbyAPIKey)
+	admin.DELETE("/emby/api-keys/:id", handlers.Admin.DeleteEmbyAPIKey)
 	if handlers.Danmaku != nil {
 		admin.GET("/settings/danmaku", handlers.Danmaku.GetSettings)
 		admin.PUT("/settings/danmaku", handlers.Danmaku.UpdateSettings)

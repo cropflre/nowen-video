@@ -341,6 +341,10 @@ func (h *Handler) GetUserByIDHandler(c *gin.Context) {
 		h.PublicUsersHandler(c)
 		return
 	}
+	if strings.EqualFold(rawID, "query") {
+		h.UsersQueryHandler(c)
+		return
+	}
 	targetID := h.resolveID(rawID)
 	selfID := c.GetString("user_id")
 	role := c.GetString("role")
@@ -384,6 +388,52 @@ func (h *Handler) ListUsersHandler(c *gin.Context) {
 		out = append(out, h.buildEmbyUser(users[i].ID, users[i].Username, users[i].Role == "admin"))
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// UsersQueryHandler 对应 GET /Users/Query（Emby 4.8+ 与 MoviePilot 常用的分页用户查询端点）。
+func (h *Handler) UsersQueryHandler(c *gin.Context) {
+	role := c.GetString("role")
+	var out []EmbyUser
+	if role != "admin" {
+		userID := c.GetString("user_id")
+		if u, err := h.userRepo.FindByID(userID); err == nil {
+			out = []EmbyUser{h.buildEmbyUser(u.ID, u.Username, u.Role == "admin")}
+		} else {
+			out = []EmbyUser{}
+		}
+	} else {
+		users, err := h.userRepo.List()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"Error": "Failed to list users"})
+			return
+		}
+		out = make([]EmbyUser, 0, len(users))
+		for i := range users {
+			out = append(out, h.buildEmbyUser(users[i].ID, users[i].Username, users[i].Role == "admin"))
+		}
+	}
+
+	total := len(out)
+	startIndex := getIntQuery(c, "StartIndex", 0)
+	if startIndex < 0 {
+		startIndex = 0
+	}
+	limit := getIntQuery(c, "Limit", total)
+	if startIndex > total {
+		out = []EmbyUser{}
+	} else {
+		end := total
+		if limit > 0 && startIndex+limit < end {
+			end = startIndex + limit
+		}
+		out = out[startIndex:end]
+	}
+
+	c.JSON(http.StatusOK, QueryResult[EmbyUser]{
+		Items:            out,
+		TotalRecordCount: total,
+		StartIndex:       startIndex,
+	})
 }
 
 // buildEmbyUser 把 nowen User 构造成完整的 Emby User（含 Policy + Configuration）。

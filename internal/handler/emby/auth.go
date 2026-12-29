@@ -213,6 +213,18 @@ func extractToken(c *gin.Context) (string, EmbyAuthHeader) {
 	return "", ah
 }
 
+// EmbyAPIKeyIdentity 表示通过静态 Emby API 密钥解析出的用户与客户端身份。
+type EmbyAPIKeyIdentity struct {
+	KeyID    string
+	AppName  string
+	UserID   string
+	Username string
+	Role     string
+}
+
+// APIKeyAuthFunc 校验静态 Emby API 密钥，成功时返回绑定的用户身份。
+type APIKeyAuthFunc func(rawKey, clientIP string) (*EmbyAPIKeyIdentity, bool)
+
 // EmbyAuth 是对 Emby/Infuse 客户端的认证中间件。
 // 复用 nowen 自身的 JWT 令牌体系——客户端通过 /Users/AuthenticateByName 拿到的就是 JWT，
 // 之后所有请求都用这个 JWT 当 Emby Token 即可。
@@ -223,11 +235,29 @@ func extractToken(c *gin.Context) (string, EmbyAuthHeader) {
 //   - role:      admin / user
 //   - emby_client / emby_device / emby_device_id / emby_version: 客户端标识
 func EmbyAuth(secret string) gin.HandlerFunc {
-	return EmbyAuthWithValidator(secret, nil)
+	return EmbyAuthWithAPIKey(secret, nil, nil, nil)
 }
 
 // EmbyAuthWithValidator 保留 Emby 的 token 传递格式，同时复用主服务的账号撤销校验。
 func EmbyAuthWithValidator(secret string, validator middleware.TokenVersionProvider, sessions ...middleware.DeviceSessionProvider) gin.HandlerFunc {
+	var deviceValidator middleware.DeviceSessionProvider
+	if len(sessions) > 0 {
+		deviceValidator = sessions[0]
+	}
+	return EmbyAuthWithAPIKey(secret, validator, deviceValidator, nil)
+}
+
+// EmbyAuthWithAPIKey 同时兼容登录 JWT 与持久化的静态 Emby API 密钥（如 MoviePilot 接入）。
+func EmbyAuthWithAPIKey(
+	secret string,
+	validator middleware.TokenVersionProvider,
+	deviceValidator middleware.DeviceSessionProvider,
+	apiKeyAuth APIKeyAuthFunc,
+) gin.HandlerFunc {
+	var sessions []middleware.DeviceSessionProvider
+	if deviceValidator != nil {
+		sessions = []middleware.DeviceSessionProvider{deviceValidator}
+	}
 	return func(c *gin.Context) {
 		tokenStr, ah := extractToken(c)
 		if tokenStr == "" {
@@ -235,27 +265,52 @@ func EmbyAuthWithValidator(secret string, validator middleware.TokenVersionProvi
 			return
 		}
 
-		claims := &middleware.Claims{}
-		token, err := jwt.ParseWithClaims(tokenStr, claims, func(token *jwt.Token) (interface{}, error) {
-			return []byte(secret), nil
-		}, jwt.WithValidMethods([]string{"HS256"}))
-		if err != nil || !token.Valid {
-			abortEmbyUnauthorized(c, "Invalid or expired token")
-			return
-		}
-		if !validateEmbyClaims(c, claims, validator, sessions...) {
-			return
+		// 1. 若形似 JWT（三段式），先按 JWT 解析；失败时如非标准 JWT 或配置了静态 Key 则尝试静态 API Key。
+		if strings.Count(tokenStr, ".") == 2 {
+			claims := &middleware.Claims{}
+			token, err := jwt.ParseWithClaims(tokenStr, claims, func(token *jwt.Token) (interface{}, error) {
+				return []byte(secret), nil
+			}, jwt.WithValidMethods([]string{"HS256"}))
+			if err == nil && token.Valid {
+				if !validateEmbyClaims(c, claims, validator, sessions...) {
+					return
+				}
+				c.Set("device_session_id", claims.SessionID)
+				c.Set("user_id", claims.UserID)
+				c.Set("username", claims.Username)
+				c.Set("role", claims.Role)
+				c.Set("auth_type", "jwt")
+				c.Set("emby_client", ah.Client)
+				c.Set("emby_device", ah.Device)
+				c.Set("emby_device_id", ah.DeviceId)
+				c.Set("emby_version", ah.Version)
+				c.Next()
+				return
+			}
 		}
 
-		c.Set("device_session_id", claims.SessionID)
-		c.Set("user_id", claims.UserID)
-		c.Set("username", claims.Username)
-		c.Set("role", claims.Role)
-		c.Set("emby_client", ah.Client)
-		c.Set("emby_device", ah.Device)
-		c.Set("emby_device_id", ah.DeviceId)
-		c.Set("emby_version", ah.Version)
-		c.Next()
+		// 2. 尝试静态 Emby API 密钥（32 位 hex，支持 ?api_key= / X-Emby-Token / X-MediaBrowser-Token / X-Emby-ApiKey 等）
+		if apiKeyAuth != nil {
+			if ident, ok := apiKeyAuth(tokenStr, c.ClientIP()); ok && ident != nil {
+				clientName := ah.Client
+				if clientName == "" {
+					clientName = ident.AppName
+				}
+				c.Set("user_id", ident.UserID)
+				c.Set("username", ident.Username)
+				c.Set("role", ident.Role)
+				c.Set("auth_type", "emby_api_key")
+				c.Set("emby_api_key_id", ident.KeyID)
+				c.Set("emby_client", clientName)
+				c.Set("emby_device", ah.Device)
+				c.Set("emby_device_id", ah.DeviceId)
+				c.Set("emby_version", ah.Version)
+				c.Next()
+				return
+			}
+		}
+
+		abortEmbyUnauthorized(c, "Invalid or expired token")
 	}
 }
 

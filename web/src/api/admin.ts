@@ -388,4 +388,48 @@ export const adminApi = {
 
   testDanmakuProvider: (payload: import('@/types').DanmakuProviderInput) =>
     api.post<{ data: import('@/types').DanmakuProviderTestResult }>('/admin/settings/danmaku/test', payload),
+
+  // Emby 兼容静态 API 密钥（供 MoviePilot / Sonarr / Radarr 等外部工具接入）
+  listEmbyAPIKeys: () =>
+    api.get<{ data: EmbyAPIKeyItem[]; meta: EmbyAPIKeyMeta }>('/admin/emby/api-keys'),
+
+  createEmbyAPIKey: (data: { name: string; app_name?: string; user_id?: string; expires_in_days?: number }) =>
+    api.post<{ message: string; data: CreatedEmbyAPIKey }>('/admin/emby/api-keys', data),
+
+  revokeEmbyAPIKey: (id: string) =>
+    api.post<{ message: string }>(`/admin/emby/api-keys/${id}/revoke`),
+
+  deleteEmbyAPIKey: (id: string) =>
+    api.delete<{ message: string }>(`/admin/emby/api-keys/${id}`),
+}
+
+export type EmbyAPIKeyStatus = 'active' | 'revoked' | 'expired' | 'user_unavailable'
+
+export interface EmbyAPIKeyItem {
+  id: string
+  name: string
+  app_name: string
+  key_prefix: string
+  user_id: string
+  username: string
+  user_role: string
+  user_disabled: boolean
+  user_child_mode: boolean
+  status: EmbyAPIKeyStatus
+  created_by: string
+  last_used_at: string | null
+  last_used_ip: string
+  expires_at: string | null
+  revoked_at: string | null
+  created_at: string
+}
+
+export interface CreatedEmbyAPIKey extends EmbyAPIKeyItem {
+  api_key: string
+}
+
+export interface EmbyAPIKeyMeta {
+  emby_compat_enabled: boolean
+  server_name: string
+  server_id: string
 }

@@ -15,6 +15,7 @@ package emby
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,6 +81,25 @@ func (h *WSHub) Handler(jwtSecret string) gin.HandlerFunc {
 }
 
 func (h *WSHub) HandlerWithValidator(jwtSecret string, validator middleware.TokenVersionProvider, sessions ...middleware.DeviceSessionProvider) gin.HandlerFunc {
+	var deviceValidator middleware.DeviceSessionProvider
+	if len(sessions) > 0 {
+		deviceValidator = sessions[0]
+	}
+	return h.HandlerWithAuth(jwtSecret, validator, deviceValidator, nil, nil)
+}
+
+// HandlerWithAuth 同时兼容登录 JWT 与静态 Emby API 密钥建立 WebSocket 连接。
+func (h *WSHub) HandlerWithAuth(
+	jwtSecret string,
+	validator middleware.TokenVersionProvider,
+	deviceValidator middleware.DeviceSessionProvider,
+	apiKeyAuth APIKeyAuthFunc,
+	apiKeyValid func(keyID, userID string) bool,
+) gin.HandlerFunc {
+	var sessions []middleware.DeviceSessionProvider
+	if deviceValidator != nil {
+		sessions = []middleware.DeviceSessionProvider{deviceValidator}
+	}
 	return func(c *gin.Context) {
 		// 从 query / header 提取 token（WebSocket 阶段客户端只会给 query）
 		tokenStr := c.Query("api_key")
@@ -98,15 +118,53 @@ func (h *WSHub) HandlerWithValidator(jwtSecret string, validator middleware.Toke
 			return
 		}
 
-		claims := &middleware.Claims{}
-		token, err := jwt.ParseWithClaims(tokenStr, claims, func(token *jwt.Token) (interface{}, error) {
-			return []byte(jwtSecret), nil
-		}, jwt.WithValidMethods([]string{"HS256"}))
-		if err != nil || !token.Valid {
-			c.AbortWithStatus(http.StatusUnauthorized)
-			return
+		var (
+			userID    string
+			authorize func() bool
+		)
+
+		if strings.Count(tokenStr, ".") == 2 {
+			claims := &middleware.Claims{}
+			token, err := jwt.ParseWithClaims(tokenStr, claims, func(token *jwt.Token) (interface{}, error) {
+				return []byte(jwtSecret), nil
+			}, jwt.WithValidMethods([]string{"HS256"}))
+			if err == nil && token.Valid {
+				if !validateEmbyClaims(c, claims, validator, sessions...) {
+					return
+				}
+				userID = claims.UserID
+				authorize = func() bool {
+					if claims.ExpiresAt != nil && !time.Now().Before(claims.ExpiresAt.Time) {
+						return false
+					}
+					if claims.SessionID != "" && (len(sessions) == 0 || sessions[0] == nil || sessions[0](claims.UserID, claims.SessionID) != nil) {
+						return false
+					}
+					if validator == nil {
+						return true
+					}
+					version, disabled, err := validator(claims.UserID)
+					return err == nil && !disabled && claims.TokenVersion >= version
+				}
+			}
 		}
-		if !validateEmbyClaims(c, claims, validator, sessions...) {
+
+		if userID == "" && apiKeyAuth != nil {
+			if ident, ok := apiKeyAuth(tokenStr, c.ClientIP()); ok && ident != nil {
+				userID = ident.UserID
+				keyID := ident.KeyID
+				uid := ident.UserID
+				authorize = func() bool {
+					if apiKeyValid == nil {
+						return true
+					}
+					return apiKeyValid(keyID, uid)
+				}
+			}
+		}
+
+		if userID == "" {
+			c.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
 
@@ -120,31 +178,19 @@ func (h *WSHub) HandlerWithValidator(jwtSecret string, validator middleware.Toke
 		}
 
 		client := &wsClient{
-			conn:     conn,
-			userID:   claims.UserID,
-			deviceID: c.Query("deviceId"),
+			conn:      conn,
+			userID:    userID,
+			deviceID:  c.Query("deviceId"),
+			authorize: authorize,
 		}
 		h.mu.RLock()
 		libChecker := h.libraryChecker
 		h.mu.RUnlock()
 		if libChecker != nil {
-			uid := claims.UserID
+			uid := userID
 			client.canViewLibrary = func(libraryID string) bool {
 				return libChecker(uid, libraryID)
 			}
-		}
-		client.authorize = func() bool {
-			if claims.ExpiresAt != nil && !time.Now().Before(claims.ExpiresAt.Time) {
-				return false
-			}
-			if claims.SessionID != "" && (len(sessions) == 0 || sessions[0] == nil || sessions[0](claims.UserID, claims.SessionID) != nil) {
-				return false
-			}
-			if validator == nil {
-				return true
-			}
-			version, disabled, err := validator(claims.UserID)
-			return err == nil && !disabled && claims.TokenVersion >= version
 		}
 		h.addClient(client)
 		defer h.removeClient(client)

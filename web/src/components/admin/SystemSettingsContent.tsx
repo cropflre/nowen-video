@@ -8,6 +8,7 @@ import AdvancedSystemSettings from '@/components/admin/AdvancedSystemSettings'
 import AITab from '@/components/admin/AITab'
 import AITranslateTab from '@/components/admin/AITranslateTab'
 import { AdminPanel } from '@/components/admin/AdminPrimitives'
+import EmbyApiKeysPanel from '@/components/admin/EmbyApiKeysPanel'
 import ErrorLogsPanel from '@/components/admin/ErrorLogsPanel'
 import MetadataSettings from '@/components/admin/MetadataSettings'
 import DanmakuSettings from '@/components/admin/DanmakuSettings'
@@ -54,6 +55,7 @@ export default function SystemSettingsContent({ activeSection, onSectionChange, 
         </>
       )}
       {activeSection === 'network' && <NetworkProxyTab />}
+      {activeSection === 'emby-api' && <EmbyApiKeysPanel />}
       {activeSection === 'metadata' && (
         <MetadataSettings onOpenNetwork={() => onSectionChange('network')} />
       )}

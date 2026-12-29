@@ -607,6 +607,12 @@ func main() {
 		admin.GET("/settings/system", handlers.Admin.GetSystemSettings)
 		admin.PUT("/settings/system", handlers.Admin.UpdateSystemSettings)
 
+		// Emby 兼容静态 API 密钥管理（供 MoviePilot / Sonarr / Radarr 等接入）
+		admin.GET("/emby/api-keys", handlers.Admin.ListEmbyAPIKeys)
+		admin.POST("/emby/api-keys", handlers.Admin.CreateEmbyAPIKey)
+		admin.POST("/emby/api-keys/:id/revoke", handlers.Admin.RevokeEmbyAPIKey)
+		admin.DELETE("/emby/api-keys/:id", handlers.Admin.DeleteEmbyAPIKey)
+
 		// 弹幕源与策略设置
 		admin.GET("/settings/danmaku", handlers.Danmaku.GetSettings)
 		admin.PUT("/settings/danmaku", handlers.Danmaku.UpdateSettings)
@@ -1024,6 +1030,7 @@ func main() {
 	// 独立挂载到 /emby/* 与根路径的 Emby 标准路径（/System /Users /Items /Videos 等）。
 	// 复用现有的 AuthService / StreamService / Repositories，不做侵入式改动。
 	embyHandler := embyh.NewHandler(cfg, sugar, services.Auth, services.Stream, repos)
+	embyHandler.SetLibraryService(services.Library)
 	embyh.RegisterRoutes(r, embyHandler, cfg.Secrets.JWTSecret)
 	embyHandler.AttachLibraryEvents(services.WSHub)
 	sugar.Info("Emby 兼容层已启用：/emby/* 与根路径 Emby 端点（供 Infuse 等客户端使用）")

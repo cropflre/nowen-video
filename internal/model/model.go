@@ -1006,6 +1006,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&FamilyViewingLease{},
 		&DeviceSession{},
 		&DevicePairing{},
+		&EmbyAPIKey{},
 		&PlaybackStats{},
 		&ScrapeTask{},
 		&ScrapeHistory{},

@@ -588,6 +588,7 @@ const enUS: Record<string, string> = {
   'admin.simple.storage': 'Storage & Cache',
   'admin.simple.playback': 'Playback & Transcode',
   'admin.simple.network': 'Network & Proxy',
+  'admin.simple.embyApiKeys': 'Emby API Keys',
   'admin.simple.metadata': 'Metadata and AI',
   'admin.simple.metadataScraper': 'Metadata Scraper',
   'admin.simple.danmaku': 'Danmaku Sources',

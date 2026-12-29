@@ -639,6 +639,7 @@ const zhCN: Record<string, string> = {
   'admin.simple.storage': '存储与缓存',
   'admin.simple.playback': '播放与转码',
   'admin.simple.network': '网络与代理',
+  'admin.simple.embyApiKeys': 'Emby API 密钥',
   'admin.simple.metadata': '元数据与 AI',
   'admin.simple.metadataScraper': '元数据刮削',
   'admin.simple.danmaku': '弹幕源',

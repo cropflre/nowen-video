@@ -2,6 +2,7 @@ package emby
 
 import (
 	"crypto/sha1"
+	"crypto/subtle"
 	"encoding/hex"
 	"slices"
 	"strings"
@@ -15,6 +16,11 @@ import (
 	"go.uber.org/zap"
 )
 
+// LibraryScanner 抽象媒体库扫描触发器，便于 Emby 兼容层响应 /Library/Refresh 等刷新请求并在单测中替身注入。
+type LibraryScanner interface {
+	Scan(id string) error
+}
+
 // Handler 聚合 Emby 兼容层所需的全部依赖。
 type Handler struct {
 	cfg    *config.Config
@@ -22,8 +28,9 @@ type Handler struct {
 	idMap  *IDMapper
 
 	// 业务服务（只复用，不新建）
-	auth   *service.AuthService
-	stream *service.StreamService
+	auth           *service.AuthService
+	stream         *service.StreamService
+	libraryScanner LibraryScanner
 
 	// 仓储（只读为主）
 	userRepo        *repository.UserRepo
@@ -37,6 +44,7 @@ type Handler struct {
 	collectionRepo  *repository.MovieCollectionRepo
 	playlistRepo    *repository.PlaylistRepo
 	mediaProbeRepo  *repository.MediaProbeRepo
+	apiKeyRepo      *repository.EmbyAPIKeyRepo
 
 	// 固定的 ServerId（基于 JWTSecret 派生，重启稳定）
 	serverID string
@@ -80,6 +88,7 @@ func NewHandler(
 		collectionRepo:  repos.MovieCollection,
 		playlistRepo:    repos.Playlist,
 		mediaProbeRepo:  repos.MediaProbe,
+		apiKeyRepo:      repos.EmbyAPIKey,
 		serverID:        deriveServerID(cfg),
 		caps:            newClientCapabilityStore(),
 		warmupMu:        &sync.Mutex{},
@@ -244,6 +253,71 @@ func DeriveServerID(cfg *config.Config) string { return deriveServerID(cfg) }
 
 // IDMapper 提供给其他包使用的映射器（例如路由层需要反向解析）。
 func (h *Handler) IDMapper() *IDMapper { return h.idMap }
+
+// SetLibraryService 注入媒体库扫描服务，用于响应 MoviePilot 等外部工具的 /Library/Refresh 刷新请求。
+func (h *Handler) SetLibraryService(svc LibraryScanner) {
+	if h == nil {
+		return
+	}
+	h.libraryScanner = svc
+}
+
+// SetAPIKeyRepo 允许在单测或定制装配中注入静态 Emby API 密钥仓储。
+func (h *Handler) SetAPIKeyRepo(repo *repository.EmbyAPIKeyRepo) {
+	if h == nil {
+		return
+	}
+	h.apiKeyRepo = repo
+}
+
+// authenticateAPIKey 校验 Emby 兼容静态 API 密钥并返回绑定用户身份。
+// 校验规则：哈希恒定时间比对 -> 密钥未吊销且未过期 -> 绑定用户存在、未禁用且非儿童账号。
+func (h *Handler) authenticateAPIKey(rawKey, clientIP string) (*EmbyAPIKeyIdentity, bool) {
+	if h == nil || h.apiKeyRepo == nil || h.userRepo == nil {
+		return nil, false
+	}
+	trimmed := strings.TrimSpace(rawKey)
+	if trimmed == "" {
+		return nil, false
+	}
+	keyHash := model.HashEmbyAPIKey(trimmed)
+	rec, err := h.apiKeyRepo.FindByHash(keyHash)
+	if err != nil || rec == nil {
+		return nil, false
+	}
+	if subtle.ConstantTimeCompare([]byte(keyHash), []byte(rec.KeyHash)) != 1 {
+		return nil, false
+	}
+	now := time.Now()
+	if !rec.IsActive(now) {
+		return nil, false
+	}
+	user, err := h.userRepo.FindByID(rec.UserID)
+	if err != nil || user == nil || user.Disabled || user.ChildMode {
+		return nil, false
+	}
+	h.apiKeyRepo.TouchUsage(rec.ID, clientIP, now)
+	return &EmbyAPIKeyIdentity{
+		KeyID:    rec.ID,
+		AppName:  nvl(rec.AppName, rec.Name),
+		UserID:   user.ID,
+		Username: user.Username,
+		Role:     user.Role,
+	}, true
+}
+
+// isAPIKeyStillValid 供 WebSocket 长连接按消息实时复核静态 API 密钥与绑定账号状态。
+func (h *Handler) isAPIKeyStillValid(keyID, userID string) bool {
+	if h == nil || h.apiKeyRepo == nil || h.userRepo == nil || keyID == "" || userID == "" {
+		return false
+	}
+	rec, err := h.apiKeyRepo.FindByID(keyID)
+	if err != nil || rec == nil || !rec.IsActive(time.Now()) || rec.UserID != userID {
+		return false
+	}
+	user, err := h.userRepo.FindByID(userID)
+	return err == nil && user != nil && !user.Disabled && !user.ChildMode
+}
 
 // canUserViewLibrary 检查用户是否有权查看指定媒体库（供 WebSocket LibraryChanged 分库隔离使用）。
 func (h *Handler) canUserViewLibrary(userID, libraryID string) bool {

@@ -26,9 +26,11 @@ type AdminHandler struct {
 	seriesService     *service.SeriesService
 	settingRepo       *repository.SystemSettingRepo
 	libraryRepo       *repository.LibraryRepo
+	userRepo          *repository.UserRepo
 	loginLogRepo      *repository.LoginLogRepo
 	auditLogRepo      *repository.AuditLogRepo
 	inviteRepo        *repository.InviteCodeRepo
+	embyAPIKeyRepo    *repository.EmbyAPIKeyRepo
 	cfg               *config.Config
 	logger            *zap.SugaredLogger
 	db                *gorm.DB
