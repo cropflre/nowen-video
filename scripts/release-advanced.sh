@@ -167,7 +167,7 @@ fi
 
 info "当前分支: $CURRENT_BRANCH"
 if [ "$DRY_RUN" = "0" ]; then
-    git fetch origin "$DEFAULT_BRANCH" --tags --prune
+    git fetch origin "$CURRENT_BRANCH" --tags --prune
     if [ "$DO_PULL" = "1" ]; then
         git pull --ff-only origin "$CURRENT_BRANCH"
     fi
@@ -176,9 +176,9 @@ else
 fi
 
 LOCAL_SHA="$(git rev-parse HEAD)"
-if [ "$CURRENT_BRANCH" = "$DEFAULT_BRANCH" ] && git rev-parse "origin/${DEFAULT_BRANCH}" >/dev/null 2>&1; then
-    REMOTE_SHA="$(git rev-parse "origin/${DEFAULT_BRANCH}")"
-    [ "$LOCAL_SHA" = "$REMOTE_SHA" ] || die "本地 HEAD 不等于 origin/${DEFAULT_BRANCH}；拒绝发布过期代码"
+if [ "$DRY_RUN" = "0" ]; then
+    REMOTE_SHA="$(git rev-parse "refs/remotes/origin/${CURRENT_BRANCH}")" || die "远端分支 origin/${CURRENT_BRANCH} 不存在"
+    [ "$LOCAL_SHA" = "$REMOTE_SHA" ] || die "本地 HEAD 不等于 origin/${CURRENT_BRANCH}；拒绝发布不同提交"
 fi
 ok "源码已锁定: $(git log -1 --pretty=format:'%h  %s')"
 
@@ -318,7 +318,7 @@ EOF_RUN
 dispatch_and_wait() {
     local workflow="$1" label="$2" previous_id new_id attempt
     shift 2
-    previous_id="$(gh run list --repo "$GITHUB_REPO" --workflow "$workflow" --event workflow_dispatch --branch "$CURRENT_BRANCH" --limit 1 \
+    previous_id="$(gh run list --repo "$GITHUB_REPO" --workflow "$workflow" --event workflow_dispatch --branch "$CURRENT_BRANCH" --commit "$GIT_SHA" --limit 1 \
         --json databaseId --jq '.[0].databaseId // 0' 2>/dev/null || echo 0)"
     info "触发 ${label} 候选构建 ..."
     gh workflow run "$workflow" --repo "$GITHUB_REPO" --ref "$CURRENT_BRANCH" "$@"
@@ -329,7 +329,7 @@ dispatch_and_wait() {
         [ -n "$new_id" ] && [ "$new_id" != "$previous_id" ] && break
         sleep 2; attempt=$((attempt + 1))
     done
-    [ -n "$new_id" ] || die "无法定位刚触发的 ${label} workflow run"
+    [[ "$new_id" =~ ^[0-9]+$ ]] && [ "$new_id" != "$previous_id" ] || die "无法定位刚触发的 ${label} workflow run；拒绝复用旧候选结果"
     info "等待 ${label} run #${new_id} ..."
     gh run watch "$new_id" --repo "$GITHUB_REPO" --exit-status
     ok "${label} 候选构建: PASS"
