@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - 'release/v*'
     paths:
       - 'internal/model/transcode_execution.go'
       - 'internal/model/transcode_storage_reservation.go'

@@ -34,9 +34,9 @@ check((versionNameInput == null) == (versionCodeInput == null)) {
         "Use scripts/android-version.sh to derive the version code."
 }
 val resolvedVersionCode = versionCodeInput?.toIntOrNull()
-    ?: if (versionCodeInput == null) 10_209_999 else error("ANDROID_VERSION_CODE must be a positive integer.")
-check(resolvedVersionCode > 0) { "ANDROID_VERSION_CODE must be a positive integer." }
-val resolvedVersionName = versionNameInput ?: "1.2.9"
+    ?: if (versionCodeInput == null) 10_400_999 else error("ANDROID_VERSION_CODE must be a positive integer.")
+check(resolvedVersionCode in 1..2_100_000_000) { "ANDROID_VERSION_CODE must be a positive integer." }
+val resolvedVersionName = versionNameInput ?: "1.4.0"
 
 android {
     // The modular implementation keeps its existing source namespace to avoid a

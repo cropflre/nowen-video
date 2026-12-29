@@ -17,7 +17,7 @@ on:
       version_name:
         description: 'Product version, for example 2.0.0-rc.1'
         required: false
-        default: '2.0.0-rc.1'
+        default: '1.4.0-rc.1'
       target:
         description: 'Build target'
         required: false
@@ -109,8 +109,10 @@ jobs:
 
       - name: 解析并同步产品版本
         shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version_name }}
         run: |
-          $version = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}' } else { '${{ inputs.version_name }}' }
+          $version = if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:INPUT_VERSION }
           $version = $version -replace '^v',''
           if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') {
             throw "Invalid product version: $version"
@@ -199,11 +201,13 @@ jobs:
         run: brew install mpv dylibbundler
 
       - name: 解析并同步产品版本
+        env:
+          INPUT_VERSION: ${{ inputs.version_name }}
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            VERSION="${{ github.ref_name }}"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION="$GITHUB_REF_NAME"
           else
-            VERSION="${{ inputs.version_name }}"
+            VERSION="$INPUT_VERSION"
           fi
           VERSION="${VERSION#v}"
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -287,7 +291,7 @@ jobs:
   release:
     name: 创建或更新 Draft Release
     needs: [build-windows, build-macos]
-    if: startsWith(github.ref, 'refs/tags/') && needs.build-windows.result == 'success' && needs.build-macos.result == 'success'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && needs.build-windows.result == 'success' && needs.build-macos.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

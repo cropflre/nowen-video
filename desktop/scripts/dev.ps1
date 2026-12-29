@@ -28,6 +28,8 @@ function Resolve-AppVersion {
         $normalized = Normalize-Version $candidate
         if ($normalized) { return $normalized }
     }
+    $normalized = Normalize-Version ((Get-Content (Join-Path $ProjectRoot "package.json") -Raw | ConvertFrom-Json).version)
+    if ($normalized) { return $normalized }
     $tag = (& git -C $ProjectRoot describe --tags --abbrev=0 --match "v[0-9]*" 2>$null)
     if ($LASTEXITCODE -eq 0) {
         $normalized = Normalize-Version $tag

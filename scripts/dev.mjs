@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import process from 'node:process'
@@ -79,6 +79,10 @@ function resolveVersion() {
     if (candidate?.trim()) return candidate.trim().replace(/^v/, '')
   }
 
+  try {
+    const { version } = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+    if (version) return version
+  } catch { /* fallback to git metadata */ }
   const result = spawnSync(
     'git',
     ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'],

@@ -39,6 +39,7 @@ function Resolve-AppVersion {
         $env:NOWEN_VERSION,
         $env:APP_VERSION,
         $env:GITHUB_REF_NAME,
+        ((Get-Content (Join-Path $ProjectRoot "package.json") -Raw | ConvertFrom-Json).version),
         (Get-GitTagVersion)
     )
 
@@ -91,6 +92,8 @@ $appVersion = Resolve-AppVersion
 
 Write-Host "Sync nowen-video version: $appVersion"
 
+Update-JsonVersion (Join-Path $ProjectRoot "package.json") $appVersion
+Update-PackageLockVersion (Join-Path $ProjectRoot "package-lock.json") $appVersion
 Update-JsonVersion (Join-Path $ProjectRoot "web/package.json") $appVersion
 Update-PackageLockVersion (Join-Path $ProjectRoot "web/package-lock.json") $appVersion
 Update-JsonVersion (Join-Path $ProjectRoot "desktop/src-tauri/tauri.conf.json") $appVersion

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	transcoderecovery "github.com/nowen-video/nowen-video/internal/transcode/recoverystress"
@@ -63,6 +64,9 @@ func TestVerifyENOSPCPathUsesKernelDevice(t *testing.T) {
 }
 
 func TestResourceLimitHelperSourceCompiles(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("resource limit helper is Linux-specific (cgroups and sched affinity)")
+	}
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("C compiler is unavailable")
 	}

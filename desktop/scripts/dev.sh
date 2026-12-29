@@ -37,6 +37,8 @@ resolve_app_version() {
         normalized="$(normalize_version "$candidate")"
         if [[ -n "$normalized" ]]; then echo "$normalized"; return; fi
     done
+    normalized="$(normalize_version "$(sed -nE 's/^[[:space:]]*"version":[[:space:]]*"([^"]+)".*/\1/p' "$PROJECT_ROOT/package.json" | head -1)")"
+    if [[ -n "$normalized" ]]; then echo "$normalized"; return; fi
     if tag="$(git -C "$PROJECT_ROOT" describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null)"; then
         normalized="$(normalize_version "$tag")"
         if [[ -n "$normalized" ]]; then echo "$normalized"; return; fi

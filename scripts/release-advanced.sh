@@ -318,13 +318,13 @@ EOF_RUN
 dispatch_and_wait() {
     local workflow="$1" label="$2" previous_id new_id attempt
     shift 2
-    previous_id="$(gh run list --repo "$GITHUB_REPO" --workflow "$workflow" --event workflow_dispatch --branch "$DEFAULT_BRANCH" --limit 1 \
+    previous_id="$(gh run list --repo "$GITHUB_REPO" --workflow "$workflow" --event workflow_dispatch --branch "$CURRENT_BRANCH" --limit 1 \
         --json databaseId --jq '.[0].databaseId // 0' 2>/dev/null || echo 0)"
     info "触发 ${label} 候选构建 ..."
-    gh workflow run "$workflow" --repo "$GITHUB_REPO" --ref "$DEFAULT_BRANCH" "$@"
+    gh workflow run "$workflow" --repo "$GITHUB_REPO" --ref "$CURRENT_BRANCH" "$@"
     new_id=""; attempt=0
     while [ "$attempt" -lt 60 ]; do
-        new_id="$(gh run list --repo "$GITHUB_REPO" --workflow "$workflow" --event workflow_dispatch --branch "$DEFAULT_BRANCH" --commit "$GIT_SHA" --limit 1 \
+        new_id="$(gh run list --repo "$GITHUB_REPO" --workflow "$workflow" --event workflow_dispatch --branch "$CURRENT_BRANCH" --commit "$GIT_SHA" --limit 1 \
             --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)"
         [ -n "$new_id" ] && [ "$new_id" != "$previous_id" ] && break
         sleep 2; attempt=$((attempt + 1))
@@ -421,6 +421,7 @@ fi
 if [ "$RUN_CI_GATE" = "1" ]; then
     step "GitHub CI 门禁"
     check_workflow_for_commit "server-ci.yml" "Server CI" 1
+    check_workflow_for_commit "release-contract.yml" "Release Contract" 1
     [ "$PUBLISH_ANDROID" = "1" ] && check_workflow_for_commit "android.yml" "Android CI" 0
 fi
 
@@ -430,7 +431,7 @@ if [ "$RUN_ACTIONS_PREFLIGHT" = "1" ]; then
         dispatch_and_wait "release-android.yml" "Android signed release ${VERSION}" -f "version_name=${VERSION}"
     fi
     if [ "$PUBLISH_DESKTOP" = "1" ]; then
-        dispatch_and_wait "release-desktop.yml" "Desktop release ${VERSION}" -f "version_name=${VERSION}" -f "target=windows"
+        dispatch_and_wait "release-desktop.yml" "Desktop release ${VERSION}" -f "version_name=${VERSION}" -f "target=all"
     fi
 fi
 

@@ -2,10 +2,20 @@ name: Release Contract
 
 on:
   push:
-    branches: [main, refactor/server-lite-v1]
+    branches: [main, refactor/server-lite-v1, 'release/v*']
   pull_request:
     paths:
       - 'scripts/release.sh'
+      - 'scripts/release-version-contract.test.mjs'
+      - 'scripts/sync-version.ps1'
+      - 'package*.json'
+      - 'web/package*.json'
+      - 'desktop/src-tauri/Cargo.*'
+      - 'desktop/src-tauri/tauri.conf.json'
+      - 'android/app/build.gradle.kts'
+      - 'internal/version/**'
+      - '.github/workflows/release-desktop.yml'
+      - '.github/workflows/release-android.yml'
       - 'scripts/release-advanced.sh'
       - 'scripts/dockerhub-auth-preflight.mjs'
       - 'scripts/generate-release-notes.mjs'
@@ -27,6 +37,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Validate product versions and candidate publication guard
+        run: node --test scripts/release-version-contract.test.mjs
 
       - name: Validate shell and Node syntax
         run: |

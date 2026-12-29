@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
-import { cpSync } from 'node:fs'
+import { cpSync, readFileSync } from 'node:fs'
 import { writeWorkerBuild } from './cloudflare/build-worker.mjs'
 
 // 开发环境使用项目专属高位端口，避开常见前端开发端口和影音服务端口。
@@ -51,7 +51,10 @@ export default defineConfig(({ mode }) => {
         },
       },
     ],
-    define: cloudflare && !demo ? { 'import.meta.env.MODE': JSON.stringify('cloudflare') } : undefined,
+    define: {
+      'import.meta.env.VITE_APP_VERSION': JSON.stringify(process.env.VITE_APP_VERSION || JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')).version),
+      ...(cloudflare && !demo ? { 'import.meta.env.MODE': JSON.stringify('cloudflare') } : {}),
+    },
     resolve: {
       alias: { '@': path.resolve(__dirname, './src') },
     },

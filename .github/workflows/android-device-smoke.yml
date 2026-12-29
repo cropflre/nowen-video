@@ -7,7 +7,7 @@ on:
       - 'scripts/android-device-smoke.sh'
       - '.github/workflows/android-device-smoke.yml'
   push:
-    branches: [main]
+    branches: [main, 'release/v*']
     paths:
       - 'android/**'
       - 'scripts/android-device-smoke.sh'
