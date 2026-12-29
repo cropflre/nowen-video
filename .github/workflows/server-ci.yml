@@ -130,6 +130,10 @@ jobs:
         run: CGO_ENABLED=0 go build -trimpath -o /tmp/nowen-transcode-fixture-cert ./cmd/transcode-fixture-cert
       - name: Build production server
         run: CGO_ENABLED=0 go build -trimpath -o /tmp/nowen-video ./cmd/server-lite
+      - name: Isolated subtitle and danmaku real-HTTP smoke
+        run: |
+          VERSION="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
+          python3 scripts/release-media-smoke.py --server-binary /tmp/nowen-video --version "$VERSION"
       - name: Build legacy compatibility server
         run: CGO_ENABLED=0 go build -trimpath -o /tmp/nowen-video-legacy ./cmd/server
 
