@@ -153,6 +153,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:media-tech
+      - run: npm run test:family
+      - run: node --test ../browser-extension/tests/danmaku-permissions.test.mjs
       - name: Validate distributed highlight desktop contract
         run: |
           grep -Fq 'mod highlight_compute;' ../desktop/src-tauri/src/main.rs
