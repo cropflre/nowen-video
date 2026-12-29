@@ -1176,7 +1176,7 @@ let browser;
  await page.goto(base+'/media/movie-1');
  await page.getByRole('button',{name:'更多操作'}).click();await page.getByRole('tab',{name:'影片管理',exact:true}).click();await page.getByRole('menuitem',{name:/家长分级/}).click();await page.getByTestId('family-rating-card').waitFor({state:'visible',timeout:10000});
  assert.equal(await page.getByText('更多信息与片段',{exact:true}).count(),1);
- await visible(page,'参考分级：PG-13 · 本地 NFO。请核对影片是否匹配并确认适合观看。');assert.equal(env.state.rating,'');assert.equal(await page.getByRole('combobox',{name:'家庭内容分级'}).inputValue(),'PG-13');await page.getByRole('button',{name:'确认建议分级',exact:true}).click();
+ await visible(page,'参考分级：PG-13 · 本地 NFO。请核对影片是否匹配并确认适合观看。');assert.equal(env.state.rating,'');await page.waitForFunction(()=>document.querySelector('select[aria-label="家庭内容分级"]')?.value==='PG-13');assert.equal(await page.getByRole('combobox',{name:'家庭内容分级'}).inputValue(),'PG-13');await page.getByRole('button',{name:'确认建议分级',exact:true}).click();
  await visible(page,'家庭分级已更新');assert.equal(env.state.rating,'PG-13');
  await page.reload();await page.getByRole('button',{name:'更多操作'}).click();assert.equal(await page.getByTestId('family-rating-card').count(),0);await page.getByRole('tab',{name:'影片管理',exact:true}).click();await page.getByRole('menuitem',{name:'家长分级：PG-13',exact:true}).click();await page.getByTestId('family-rating-card').waitFor({state:'visible',timeout:10000});
  assert.deepEqual(env.errors,[]);checks.push('parent rating editor opens from hero menu, source suggestion remains unconfirmed until explicitly saved, and the persisted rating is displayed in the menu on reload');await env.ctx.close();
