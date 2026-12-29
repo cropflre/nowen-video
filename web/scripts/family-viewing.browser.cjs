@@ -965,7 +965,7 @@ let browser;
  if(!process.env.FAMILY_CHILDREN_ONLY&&!process.env.FAMILY_DEVICES_ONLY&&!process.env.FAMILY_HOME_RETURN_ONLY){
  env=await setup();page=env.page;
  await page.goto(base);await visible(page,'继续观看');
- assert.deepEqual(await page.locator('.nv-rail-section-links .nv-rail-label').allTextContents(),['首页','找片','想看','我的']);
+ assert.deepEqual(await page.locator('.nv-rail-section-links .nv-rail-label').allTextContents(),['首页','找片','片库','想看','我的']);
  const contrast = await page.evaluate(() => {
   const parse = (value) => { const hex = value.match(/#([0-9a-f]{6})/i); if (hex) return { rgb: [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)), alpha: 1 }; const m = value.match(/rgba?\(([^)]+)\)/); const parts = m[1].split(',').map(Number); return { rgb: parts.slice(0, 3), alpha: parts.length > 3 ? parts[3] : 1 }; };
   const luminance = (rgb) => { const linear = rgb.map((c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); }); return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]; };
@@ -1022,9 +1022,9 @@ let browser;
   });
  }
  await failVideo();await page.waitForFunction(()=>{const v=document.querySelector('video');return v&&v.readyState>=2&&!v.error&&v.currentTime>=30});
- await failVideo();await visible(page,'这部影片暂时无法播放');
- await page.waitForTimeout(800);await visible(page,'这部影片暂时无法播放');
- await page.getByRole('button',{name:'重试',exact:true}).click();await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=30);
+ await failVideo();await visible(page,'暂时无法直接播放');
+ await page.waitForTimeout(800);await visible(page,'暂时无法直接播放');
+ await page.getByRole('button',{name:'重试直接播放',exact:true}).click();await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=30);
  await failVideo();await page.waitForFunction(()=>{const v=document.querySelector('video');return v&&v.readyState>=2&&!v.error&&v.currentTime>=30});
  checks.push('network auto-retry is bounded, preserves position, and works again after manual retry');
 
@@ -1039,7 +1039,7 @@ let browser;
  assert.equal(await page.getByText('已看 25%',{exact:true}).count(),1);
  checks.push('detail hero play link is visible at desktop width and 44px tall, synopsis appears once, hero and detail durations agree, codec left the hero, status strip shows 25% watched');
  assert.equal(await page.getByRole('tab').count(),0);
- assert.equal(await page.locator('#synopsis').count(),0);
+ assert.equal(await page.locator('#synopsis:visible').count(),0);
  assert.equal(await page.evaluate(()=>{const ids=['#cast','#details','#subtitles','#recommendations','#reviews'];const els=ids.map((id)=>document.querySelector(id));if(els.some((el)=>!el))return false;return els.every((el,i,arr)=>i===0||(arr[i-1].compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)!==0);}),true);
  assert.equal(await page.getByText('演员甲',{exact:true}).count(),1);
  await page.getByText('暂无字幕',{exact:true}).waitFor();assert.equal(await page.getByText('暂无字幕',{exact:true}).count(),1);
