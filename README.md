@@ -408,6 +408,7 @@ Web 是 Nowen Video（弄文影视）的主要管理与观影入口，提供媒�
 
 - **QQ 群**：`1093473044`
 - **GitHub Issues**：欢迎提交 Bug、功能建议与兼容性反馈
+- **LINUX DO 社区**：[LINUX DO](https://linux.do/)
 - 提交问题时请勿公开 Token、密钥或私人服务器地址
 
 ## ☕ 赞赏支持
