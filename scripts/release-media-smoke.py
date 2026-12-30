@@ -1,7 +1,7 @@
 # Reproducible real-HTTP release smoke, uses only disposable synthetic fixtures.
 import os, json, time, socket, tempfile, subprocess, secrets, urllib.request, urllib.error, urllib.parse, pathlib, shutil
 import argparse
-parser = argparse.ArgumentParser(description="Nowen Video synthetic end-to-end subtitle and danmaku smoke")
+parser = argparse.ArgumentParser(description="Nowen Video synthetic end-to-end scan, playback, subtitle and danmaku smoke")
 parser.add_argument("--server-binary", required=True, type=pathlib.Path)
 parser.add_argument("--version", required=True)
 args = parser.parse_args()
@@ -63,6 +63,9 @@ try:
     s=req('/api/auth/status',auth=False)['data']; assert s['initialized']; import sqlite3
     with sqlite3.connect('file:'+str(data/'nowen.db')+'?mode=ro',uri=True) as db:
       assert db.execute('select username,role from users').fetchall()==[('admin','admin')], 'unexpected data: stop'
+      tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+      required = {'media_series_evidences', 'collection_exclusions'}
+      assert required <= tables, f'missing scan tables at startup: {required - tables}'
     print('PASS fresh temporary database isolation (auto-created test admin only)')
     reg=req('/api/auth/login',method='POST',body={'username':'admin','password':'admin123'},auth=False); token=reg['token']; assert reg['user']['role']=='admin';pw=secrets.token_urlsafe(18)
     req('/api/auth/password',method='PUT',body={'old_password':'admin123','new_password':pw});token=req('/api/auth/login',method='POST',body={'username':'admin','password':pw},auth=False)['token'];print('PASS disposable admin login and first-password rotation')
@@ -77,9 +80,27 @@ try:
       for letter,lib in zip(['a','b'],ids):
         for x in (req('/api/media'+q(library_id=lib,size=100)).get('data') or []):
           if str(x.get('file_path','')).endswith('QA Sample.mkv'):matches[letter]=x
-      if len(matches)==2:break
+      scan = req('/api/libraries/scan-status')
+      assert not scan.get('failures'), scan['failures']
+      if len(matches)==2 and not scan['data']:break
       time.sleep(.5)
-    assert len(matches)==2,'missing synthetic same-name movies in actual library index';print('PASS two scanned libraries with same basename')
+    else:
+      raise AssertionError('scan did not finish with both synthetic movies in the library index')
+    with sqlite3.connect('file:'+str(data/'nowen.db')+'?mode=ro',uri=True) as db:
+      checked = {row[0] for row in db.execute('SELECT media_id FROM media_series_evidences WHERE nfo_checked = 1')}
+      assert checked == {x['id'] for x in matches.values()}, 'scan did not finish NFO evidence backfill'
+    print('PASS two scanned libraries with same basename and persisted series evidence')
+
+    mid = matches['a']['id']
+    results = req('/api/search'+q(q='QA'))
+    assert any(x['id'] == mid for x in results['data']), 'scanned movie missing from search'
+    _, video, _ = req('/api/stream/'+mid+'/direct', raw=True)
+    frame = subprocess.run([
+        ffmpeg, '-v', 'error', '-xerror', '-i', 'pipe:0', '-map', '0:v:0',
+        '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', 'pipe:1'
+    ], input=video, stdout=subprocess.PIPE, check=True, timeout=15)
+    assert len(frame.stdout) == 160 * 90 * 3 // 2, 'missing decoded video frame'
+    print('PASS search and real HTTP direct playback with FFmpeg frame decode')
     for letter,x in matches.items():
       media=x['id']; tracks=req('/api/subtitle/'+media+'/tracks')['data']['embedded']; assert tracks
       index=tracks[0]['index']
@@ -89,7 +110,6 @@ try:
       other='b' if letter=='a' else 'a'
       req('/api/subtitle/external'+q(media_id=media,path=str(fixtures/('library-'+other)/'QA Sample.srt'),format='raw'),expected=(403,404),raw=True)
     print('PASS cross-library sidecar mismatch denied via real HTTP')
-    mid=matches['a']['id']
     req('/api/media/'+mid+'/danmaku',method='POST',body={'content':'NOWEN QA synthetic danmaku','position':1.0,'color':'#FFFFFF','mode':'scroll'},expected=(201,))
     items=req('/api/media/'+mid+'/danmaku');assert items.get('total',0)>=1;print('PASS create/list local danmaku')
     print('PASS real HTTP RC synthetic smoke (no production data)')

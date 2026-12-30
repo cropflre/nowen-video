@@ -13,6 +13,14 @@ import (
 
 func TestMissingLibraryFolderLeavesVisibleFailureAndPreservesIndex(t *testing.T) {
 	db := setupTestDB(t)
+	// SQLite :memory: 按连接隔离。与生产服务一样，扫描和状态轮询共用一个连接。
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+
 	svc := &LibraryService{repo: repository.NewRepositories(db).Library, logger: zap.NewNop().Sugar()}
 
 	for _, operation := range []struct {

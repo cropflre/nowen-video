@@ -41,11 +41,11 @@ jobs:
       - name: Certify production migration and backup restore
         run: >-
           go test ./internal/model
-          -run 'TestSQLiteFullLiteFullRoundTripPreservesDataAndBackup|TestFreshLiteMigrationDoesNotCreateFullOnlyTables'
+          -run 'TestSQLiteFullLiteFullRoundTripPreservesDataAndBackup|TestFreshLiteMigration'
           -count=1
           -v
       - name: Re-run under the race detector
         run: >-
           go test -race ./internal/model
-          -run 'TestSQLiteFullLiteFullRoundTripPreservesDataAndBackup|TestFreshLiteMigrationDoesNotCreateFullOnlyTables'
+          -run 'TestSQLiteFullLiteFullRoundTripPreservesDataAndBackup|TestFreshLiteMigration'
           -count=1

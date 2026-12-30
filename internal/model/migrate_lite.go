@@ -39,7 +39,10 @@ func AutoMigrateLite(db *gorm.DB, enableAI bool) error {
 		&ScrapeHistory{},
 		&GenreMapping{},
 		&RecommendCache{},
+		// 扫描收尾会回填 NFO 系列证据并应用手动排除记录，即使未启用 AI。
 		&MovieCollection{},
+		&MediaSeriesEvidence{},
+		&CollectionExclusion{},
 		&SystemLog{},
 		&ErrorLog{},
 		&FileOperationLog{},
