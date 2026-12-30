@@ -85,6 +85,8 @@ self_test() {
   assert_code "1.3.9" "10309999"
   assert_code "1.4.0-rc.1" "10400501"
   assert_code "1.4.0" "10400999"
+  assert_code "1.4.1-rc.1" "10401501"
+  assert_code "1.4.1" "10401999"
   assert_code "199.99.99" "1999999999"
   assert_invalid "1.2"
   assert_invalid "1.2.3-preview.1"

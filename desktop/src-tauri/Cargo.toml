@@ -1,6 +1,6 @@
 [package]
 name = "nowen-video-desktop"
-version = "1.4.0"
+version = "1.4.1"
 description = "Nowen Video Desktop 2.0（Tauri 2 + React + Go Media Core + libmpv）"
 authors = ["nowen-video team"]
 edition = "2021"

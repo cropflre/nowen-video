@@ -28,7 +28,7 @@ test('checked-in product versions match across root, Web, Go, Tauri, Cargo and A
 })
 
 test('Android version code monotonicity across prior stable, candidates and final', () => {
-  const versions = ['1.3.9','1.4.0-alpha.1','1.4.0-beta.1','1.4.0-rc.1','1.4.0-rc.99','1.4.0']
+  const versions = ['1.3.9','1.4.0-alpha.1','1.4.0-beta.1','1.4.0-rc.1','1.4.0-rc.99','1.4.0','1.4.1-rc.1','1.4.1']
   const codes = versions.map(code)
   assert.ok(codes.every((v,i) => i === 0 || v > codes[i-1]))
 })
